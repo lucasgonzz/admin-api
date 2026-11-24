@@ -2751,4 +2751,74 @@ Acá se ve cómo configurar las cuotas: https://recursos.comerciocity.com/?v=T11
         $this->assertCount(1, $this->deliveries->bodies);
         $this->assertSame('open', $ticket->fresh()->status);
     }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Ticket 168, ronda 2: la cortesía inicial se quita entera o no se toca; nunca sale una frase partida.
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /** @dataProvider cierres_168_con_cortesia_variada */
+    public function test_168_la_cortesia_inicial_se_quita_entera_y_nunca_parte_una_frase(string $body, string $esperado): void
+    {
+        [$ticket, $entrante, $claim] = $this->caso_168_con_cierre_sin_confirmacion();
+
+        $this->pedir_cierre_168($ticket, $claim, $entrante, $body)->assertOk()
+            ->assertJsonPath('operation.action', 'responder')->assertJsonPath('ticket.status', 'open');
+
+        $this->assertCount(2, $this->deliveries->bodies);
+        $this->assertSame($esperado, end($this->deliveries->bodies));
+    }
+
+    public function cierres_168_con_cortesia_variada(): array
+    {
+        return [
+            'nombre seguido de coma: no se corta la frase' => ['De nada Cris, cualquier cosa me escribís', 'Cris, cualquier cosa me escribís'],
+            'nombre largo sin terminador' => ['De nada Maria Fernanda, cualquier cosa me escribís', 'Maria Fernanda, cualquier cosa me escribís'],
+            'signo de apertura' => ['¡De nada! Cualquier cosa me escribís.', 'Cualquier cosa me escribís.'],
+            'sin signo de apertura' => ['De nada! Cualquier cosa me escribís.', 'Cualquier cosa me escribís.'],
+            'con coma' => ['De nada, cualquier cosa me escribís.', 'cualquier cosa me escribís.'],
+            'con punto' => ['De nada. Cualquier cosa me escribís.', 'Cualquier cosa me escribís.'],
+            'con signo y nombre' => ['¡De nada Cris! Cualquier cosa me escribís.', 'Cualquier cosa me escribís.'],
+            'gracias por confirmarme y después orientación' => ['De nada! Gracias por confirmarme. Probá cerrar y abrir la pantalla.', 'Probá cerrar y abrir la pantalla.'],
+        ];
+    }
+
+    /** @dataProvider cierres_168_que_siguen_sin_degradarse */
+    public function test_168_cortesia_con_signos_o_gracias_por_confirmar_no_se_envia(string $body): void
+    {
+        [$ticket, $entrante, $claim] = $this->caso_168_con_cierre_sin_confirmacion();
+
+        $this->pedir_cierre_168($ticket, $claim, $entrante, $body)->assertStatus(422);
+
+        $this->assertSame('open', $ticket->fresh()->status);
+        $this->assertSame('manual_review', SupportCodexCase::where('support_ticket_id', $ticket->id)->firstOrFail()->state);
+        $this->assertCount(1, $this->deliveries->bodies);
+    }
+
+    public function cierres_168_que_siguen_sin_degradarse(): array
+    {
+        return [
+            'signo de apertura' => ['¡De nada!'],
+            'sin signo de apertura y con coma' => ['De nada,'],
+            'con punto' => ['De nada.'],
+            'con nombre' => ['¡De nada Cris!'],
+            'con coma y nombre' => ['De nada, Cris!'],
+            'solo gracias por confirmarme' => ['Gracias por confirmarme.'],
+            'cortesía y gracias por confirmarme' => ['De nada! Gracias por confirmarme'],
+            'cortesía y gracias por confirmarme con signo' => ['¡De nada! Gracias por confirmarme!'],
+        ];
+    }
+
+    public function test_168_con_mision_pendiente_el_cierre_rechazado_no_se_degrada(): void
+    {
+        [$ticket, $entrante, $claim] = $this->caso_168_con_cierre_sin_confirmacion();
+        // Con una misión sin ejecutar, `cerrar` está bloqueado: el texto no puede salir por el costado.
+        $case = SupportCodexCase::where('support_ticket_id', $ticket->id)->firstOrFail();
+        $case->update(['mission' => 'Corregir cuotas']);
+
+        $this->pedir_cierre_168($ticket, $claim, $entrante, 'Perfecto, entonces queda solo PDF. Cualquier cosa me escribís.')->assertStatus(422);
+
+        $this->assertSame('open', $ticket->fresh()->status);
+        $this->assertSame('manual_review', $case->fresh()->state);
+        $this->assertCount(1, $this->deliveries->bodies);
+    }
 }

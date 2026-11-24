@@ -3035,6 +3035,32 @@ class ToursDeSoporteTest extends TestCase
             'se retracta' => ['mejor no, ya lo resolví'],
             'ya no hace falta' => ['ya no hace falta'],
             'pregunta sobre robotito' => ['¿y robotito qué hace?'],
+            'ah no, ya pude' => ['ah no, ya pude'],
+            'ya lo resolví, gracias' => ['ya lo resolví, gracias'],
+            'no gracias' => ['no gracias'],
+            'no importa' => ['no importa'],
+            'ya me salió' => ['ya me salió'],
+            'nada, ya fue' => ['nada, ya fue'],
+            'ya está' => ['ya está'],
+            'ya lo hice' => ['ya lo hice'],
+            'ya pude' => ['Ya pude!'],
+        ];
+    }
+
+    /** @dataProvider mensajes_168_que_no_anulan_el_pedido */
+    public function test_168_un_comentario_que_no_retira_el_pedido_no_lo_anula(string $texto_entrante): void
+    {
+        [$ticket, , $entrante] = $this->escenario_168(20, [], null, $texto_entrante);
+
+        $this->assertNotNull(app(SupportTourService::class)->solicitud_aceptada($ticket->fresh(), $entrante));
+    }
+
+    public function mensajes_168_que_no_anulan_el_pedido(): array
+    {
+        return [
+            'risa y queja' => ['Jajaja porque no pude hacerlo'],
+            'no pude' => ['no pude'],
+            'no entiendo' => ['no entiendo cómo se hace'],
         ];
     }
 
