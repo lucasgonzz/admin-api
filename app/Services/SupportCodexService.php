@@ -998,7 +998,10 @@ class SupportCodexService
                 // Ticket 168: sin confirmación no se cierra, pero si el cuerpo es una respuesta útil se le entrega al
                 // cliente como una respuesta común (el ticket sigue abierto). Sólo la cortesía o el anuncio de cierre
                 // quedan para revisión manual como antes.
-                $respuesta_util = $this->confirms_explicit_closure($ticket, $case, $confirmation)
+                // Con una misión pendiente que bloquea `cerrar` tampoco se degrada: el texto saldría sin pasar por
+                // `assert_mission_allows_action` y el cliente recibiría algo que el cierre no podía decir.
+                $respuesta_util = ($this->confirms_explicit_closure($ticket, $case, $confirmation)
+                    || $this->mission_blocks_action($case, 'cerrar', isset($input['mission_id']) ? (int) $input['mission_id'] : null))
                     ? null : $this->respuesta_sin_cierre((string) ($input['body'] ?? ''));
                 if ($respuesta_util !== null) {
                     $input['action'] = 'responder';
@@ -2672,10 +2675,19 @@ class SupportCodexService
      */
     private function respuesta_sin_cierre(string $body): ?string
     {
-        // Se quita la cortesía del principio («De nada!», «De nada Cris!»).
-        $resto = trim((string) preg_replace('/^\s*de nada\b[^.!\n]{0,30}[.!]*\s*/iu', '', $body));
+        // Se quita SÓLO la cortesía inicial exacta: «De nada» (con o sin «¡») + signos, y un nombre propio corto
+        // únicamente si lo cierra un «!», un «.» o el fin del texto. Si no hay un terminador claro el texto queda
+        // intacto: nunca puede salir una frase partida («De nada Cris, cualquier cosa» no se recorta a mitad de palabra).
+        $resto = trim((string) preg_replace(
+            '/^[\s¡!]*de nada\b(?:(?-i:\s+\p{Lu}\p{L}{1,19})\s*(?:[!.]+|$)|\s*[!.,]+|(?=\s)|$)\s*/iu', '', $body
+        ));
+        // «Gracias por confirmarme» tras un cierre rechazado es texto de cierre: se quita si es una oración completa.
+        $resto = trim((string) preg_replace(
+            '/^(?:muchas\s+)?gracias\s+por\s+(?:confirm|avis)\p{L}*[^.!?\n]{0,40}(?:[.!]+|$)\s*/iu', '', $resto
+        ));
         $resto = trim((string) preg_replace('/^[\s\-]+|[\s\-]+$/u', '', $resto));
-        if ($resto === '') {
+        // Una sola palabra suelta (un nombre que quedó solo, «Cris!») es cortesía, no una respuesta.
+        if ($resto === '' || preg_match('/^[\p{L}]{1,20}[\s!.,¡]*$/u', $resto)) {
             return null;
         }
         // Un anuncio de cierre no tiene sentido si el ticket sigue abierto.
