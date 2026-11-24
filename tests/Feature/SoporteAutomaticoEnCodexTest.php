@@ -880,7 +880,7 @@ class SoporteAutomaticoEnCodexTest extends TestCase
         $ticket = $this->ticket();
         $this->reply($ticket, $this->claim($ticket), ['body' => $guidance ? $this->own_error_guidance() : 'Hola, todo bien?'])->assertOk();
         $message = $this->inbound($ticket, $answer);
-        $this->reply($ticket, $this->claim($ticket), ['action' => 'cerrar', 'confirmation_message_id' => $message->id])->assertStatus(422);
+        $this->reply($ticket, $this->claim($ticket), ['action' => 'cerrar', 'confirmation_message_id' => $message->id, 'body' => 'De nada!'])->assertStatus(422);
         $this->assertSame('open', $ticket->fresh()->status);
         $this->assertCount(1, $this->deliveries->bodies);
     }
@@ -921,7 +921,7 @@ class SoporteAutomaticoEnCodexTest extends TestCase
         $claim = $this->postJson($this->base . '/tickets/' . $ticket->id . '/claim', [
             'worker_id' => 'pc-lucas', 'expected_message_id' => $video->id, 'lease_token' => $claim['lease_token'],
         ], $this->headers)->assertOk()->json();
-        $this->reply($ticket, $claim, ['action' => 'cerrar', 'confirmation_message_id' => $confirmation->id])->assertStatus(422);
+        $this->reply($ticket, $claim, ['action' => 'cerrar', 'confirmation_message_id' => $confirmation->id, 'body' => 'De nada!'])->assertStatus(422);
         $this->assertSame('open', $ticket->fresh()->status);
         $this->assertCount(1, $this->deliveries->bodies);
     }
@@ -931,7 +931,7 @@ class SoporteAutomaticoEnCodexTest extends TestCase
         $ticket = $this->ticket();
         $this->reply($ticket, $this->claim($ticket), ['body' => 'Lucas va a revisar tu remito porque todavía no sabemos qué está pasando.'])->assertOk();
         $message = $this->inbound($ticket, 'Sí, error nuestro');
-        $this->reply($ticket, $this->claim($ticket), ['action' => 'cerrar', 'confirmation_message_id' => $message->id])->assertStatus(422);
+        $this->reply($ticket, $this->claim($ticket), ['action' => 'cerrar', 'confirmation_message_id' => $message->id, 'body' => 'De nada!'])->assertStatus(422);
         $this->assertSame('open', $ticket->fresh()->status);
         $this->assertCount(1, $this->deliveries->bodies);
     }
@@ -1675,7 +1675,7 @@ class SoporteAutomaticoEnCodexTest extends TestCase
         ])->assertOk();
         $message = $this->inbound($ticket, 'No, sigue igual, gracias.');
         $claim = $this->claim($ticket);
-        $this->reply($ticket, $claim, ['action' => 'cerrar', 'confirmation_message_id' => $message->id])->assertStatus(422);
+        $this->reply($ticket, $claim, ['action' => 'cerrar', 'confirmation_message_id' => $message->id, 'body' => 'De nada!'])->assertStatus(422);
         $this->assertSame('open', $ticket->fresh()->status);
         // El rechazo de fondo frena el mismo mensaje sin crear una operación ni cerrar.
         $case = SupportCodexCase::where('support_ticket_id', $ticket->id)->firstOrFail();
@@ -1816,7 +1816,7 @@ class SoporteAutomaticoEnCodexTest extends TestCase
         $this->inbound($ticket, 'Listo');
         $this->inbound($ticket, 'Ahora necesito que me ayudes con stock');
         $message = $this->inbound($ticket, 'Me di cuenta el error');
-        $this->reply($ticket, $this->claim($ticket), ['action' => 'cerrar', 'confirmation_message_id' => $message->id])
+        $this->reply($ticket, $this->claim($ticket), ['action' => 'cerrar', 'confirmation_message_id' => $message->id, 'body' => 'De nada!'])
             ->assertStatus(422)->assertJsonPath('message', 'confirmation_required: El mensaje no confirma de forma suficiente que el caso quedó resuelto.');
         $this->assertSame('open', $ticket->fresh()->status);
         $this->assertCount(1, $this->deliveries->bodies);
@@ -1830,7 +1830,7 @@ class SoporteAutomaticoEnCodexTest extends TestCase
         $this->inbound($ticket, 'Listo');
         $message = $this->inbound($ticket, 'Me di cuenta el error');
         $message->update(['reply_to_message_id' => $other->id]);
-        $this->reply($ticket, $this->claim($ticket), ['action' => 'cerrar', 'confirmation_message_id' => $message->id])
+        $this->reply($ticket, $this->claim($ticket), ['action' => 'cerrar', 'confirmation_message_id' => $message->id, 'body' => 'De nada!'])
             ->assertStatus(422);
         $this->assertSame('open', $ticket->fresh()->status);
         $this->assertCount(1, $this->deliveries->bodies);
@@ -1882,7 +1882,7 @@ class SoporteAutomaticoEnCodexTest extends TestCase
         $this->reply($ticket, $first, ['action' => $action, 'body' => $question])->assertOk();
         $message = $this->inbound($ticket, $answer);
         $claim = $this->claim($ticket);
-        $this->reply($ticket, $claim, ['action' => 'cerrar', 'confirmation_message_id' => $message->id])
+        $this->reply($ticket, $claim, ['action' => 'cerrar', 'confirmation_message_id' => $message->id, 'body' => 'De nada!'])
             ->assertStatus(422);
         $this->assertSame('open', $ticket->fresh()->status);
         $this->assertCount(1, $this->deliveries->bodies);
@@ -1939,7 +1939,7 @@ class SoporteAutomaticoEnCodexTest extends TestCase
         SupportCodexCase::where('support_ticket_id', $ticket->id)->update(['last_reply_id' => $other_case->last_reply_id]);
         $message = $this->inbound($ticket, 'Todo normal');
         $claim = $this->claim($ticket);
-        $this->reply($ticket, $claim, ['action' => 'cerrar', 'confirmation_message_id' => $message->id])->assertStatus(422);
+        $this->reply($ticket, $claim, ['action' => 'cerrar', 'confirmation_message_id' => $message->id, 'body' => 'De nada!'])->assertStatus(422);
         $this->assertSame('open', $ticket->fresh()->status);
         $this->assertCount(2, $this->deliveries->bodies);
     }
@@ -2048,7 +2048,7 @@ class SoporteAutomaticoEnCodexTest extends TestCase
             $this->reply($ticket, $claim, ['action' => 'solicitar_confirmacion', 'body' => '¿Quedó resuelto?'])->assertOk();
             $message = $this->inbound($ticket, $body);
             $claim = $this->claim($ticket);
-            $this->reply($ticket, $claim, ['action' => 'cerrar', 'confirmation_message_id' => $message->id])->assertStatus(422);
+            $this->reply($ticket, $claim, ['action' => 'cerrar', 'confirmation_message_id' => $message->id, 'body' => 'De nada!'])->assertStatus(422);
             $this->assertSame('open', $ticket->fresh()->status);
         }
     }
@@ -2505,7 +2505,7 @@ class SoporteAutomaticoEnCodexTest extends TestCase
         $ticket = $this->ticket();
         $this->reply($ticket, $this->claim($ticket), ['body' => $guidance])->assertOk();
         $message = $this->inbound($ticket, $thanks);
-        $this->reply($ticket, $this->claim($ticket), ['action' => 'cerrar', 'confirmation_message_id' => $message->id])->assertStatus(422);
+        $this->reply($ticket, $this->claim($ticket), ['action' => 'cerrar', 'confirmation_message_id' => $message->id, 'body' => 'De nada!'])->assertStatus(422);
         $this->assertSame('open', $ticket->fresh()->status);
         $this->assertCount(1, $this->deliveries->bodies);
     }
@@ -2551,7 +2551,7 @@ class SoporteAutomaticoEnCodexTest extends TestCase
     {
         $ticket = $this->ticket();
         $message = $this->inbound($ticket, 'Gracias');
-        $this->reply($ticket, $this->claim($ticket), ['action' => 'cerrar', 'confirmation_message_id' => $message->id])->assertStatus(422);
+        $this->reply($ticket, $this->claim($ticket), ['action' => 'cerrar', 'confirmation_message_id' => $message->id, 'body' => 'De nada!'])->assertStatus(422);
         $this->assertCount(0, $this->deliveries->bodies);
     }
 
@@ -2577,7 +2577,7 @@ class SoporteAutomaticoEnCodexTest extends TestCase
             $case = SupportCodexCase::where('support_ticket_id', $ticket->id)->firstOrFail();
             $case->update($pending === 'mission' ? ['mission' => 'Corregir cuotas'] : ['review_reason' => 'Lucas debe revisar', 'review_requested_message_id' => $case->last_reply_id]);
             $message = $this->inbound($ticket, 'Gracias');
-            $this->reply($ticket, $this->claim($ticket), ['action' => 'cerrar', 'confirmation_message_id' => $message->id])->assertStatus(422);
+            $this->reply($ticket, $this->claim($ticket), ['action' => 'cerrar', 'confirmation_message_id' => $message->id, 'body' => 'De nada!'])->assertStatus(422);
             $this->assertSame('open', $ticket->fresh()->status);
             $current = $case->fresh();
             if ($pending === 'mission') {
@@ -2609,5 +2609,146 @@ Ahí se carga el porcentaje de recargo, no el coeficiente: por ejemplo, un coefi
 
 Acá se ve cómo configurar las cuotas: https://recursos.comerciocity.com/?v=T11.25', 'Gracias Martin sos un fenómeno en cuánto aprendas un poco más lo despedís a Lucas y seguís vos']
         ];
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Ticket 168 (24/11/2026): un cierre rechazado por falta de confirmación no puede dejar al cliente sin respuesta.
+    // Si el cuerpo que escribió Martín es una orientación útil, sale como respuesta con el ticket abierto; si es sólo
+    // cortesía o anuncia el cierre, sigue la regla de siempre (422, revisión manual, nada se envía).
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /**
+     * Arma el caso del ticket 168: Martín ya contestó con una orientación y el cliente escribió «Solo PDF siempre»,
+     * un mensaje que NO confirma que el caso quedó resuelto. Devuelve [ticket, entrante, claim].
+     */
+    private function caso_168_con_cierre_sin_confirmacion(): array
+    {
+        $ticket = $this->ticket();
+        // Respuesta previa de Martín (primera entrega).
+        $this->reply($ticket, $this->claim($ticket), ['body' => 'Podés elegir el formato en Configuración de impresión.'])->assertOk();
+        // Mensaje del cliente que no confirma resolución.
+        $entrante = $this->inbound($ticket, 'Solo PDF siempre');
+        $claim = $this->claim($ticket);
+
+        return [$ticket, $entrante, $claim];
+    }
+
+    /** Pedido de cierre con la confirmación apuntando al entrante y el cuerpo que se quiera probar. */
+    private function pedir_cierre_168(SupportTicket $ticket, array $claim, SupportMessage $entrante, string $body, array $extra = [])
+    {
+        return $this->reply($ticket, $claim, array_merge([
+            'action' => 'cerrar', 'confirmation_message_id' => $entrante->id, 'body' => $body,
+        ], $extra));
+    }
+
+    public function test_168_cierre_sin_confirmacion_igual_le_contesta_al_cliente_sin_cerrar(): void
+    {
+        [$ticket, $entrante, $claim] = $this->caso_168_con_cierre_sin_confirmacion();
+        $texto = 'Perfecto, entonces queda solo PDF. Cualquier cosa me escribís.';
+
+        // El servidor degrada el cierre a una respuesta: 200, operación «responder» enviada y ticket abierto.
+        $this->pedir_cierre_168($ticket, $claim, $entrante, $texto)->assertOk()
+            ->assertJsonPath('operation.status', 'sent')
+            ->assertJsonPath('operation.action', 'responder')
+            ->assertJsonPath('ticket.status', 'open');
+
+        // Lo entregado es exactamente lo que escribió Martín: la primera respuesta y ésta.
+        $this->assertCount(2, $this->deliveries->bodies);
+        $this->assertSame($texto, end($this->deliveries->bodies));
+        $this->assertSame('open', $ticket->fresh()->status);
+
+        // El caso no queda en revisión manual y el último envío es el mensaje nuevo.
+        $case = SupportCodexCase::where('support_ticket_id', $ticket->id)->firstOrFail();
+        $this->assertNotSame('manual_review', $case->state);
+        $ultimo = SupportMessage::where('support_ticket_id', $ticket->id)->where('sender_type', 'admin')->orderByDesc('id')->firstOrFail();
+        $this->assertSame((int) $ultimo->id, (int) $case->last_reply_id);
+
+        // No hay operación de cierre y el ticket no vuelve a la cola hasta que el cliente escriba de nuevo.
+        $this->assertSame(0, SupportCodexOperation::where('support_ticket_id', $ticket->id)->where('action', 'cerrar')->count());
+        $this->getJson($this->base . '/pending', $this->headers)->assertJsonCount(0, 'tickets');
+        $this->inbound($ticket, 'Gracias, una consulta más');
+        $this->getJson($this->base . '/pending', $this->headers)
+            ->assertJsonFragment(['id' => $ticket->id, 'reason' => 'inbound']);
+    }
+
+    public function test_168_cierre_sin_confirmacion_quita_el_de_nada_y_envia_el_resto(): void
+    {
+        [$ticket, $entrante, $claim] = $this->caso_168_con_cierre_sin_confirmacion();
+
+        // La cortesía inicial sobra con el ticket abierto: se quita y sale sólo la orientación.
+        $this->pedir_cierre_168($ticket, $claim, $entrante, 'De nada Cris! Cualquier cosa me escribís.')->assertOk()
+            ->assertJsonPath('operation.action', 'responder')
+            ->assertJsonPath('ticket.status', 'open');
+
+        $this->assertCount(2, $this->deliveries->bodies);
+        $this->assertSame('Cualquier cosa me escribís.', end($this->deliveries->bodies));
+        $this->assertSame('open', $ticket->fresh()->status);
+    }
+
+    /** @dataProvider cierres_168_que_no_se_degradan */
+    public function test_168_cierre_sin_confirmacion_solo_cortesia_o_anuncio_de_cierre_no_envia(string $body): void
+    {
+        [$ticket, $entrante, $claim] = $this->caso_168_con_cierre_sin_confirmacion();
+
+        // Guarda: la regla de hoy se mantiene. 422, caso en revisión manual por el motivo de confirmación y sin envío.
+        $this->pedir_cierre_168($ticket, $claim, $entrante, $body)->assertStatus(422);
+
+        $this->assertSame('open', $ticket->fresh()->status);
+        $case = SupportCodexCase::where('support_ticket_id', $ticket->id)->firstOrFail();
+        $this->assertSame('manual_review', $case->state);
+        $this->assertSame(
+            'El cierre fue rechazado porque el mensaje no confirma el resultado. Revisar sin volver a pedir confirmación.',
+            $case->review_reason
+        );
+        // Sólo quedó la primera entrega y no se creó ninguna operación nueva.
+        $this->assertCount(1, $this->deliveries->bodies);
+        $this->assertSame(1, SupportCodexOperation::where('support_ticket_id', $ticket->id)->count());
+    }
+
+    public function cierres_168_que_no_se_degradan(): array
+    {
+        return [
+            'solo cortesía' => ['De nada!'],
+            'anuncia el cierre' => ['Queda cerrado el caso, cualquier cosa me escribís.'],
+            'cortesía y anuncio de cierre' => ['De nada! Doy por cerrado el ticket.'],
+        ];
+    }
+
+    public function test_168_cierre_degradado_no_se_reenvia_en_el_replay(): void
+    {
+        [$ticket, $entrante, $claim] = $this->caso_168_con_cierre_sin_confirmacion();
+        $texto = 'Perfecto, entonces queda solo PDF. Cualquier cosa me escribís.';
+
+        // Mismo operation_id dos veces: devuelve la misma operación y no vuelve a entregar.
+        $primera = $this->pedir_cierre_168($ticket, $claim, $entrante, $texto)->assertOk()
+            ->assertJsonPath('operation.status', 'sent')->assertJsonPath('operation.action', 'responder');
+        $segunda = $this->pedir_cierre_168($ticket, $claim, $entrante, $texto)->assertOk()
+            ->assertJsonPath('operation.status', 'sent')->assertJsonPath('operation.action', 'responder');
+
+        $this->assertSame($primera->json('operation.id'), $segunda->json('operation.id'));
+        // Primera entrega de Martín + una sola del texto degradado.
+        $this->assertCount(2, $this->deliveries->bodies);
+        $this->assertSame('open', $ticket->fresh()->status);
+    }
+
+    public function test_168_cierre_degradado_con_aprobacion_queda_como_respuesta_pendiente(): void
+    {
+        [$ticket, $entrante, $claim] = $this->caso_168_con_cierre_sin_confirmacion();
+        // Ticket con verificación de mensajes: los textos esperan la aprobación de una persona.
+        $ticket->requiere_verificacion_mensajes = true;
+        $ticket->save();
+
+        $this->pedir_cierre_168($ticket, $claim, $entrante, 'De nada Cris! Cualquier cosa me escribís.', ['supports_human_approval' => true])
+            ->assertOk()
+            ->assertJsonPath('operation.status', 'awaiting_approval')
+            ->assertJsonPath('operation.action', 'responder');
+
+        // El borrador no lleva la cortesía, nada se entregó todavía y el ticket sigue abierto.
+        $operacion = SupportCodexOperation::where('support_ticket_id', $ticket->id)->where('status', 'awaiting_approval')->firstOrFail();
+        $borrador = SupportMessage::findOrFail($operacion->message_id);
+        $this->assertSame('Cualquier cosa me escribís.', $borrador->body);
+        $this->assertStringNotContainsString('De nada', $borrador->body);
+        $this->assertCount(1, $this->deliveries->bodies);
+        $this->assertSame('open', $ticket->fresh()->status);
     }
 }
