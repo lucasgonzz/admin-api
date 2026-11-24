@@ -457,7 +457,11 @@ class SupportTourService
      */
     private function anula_pedido(string $respuesta): bool
     {
+        // Retractación o «ya lo resolví»: ante la duda no hay consentimiento. «no pude» solo NO anula (es la queja
+        // que acompaña al pedido: «Jajaja porque no pude hacerlo»), sí «ya pude», «ya lo resolví», «no gracias»...
         return (bool) preg_match('/\b(?:no quiero|no lo quiero|ya no|mejor no|no hace falta|no necesito|no te preocupes|olvidate|dejalo|deja nomas|cancel\w*)\b/', $respuesta)
+            || (bool) preg_match('/\b(?:ah no|no gracias|no importa|nada ya|ya fue|ya esta|ya listo)\b/', preg_replace('/[^a-z0-9\s]+/', ' ', $respuesta))
+            || (bool) preg_match('/\bya (?:lo |la |me )?(?:pude|resolvi|solucione|arregle|hice|logre|termine|salio|funciono|anda|vi|entendi|encontre)\b/', $respuesta)
             || (preg_match('/[?¿]/u', $respuesta) && preg_match('/\b(?:robotito|tour|recorrido)\b/', $respuesta));
     }
 
