@@ -998,7 +998,8 @@ class SupportCodexService
                 if (! $this->confirms_explicit_closure($ticket, $case, $confirmation)) {
                     // Ticket 168: el cierre sin confirmación explícita del cliente no se entrega ni se degrada. No se
                     // toca el caso, la reserva ni la atención: el rechazo se resuelve fuera de la transacción con un
-                    // 422 estable (`cierre_sin_confirmacion`) y Martín reintenta `responder` en el mismo turno. Si no
+                    // 422 con el código `confirmation_required` (el único que el monitor ya traduce a texto para Martín;
+                    // un código nuevo cae en el rechazo genérico y deja al cliente sin respuesta) y Martín reintenta `responder` en el mismo turno. Si no
                     // reintenta, la reserva vence y el mensaje sin contestar vuelve a la cola del monitor.
                     return null;
                 }
@@ -1058,7 +1059,7 @@ class SupportCodexService
         });
         if ($operation === null) {
             // Cierre sin confirmación explícita: nada se envió ni se modificó. El agente debe responder sin cerrar.
-            $this->fail(422, 'cierre_sin_confirmacion', 'El cliente no confirmó que esté resuelto: no se cierra. Respondé con acción `responder` con tu mensaje (sin cerrar) y dejá el ticket abierto.');
+            $this->fail(422, 'confirmation_required', 'El cliente no confirmó que esté resuelto: no se cierra. Respondé con acción `responder` con tu mensaje (sin cerrar) y dejá el ticket abierto.');
         }
         if (! $operation->wasRecentlyCreated || $operation->status === 'awaiting_approval') {
             return $this->operation_result($operation);
