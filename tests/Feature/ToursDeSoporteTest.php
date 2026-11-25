@@ -3029,22 +3029,27 @@ class ToursDeSoporteTest extends TestCase
         $this->assertSame(0, $this->tours_enviados_al_puente());
     }
 
+    /**
+     * Ronda 3 (rediseño de Lucas): un mensaje posterior al pedido, dentro de la ráfaga, lo anula SALVO que sea
+     * claramente de «sigo necesitándolo» (lista blanca corta). Ante la duda no hay consentimiento y Martín invita.
+     */
     public function mensajes_168_que_anulan_el_pedido(): array
     {
-        return [
-            'se retracta' => ['mejor no, ya lo resolví'],
-            'ya no hace falta' => ['ya no hace falta'],
-            'pregunta sobre robotito' => ['¿y robotito qué hace?'],
-            'ah no, ya pude' => ['ah no, ya pude'],
-            'ya lo resolví, gracias' => ['ya lo resolví, gracias'],
-            'no gracias' => ['no gracias'],
-            'no importa' => ['no importa'],
-            'ya me salió' => ['ya me salió'],
-            'nada, ya fue' => ['nada, ya fue'],
-            'ya está' => ['ya está'],
-            'ya lo hice' => ['ya lo hice'],
-            'ya pude' => ['Ya pude!'],
+        $frases = [
+            'no, gracias', 'No gracias', 'al final pude', 'pude!', 'Pude hacerlo, gracias', 'ahí me salió', 'Listo!',
+            'Ahora sí funciona', 'Encontré cómo hacerlo', 'olvidá', 'dejá', 'nah, dejá', 'No, está bien',
+            'ignorá lo anterior', 'ah no, ya pude', 'ya lo resolví, gracias', 'ya me salió', 'nada, ya fue',
+            // Los de la ronda 2 siguen anulando.
+            'mejor no, ya lo resolví', 'ya no hace falta', '¿y robotito qué hace?', 'no importa', 'ya está', 'ya lo hice', 'Ya pude!',
+            // Lo que no es claramente «sigo necesitándolo»: emojis sueltos, mensajes largos o con pregunta.
+            '👍', '🙏', 'no entiendo cómo se hace', 'jaja ¿y eso cuánto sale?', 'bueno, lo veo mañana con calma y te aviso',
         ];
+        $casos = [];
+        foreach ($frases as $frase) {
+            $casos[$frase] = [$frase];
+        }
+
+        return $casos;
     }
 
     /** @dataProvider mensajes_168_que_no_anulan_el_pedido */
@@ -3060,7 +3065,15 @@ class ToursDeSoporteTest extends TestCase
         return [
             'risa y queja' => ['Jajaja porque no pude hacerlo'],
             'no pude' => ['no pude'],
-            'no entiendo' => ['no entiendo cómo se hace'],
+            'no me sale' => ['no me sale'],
+            'ayudame porfa' => ['ayudame porfa'],
+            'no puedo' => ['No puedo.'],
+            'por favor' => ['por favor!!'],
+            'necesito' => ['necesito'],
+            'jeje' => ['jeje'],
+            'no encuentro, ayuda' => ['no encuentro, ayuda'],
+            'dale' => ['Dale'],
+            'sí' => ['Sí'],
         ];
     }
 
