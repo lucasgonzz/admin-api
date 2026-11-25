@@ -34,7 +34,7 @@ use Tests\TestCase;
 class SoporteAutomaticoEnCodexTest extends TestCase
 {
     /** Rechazo estable de un `cerrar` sin confirmación explícita del cliente (ticket 168, ronda 3). */
-    private const MENSAJE_CIERRE_SIN_CONFIRMACION = 'cierre_sin_confirmacion: El cliente no confirmó que esté resuelto: no se cierra. Respondé con acción `responder` con tu mensaje (sin cerrar) y dejá el ticket abierto.';
+    private const MENSAJE_CIERRE_SIN_CONFIRMACION = 'confirmation_required: El cliente no confirmó que esté resuelto: no se cierra. Respondé con acción `responder` con tu mensaje (sin cerrar) y dejá el ticket abierto.';
 
     use DatabaseTransactions;
 
@@ -2618,7 +2618,7 @@ Acá se ve cómo configurar las cuotas: https://recursos.comerciocity.com/?v=T11
 
     // ---------------------------------------------------------------------------------------------------------------
     // Ticket 168 (24/11/2026), rediseño de la ronda 3: un `cerrar` sin confirmación explícita NO se entrega ni se
-    // degrada. El servidor no envía nada, responde 422 con el código estable `cierre_sin_confirmacion` y deja el caso
+    // degrada. El servidor no envía nada, responde 422 con el código estable `confirmation_required` (el que el monitor ya conoce) y deja el caso
     // y la reserva como estaban para que Martín reintente con `responder` en el mismo turno.
     // ---------------------------------------------------------------------------------------------------------------
 
