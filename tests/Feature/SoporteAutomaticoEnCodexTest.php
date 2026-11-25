@@ -1690,6 +1690,10 @@ class SoporteAutomaticoEnCodexTest extends TestCase
         $this->assertSame(0, SupportCodexOperation::where('support_ticket_id', $ticket->id)->where('action', 'cerrar')->count());
         // La reserva sigue vigente: el ticket no se ofrece a otro monitor mientras Martín lo atiende.
         $this->getJson($this->base . '/pending', $this->headers)->assertJsonCount(0, 'tickets');
+        // La reserva vigente permite soltarla (antes el rechazo ya la había soltado y esto daba 423).
+        $this->postJson($this->base . '/tickets/' . $ticket->id . '/release', [
+            'lease_token' => $claim['lease_token'],
+        ], $this->headers)->assertOk();
         $message = $this->inbound($ticket, 'Sí, ya quedó resuelto, muchas gracias.');
         $this->getJson($this->base . '/pending', $this->headers)->assertJsonCount(1, 'tickets');
         $claim = $this->claim($ticket);
