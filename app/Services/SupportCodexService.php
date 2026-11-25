@@ -995,39 +995,14 @@ class SupportCodexService
             }
             if ($input['action'] === 'cerrar') {
                 $confirmation = $this->confirmation_message($ticket, $input);
-                // Ticket 168: sin confirmación no se cierra, pero si el cuerpo es una respuesta útil se le entrega al
-                // cliente como una respuesta común (el ticket sigue abierto). Sólo la cortesía o el anuncio de cierre
-                // quedan para revisión manual como antes.
-                // Con una misión pendiente que bloquea `cerrar` tampoco se degrada: el texto saldría sin pasar por
-                // `assert_mission_allows_action` y el cliente recibiría algo que el cierre no podía decir.
-                $respuesta_util = ($this->confirms_explicit_closure($ticket, $case, $confirmation)
-                    || $this->mission_blocks_action($case, 'cerrar', isset($input['mission_id']) ? (int) $input['mission_id'] : null))
-                    ? null : $this->respuesta_sin_cierre((string) ($input['body'] ?? ''));
-                if ($respuesta_util !== null) {
-                    $input['action'] = 'responder';
-                    $input['body'] = $respuesta_util;
-                    unset($input['confirmation_message_id']);
-                    \Illuminate\Support\Facades\Log::info('Soporte Codex: cierre sin confirmación degradado a respuesta.', [
-                        'ticket_id' => $ticket->id, 'expected_message_id' => $input['expected_message_id'],
-                    ]);
-                } elseif (! $this->confirms_explicit_closure($ticket, $case, $confirmation)) {
-                    if (! empty($input['thread_id'])) {
-                        $this->bind_thread($case, $input['thread_id']);
-                    }
-                    $case->state = 'manual_review';
-                    if (! $case->is_agent_requested_review()) {
-                        $case->review_reason = self::CONFIRMATION_REVIEW_REASON;
-                        $case->review_requested_message_id = null;
-                    }
-                    $case->lease_hash = null;
-                    $case->lease_expires_at = null;
-                    $case->save();
-                    $this->request_attention($ticket);
+                if (! $this->confirms_explicit_closure($ticket, $case, $confirmation)) {
+                    // Ticket 168: el cierre sin confirmación explícita del cliente no se entrega ni se degrada. No se
+                    // toca el caso, la reserva ni la atención: el rechazo se resuelve fuera de la transacción con un
+                    // 422 estable (`cierre_sin_confirmacion`) y Martín reintenta `responder` en el mismo turno. Si no
+                    // reintenta, la reserva vence y el mensaje sin contestar vuelve a la cola del monitor.
                     return null;
                 }
-                if ($input['action'] === 'cerrar') {
-                    $this->assert_mission_allows_action($case, $input['action'], isset($input['mission_id']) ? (int) $input['mission_id'] : null);
-                }
+                $this->assert_mission_allows_action($case, $input['action'], isset($input['mission_id']) ? (int) $input['mission_id'] : null);
             } elseif (! isset($input['mission_progress_hash']) && $attachment === null && $proposal === null && ! isset($input['upgrade_reconfirmation']) && $this->can_close_on_reply($ticket, $case, $input)) {
                 // La operación guarda la acción efectiva. El replay conserva el hash del pedido original.
                 $input['action'] = 'cerrar';
@@ -1082,18 +1057,13 @@ class SupportCodexService
             return $operation;
         });
         if ($operation === null) {
-            // El freno del entrante queda confirmado antes de devolver el rechazo del cierre.
-            $this->fail(422, 'confirmation_required', 'El mensaje no confirma de forma suficiente que el caso quedó resuelto.');
+            // Cierre sin confirmación explícita: nada se envió ni se modificó. El agente debe responder sin cerrar.
+            $this->fail(422, 'cierre_sin_confirmacion', 'El cliente no confirmó que esté resuelto: no se cierra. Respondé con acción `responder` con tu mensaje (sin cerrar) y dejá el ticket abierto.');
         }
         if (! $operation->wasRecentlyCreated || $operation->status === 'awaiting_approval') {
             return $this->operation_result($operation);
         }
-        if ($operation->action === 'responder' && $input['action'] === 'cerrar') {
-            // Cierre degradado a respuesta dentro de la transacción: se repite sobre el $input local, sin marcar cierre inferido.
-            $input['action'] = 'responder';
-            $input['body'] = (string) $this->respuesta_sin_cierre((string) ($input['body'] ?? ''));
-            unset($input['confirmation_message_id']);
-        } elseif ($operation->action !== $input['action']) {
+        if ($operation->action !== $input['action']) {
             $input['action'] = $operation->action;
             $input['confirmation_message_id'] = (int) $operation->expected_message_id;
             $input['_inferred_closure'] = true;
@@ -2662,41 +2632,6 @@ class SupportCodexService
     {
         return $ticket->status !== 'open' || ($case !== null && $case->state === 'closed')
             || ! $ticket->claude_auto_reply || $this->has_unfinished_operation($ticket->id);
-    }
-
-    /**
-     * Texto que se le puede entregar al cliente cuando se rechazó un cierre por falta de confirmación: quita una
-     * cortesía inicial («De nada ...») y devuelve el resto. Devuelve null si no queda nada o si lo que queda anuncia
-     * el cierre del caso (con el ticket abierto confundiría al cliente).
-     *
-     * @param string $body Cuerpo que escribió el agente para el cierre.
-     *
-     * @return string|null
-     */
-    private function respuesta_sin_cierre(string $body): ?string
-    {
-        // Se quita SÓLO la cortesía inicial exacta: «De nada» (con o sin «¡») + signos, y un nombre propio corto
-        // únicamente si lo cierra un «!», un «.» o el fin del texto. Si no hay un terminador claro el texto queda
-        // intacto: nunca puede salir una frase partida («De nada Cris, cualquier cosa» no se recorta a mitad de palabra).
-        $resto = trim((string) preg_replace(
-            '/^[\s¡!]*de nada\b(?:(?-i:\s+\p{Lu}\p{L}{1,19})\s*(?:[!.]+|$)|\s*[!.,]+|(?=\s)|$)\s*/iu', '', $body
-        ));
-        // «Gracias por confirmarme» tras un cierre rechazado es texto de cierre: se quita si es una oración completa.
-        $resto = trim((string) preg_replace(
-            '/^(?:muchas\s+)?gracias\s+por\s+(?:confirm|avis)\p{L}*[^.!?\n]{0,40}(?:[.!]+|$)\s*/iu', '', $resto
-        ));
-        $resto = trim((string) preg_replace('/^[\s\-]+|[\s\-]+$/u', '', $resto));
-        // Una sola palabra suelta (un nombre que quedó solo, «Cris!») es cortesía, no una respuesta.
-        if ($resto === '' || preg_match('/^[\p{L}]{1,20}[\s!.,¡]*$/u', $resto)) {
-            return null;
-        }
-        // Un anuncio de cierre no tiene sentido si el ticket sigue abierto.
-        $ascii = mb_strtolower(Str::ascii($resto));
-        if (preg_match('/\b(?:cierro|cerramos|cerrad[oa]|cierre|doy por (?:cerrad|resuelt)\w*|queda resuelt\w*)\b/', $ascii)) {
-            return null;
-        }
-
-        return $resto;
     }
 
     private function pending_reason_for(SupportTicket $ticket, ?SupportCodexCase $case, SupportMessage $last, bool $supports_upgrade_agreement = false, bool $supports_mission_progress = false): ?string

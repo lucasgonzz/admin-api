@@ -449,20 +449,42 @@ class SupportTourService
     }
 
     /**
-     * Un mensaje posterior al pedido lo anula si se retracta o si pregunta por Robotito, el tour o el recorrido.
+     * Un mensaje posterior al pedido, dentro de la ráfaga, lo anula SALVO que sea claramente de «sigo
+     * necesitándolo» (ticket 168, rediseño de la ronda 3). Las listas de frases que retiran el pedido dejaban
+     * huecos; se invierte la regla: sólo una lista blanca corta y conservadora no anula, y ante la duda no hay
+     * consentimiento (Martín vuelve a invitar). Lo que no anula: risas («jaja»), la queja que acompaña al pedido
+     * («no pude», «no puedo», «no me sale», «no logro», «no entiendo», «no encuentro», con o sin «porque») y las
+     * muletillas de pedir ayuda («por favor», «porfa», «ayuda», «ayudame», «necesito», «dale», «si»). Un mensaje
+     * sólo cuenta si TODO su texto sale de esa lista: «al final pude», «no, gracias», «listo», emojis sueltos,
+     * mensajes largos o con pregunta anulan.
      *
      * @param string $respuesta Ya normalizada (minúsculas, sin acentos).
      *
-     * @return bool
+     * @return bool true si el mensaje anula el pedido.
      */
     private function anula_pedido(string $respuesta): bool
     {
-        // Retractación o «ya lo resolví»: ante la duda no hay consentimiento. «no pude» solo NO anula (es la queja
-        // que acompaña al pedido: «Jajaja porque no pude hacerlo»), sí «ya pude», «ya lo resolví», «no gracias»...
-        return (bool) preg_match('/\b(?:no quiero|no lo quiero|ya no|mejor no|no hace falta|no necesito|no te preocupes|olvidate|dejalo|deja nomas|cancel\w*)\b/', $respuesta)
-            || (bool) preg_match('/\b(?:ah no|no gracias|no importa|nada ya|ya fue|ya esta|ya listo)\b/', preg_replace('/[^a-z0-9\s]+/', ' ', $respuesta))
-            || (bool) preg_match('/\bya (?:lo |la |me )?(?:pude|resolvi|solucione|arregle|hice|logre|termine|salio|funciono|anda|vi|entendi|encontre)\b/', $respuesta)
-            || (preg_match('/[?¿]/u', $respuesta) && preg_match('/\b(?:robotito|tour|recorrido)\b/', $respuesta));
+        // Una pregunta nunca es «sigo necesitándolo» sin más: ante la duda anula.
+        if (preg_match('/[?¿]/u', $respuesta)) {
+            return true;
+        }
+
+        // Sin acentos ni puntuación, con los espacios colapsados («Jajaja, porque no pude!» -> «jajaja porque no pude»).
+        $texto = trim((string) preg_replace('/[^a-z0-9]+/', ' ', $respuesta));
+        if ($texto === '') {
+            // Sólo emojis o signos: no dice que siga necesitándolo.
+            return true;
+        }
+
+        // Se quitan, una por una, las frases de la lista blanca; si no queda nada, el mensaje es «sigo necesitándolo».
+        // «no pude / no puedo / no logro» admiten un único infinitivo detrás («no pude hacerlo»), que es la queja
+        // del propio ticket 168; cualquier otra palabra («no pude, ya lo resolví») deja resto y anula.
+        $lista_blanca = '/\b(?:(?:ja|je|ji){2,}|porque|por favor|porfa|porfavor|ayuda|ayudame|necesito|dale|si'
+            . '|no (?:pude|puedo|logro)(?: [a-z]{2,}(?:ar|er|ir)(?:l[oa]s?|me|se)?)?'
+            . '|no (?:me sale|entiendo|encuentro))\b/';
+        $resto = trim((string) preg_replace('/\s+/', ' ', (string) preg_replace($lista_blanca, ' ', $texto)));
+
+        return $resto !== '';
     }
 
     /**
