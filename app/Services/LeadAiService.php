@@ -11358,7 +11358,7 @@ BLOQUE_DEL_MANUAL;
         /* Misión wa-conversaciones-lead (27/11/2026): además del hilo con Martín, el historial lleva lo que Lucas habló con el lead
          * por su WhatsApp personal y lo que el lead charló en soporte (los últimos 30 de cada canal, ya con su etiqueta). Los turnos
          * extra se INTERCALAN por fecha SIN reordenar los `lead_messages`: cada uno sale justo antes del primer mensaje del lead cuya
-         * `created_at` es posterior a su momento (empate: después del del lead). Así el orden del hilo de siempre queda idéntico y,
+         * `created_at` es posterior a su momento (si empatan, después del del lead). Así el orden del hilo de siempre queda idéntico y,
          * sin turnos extra, la salida es byte a byte la de antes. El interruptor `lead_historial_otros_canales` ('0') lo apaga sin
          * deploy; cualquier falla de esta parte se registra y deja el historial como estaba (nunca rompe a Martín). */
         $turnos_extra = [];
