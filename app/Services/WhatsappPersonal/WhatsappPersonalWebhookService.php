@@ -143,6 +143,7 @@ class WhatsappPersonalWebhookService
         ]);
 
         if ($creadas > 0) {
+            $this->encolar_transcripcion_si_falta($wamid, $tipo, $origen, $media['id'], $this->cuerpo_de($mensaje, $tipo));
             $this->actualizar_chat($telefono, $nombre, $sent_at, $direccion === 'in' && $origen !== 'history_sync');
             Log::channel('daily')->info('WhatsappPersonal: mensaje guardado.', [
                 'message_id' => $wamid,
@@ -152,6 +153,43 @@ class WhatsappPersonalWebhookService
         }
 
         return 'guardado';
+    }
+
+    /**
+     * Encola la transcripción de respaldo de un audio recién guardado que llegó SIN texto (misión wa-conversaciones-lead).
+     *
+     * Sólo mira configuración y la fila: no sale a la red (la transcripción la hace el job). No se encola si el mensaje no es un
+     * audio con adjunto, si Kapso ya mandó el texto, si es historial sincronizado (puede traer cientos de audios viejos) o si la
+     * transcripción está deshabilitada. Cualquier falla se registra y NUNCA corta el guardado del mensaje.
+     *
+     * @param string      $wamid    Id del mensaje (para buscar la fila recién insertada).
+     * @param string      $tipo     Tipo guardado.
+     * @param string      $origen   Origen guardado (`history_sync`, `business_app`…).
+     * @param string|null $media_id Id del adjunto en Meta.
+     * @param string|null $cuerpo   Texto guardado (la transcripción de Kapso, si vino).
+     *
+     * @return void
+     */
+    private function encolar_transcripcion_si_falta(string $wamid, string $tipo, string $origen, $media_id, $cuerpo): void
+    {
+        if ($tipo !== 'audio' || trim((string) $cuerpo) !== '' || $media_id === null || $media_id === '' || $origen === 'history_sync') {
+            return;
+        }
+
+        try {
+            if (! (new \App\Services\WhatsappOutboundAudioTranscriptionService())->is_enabled()) {
+                return;
+            }
+
+            $id = DB::table('whatsapp_personal_messages')->where('whatsapp_message_id', $this->texto_corto($wamid, 128))->value('id');
+            if ($id === null) {
+                return;
+            }
+
+            \App\Jobs\TranscribePersonalAudioJob::dispatch((int) $id)->onConnection('database');
+        } catch (\Throwable $e) {
+            Log::channel('daily')->warning('WhatsappPersonal: no se pudo encolar la transcripción del audio.', ['error' => get_class($e)]);
+        }
     }
 
     /**
