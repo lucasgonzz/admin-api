@@ -178,7 +178,7 @@ class TranscripcionDeAudioPersonalTest extends BaseDelNumeroPersonal
         $this->crear_personal();
         $this->transcripcion(true);
         $this->fakear_http([
-            'https://api.kapso.ai/meta/whatsapp/v24.0/MEDIA-AUD-1*'   => Http::response('OggS-bytes-del-audio', 200),
+            'https://api.kapso.ai/meta/whatsapp/v24.0/MEDIA-AUD-1*'   => Http::response('OggS-bytes-del-audio-con-relleno-suficiente-para-superar-el-minimo-de-cien-bytes-que-exige-el-servicio-0123456789', 200),
             'https://api.openai.com/v1/audio/transcriptions'          => Http::response(['text' => 'texto transcripto'], 200),
         ]);
 

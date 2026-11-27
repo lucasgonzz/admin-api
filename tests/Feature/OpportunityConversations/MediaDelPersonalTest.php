@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\URL;
 class MediaDelPersonalTest extends BaseDeConversaciones
 {
     /** Bytes que «devuelve Kapso» en estas pruebas. */
-    const BINARIO = 'OggS-bytes-del-audio-de-prueba';
+    const BINARIO = 'OggS-bytes-del-audio-de-prueba-con-relleno-suficiente-para-superar-el-minimo-de-cien-bytes-que-exige-el-servicio-de-media-0123456789';
 
     /**
      * Número personal listo y Kapso devolviendo el binario del audio sembrado.
@@ -118,8 +118,9 @@ class MediaDelPersonalTest extends BaseDeConversaciones
         $s = $this->armar();
 
         // Una URL real sirve (la ruta existe) ...
+        $url_real = $this->url_del_audio($s);
         $this->sin_sesion();
-        $this->get($this->url_del_audio($s))->assertOk();
+        $this->get($url_real)->assertOk();
 
         // ... y una firmada para un id que no existe da 404 con código.
         $inexistente = URL::temporarySignedRoute('conversation.personal.media.file', now()->startOfDay()->addDays(2), ['id' => 987654321]);
@@ -139,8 +140,9 @@ class MediaDelPersonalTest extends BaseDeConversaciones
     {
         $s = $this->armar();
 
+        $url_real = $this->url_del_audio($s);
         $this->sin_sesion();
-        $this->get($this->url_del_audio($s))->assertOk();
+        $this->get($url_real)->assertOk();
 
         $texto = $s['ids']['personal'][0];
         $url   = URL::temporarySignedRoute('conversation.personal.media.file', now()->startOfDay()->addDays(2), ['id' => $texto]);
