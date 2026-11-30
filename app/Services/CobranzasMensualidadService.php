@@ -1369,8 +1369,11 @@ class CobranzasMensualidadService
 
         if (empty($traido['soportado'])) {
             return [
-                'soportado' => false,
-                'error'     => $traido['error'] ?? 'No se pudo consultar al cliente.',
+                'soportado'    => false,
+                'error'        => $traido['error'] ?? 'No se pudo consultar al cliente.',
+                // Por qué falló y si vale la pena reintentar: el SPA sólo bloquea el botón si el motivo es permanente.
+                'motivo'       => $traido['motivo'] ?? 'error_del_cliente',
+                'reintentable' => (bool) ($traido['reintentable'] ?? false),
             ];
         }
 
@@ -1387,11 +1390,21 @@ class CobranzasMensualidadService
             'payment_expired_at'   => $client->payment_expired_at,
         ]);
 
+        /* Cuándo se trajo el dato: los empleados son de sólo lectura en el admin y la pantalla muestra
+         * «Traído del sistema el …» (misión cobranza-sincronia-y-bloqueo, 30/11/2026). */
+        $client->cantidad_empleados_traida_at = now();
+        $client->save();
+
         return [
-            'soportado'          => true,
-            'cantidad_empleados' => (int) $client->cantidad_empleados,
-            'total_mensualidad'  => $client->total_mensualidad !== null ? (float) $client->total_mensualidad : null,
-            'snapshot'           => $traido,
+            'soportado'                    => true,
+            'motivo'                       => 'ok',
+            'reintentable'                 => false,
+            'cantidad_empleados'           => (int) $client->cantidad_empleados,
+            'cantidad_empleados_traida_at' => $client->cantidad_empleados_traida_at->toIso8601String(),
+            'total_mensualidad'            => $client->total_mensualidad !== null ? (float) $client->total_mensualidad : null,
+            'snapshot'                     => $traido,
+            // Estado completo del cliente para refrescar la ficha sin otra llamada.
+            'estado'                       => $this->mensualidad_service->estado($client),
         ];
     }
 }
