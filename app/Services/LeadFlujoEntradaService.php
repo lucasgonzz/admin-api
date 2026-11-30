@@ -1905,6 +1905,73 @@ class LeadFlujoEntradaService
     }
 
     /**
+     * Saca del mensaje toda oración que confirma un turno de demo concreto (hora, día, reserva, «te llega el mail») y deja en su lugar,
+     * una sola vez, el aviso de que Juan se comunica con el lead para prepararle la demo ({@see texto_aviso_juan()}).
+     *
+     * Se usa cuando la acción de agenda se descartó (la política condicional no la permitió): el texto no puede prometer un horario que
+     * no se reservó. Es la misma idea que {@see sin_promesa_de_juan()}: reemplazar la promesa, no dejarla.
+     *
+     * @param array<string, mixed> $parsed Paquete del agente.
+     *
+     * @return array<string, mixed> El paquete con el texto sin la confirmación del turno (intacto si no confirmaba ninguno).
+     */
+    public static function sin_confirmar_un_turno(array $parsed): array
+    {
+        $mensaje = isset($parsed['mensaje_sugerido']) ? (string) $parsed['mensaje_sugerido'] : '';
+        if (trim($mensaje) === '') {
+            return $parsed;
+        }
+
+        /* Una oración confirma un turno si trae una hora, habla de reservar/agendar/turno, o junta un día de la semana con la demo. */
+        $confirma_un_turno = function (string $oracion): bool {
+            if (strpos($oracion, '?') !== false) {
+                return false;
+            }
+            if (preg_match('/\b\d{1,2}\s*(?::|\.)\s*\d{2}\b|\ba\s+las\s+\d|\b\d{1,2}\s*(?:hs|h)\b|reserv|agend|\bturno\b|te\s+llega(?:r[aá])?\s+(?:el\s+)?(?:mail|correo)/iu', $oracion) === 1) {
+                return true;
+            }
+
+            return preg_match('/\b(?:lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|ma[nñ]ana|hoy)\b/iu', $oracion) === 1
+                && preg_match('/\b(?:demo|confirm\w*|qued\w*|llam\w*)\b/iu', $oracion) === 1;
+        };
+
+        $aviso      = self::texto_aviso_juan();
+        $hubo_turno = false;
+        /* Si el texto ya avisa que Juan se comunica, las oraciones del turno se quitan sin sumar otro aviso. */
+        $ya_avisa  = stripos($mensaje, 'prepararte la demo') !== false;
+        $segmentos = [];
+        foreach (preg_split('/\n---\n/u', $mensaje) as $segmento) {
+            $nuevas = [];
+            foreach (preg_split('/(?<=[.!?])\s+/u', trim($segmento)) as $oracion) {
+                if ($oracion === '') {
+                    continue;
+                }
+                if ($confirma_un_turno($oracion)) {
+                    $hubo_turno = true;
+                    if (! $ya_avisa) {
+                        $nuevas[] = $aviso;
+                        $ya_avisa = true;
+                    }
+                    continue;
+                }
+                $nuevas[] = $oracion;
+            }
+            $texto = trim(implode(' ', $nuevas));
+            if ($texto !== '') {
+                $segmentos[] = $texto;
+            }
+        }
+
+        if (! $hubo_turno) {
+            return $parsed;
+        }
+
+        $parsed['mensaje_sugerido'] = implode("\n---\n", $segmentos);
+
+        return self::sumar_nota_al_razonamiento($parsed, 'Agenda: la política no permite reservar solo; se descartó la acción y el texto no confirma un horario (Juan se comunica).');
+    }
+
+    /**
      * ¿El lead dijo que sí de verdad? Devuelve el motivo de que NO, o null si el sí vale.
      *
      * Reglas (la validación es del servidor, no del modelo):

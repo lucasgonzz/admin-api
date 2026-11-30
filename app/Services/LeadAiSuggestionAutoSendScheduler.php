@@ -54,8 +54,8 @@ class LeadAiSuggestionAutoSendScheduler
         }
 
         $lead_actual = Lead::query()->find($message->lead_id);
-        if (AgendaDemoAutomaticaPolicy::activa() && $lead_actual !== null
-            && ! app(AgendaDemoAutomaticaPolicy::class)->evaluar($lead_actual, $message->pending_actions ?: [], $message, 'programacion')['permitido']) {
+        /* Ronda 5: con el envío sin aprobación la política de agenda no retiene (sólo descarta una acción de agenda no permitida). */
+        if ($lead_actual !== null && LeadEnvioSinAprobacion::politica_de_agenda_retiene($lead_actual, $message->pending_actions ?: [], $message, 'programacion')) {
             $this->retener_para_aprobacion_humana($message);
             return;
         }

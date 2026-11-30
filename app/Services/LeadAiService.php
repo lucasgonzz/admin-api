@@ -6203,9 +6203,19 @@ TXT;
             }
             $decision = app(AgendaDemoAutomaticaPolicy::class)->evaluar($lead->fresh() ?: $lead, $parsed, null, 'generacion');
             $parsed['decision_agenda'] = $decision;
-            // También el camino automático difiere los efectos hasta el servicio de envío:
-            // disponibilidad y permisos se releen bajo los locks existentes, sin promesas huérfanas.
-            return $this->create_pending_agendamiento_message($lead, $parsed, $is_followup, $calendar_snapshot, ! $decision['permitido']);
+
+            /* 🔴 Ronda 5 (30/11/2026, simulación con la configuración de PRODUCCIÓN: la clave vale '1'): con el envío sin aprobación
+             * prendido la política NUNCA retiene el mensaje. Si no permite la agenda, se descarta la ACCIÓN (agendar_demo/cancelar_demo:
+             * no se reserva nada, y el texto no confirma un horario) y el paquete sigue por el camino común de abajo, que aplica sus
+             * acciones en el momento (escalada, tarea, estado) y deja salir el mensaje solo. Con la política permitiendo, o con el
+             * interruptor apagado (camino de vuelta), todo sigue como estaba. */
+            if (! $decision['permitido'] && LeadEnvioSinAprobacion::activo()) {
+                $parsed = LeadEnvioSinAprobacion::sin_la_accion_de_agenda($parsed, (string) $lead->status);
+            } else {
+                // También el camino automático difiere los efectos hasta el servicio de envío:
+                // disponibilidad y permisos se releen bajo los locks existentes, sin promesas huérfanas.
+                return $this->create_pending_agendamiento_message($lead, $parsed, $is_followup, $calendar_snapshot, ! $decision['permitido']);
+            }
         }
         /*
          * GENERALIZACIÓN (prompt 319, 9/7/2026): hasta acá solo el tramo de agenda difería sus
@@ -6723,7 +6733,11 @@ TXT;
             $lead = $lead->fresh() ?: $lead;
             $decision = app(AgendaDemoAutomaticaPolicy::class)->evaluar($lead, $parsed_efectivo, $message->fresh() ?: $message, 'aplicacion');
             if (! $decision['permitido']) {
-                throw new \InvalidArgumentException('Agenda retenida: ' . $decision['motivo']);
+                /* Ronda 5: sin aprobación la política no frena el mensaje. Lo único que no se aplica solo es la acción de agenda. */
+                if (! LeadEnvioSinAprobacion::activo()) {
+                    throw new \InvalidArgumentException('Agenda retenida: ' . $decision['motivo']);
+                }
+                unset($parsed_efectivo['agendar_demo'], $parsed_efectivo['cancelar_demo']);
             }
             unset($parsed_efectivo['forzar_slot'], $parsed_efectivo['correo_corregido_manualmente']);
             $parsed_efectivo['origen_agenda_automatico'] = true;

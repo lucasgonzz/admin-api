@@ -104,8 +104,9 @@ class AutoSendLeadAiSuggestionJob implements ShouldQueue
             return;
         }
 
-        if (\App\Services\AgendaDemoAutomaticaPolicy::activa() && $message->lead !== null
-            && ! app(\App\Services\AgendaDemoAutomaticaPolicy::class)->evaluar($message->lead, $message->pending_actions ?: [], $message, 'job')['permitido']) {
+        /* Ronda 5: con el envío sin aprobación la política de agenda no retiene (sólo descarta una acción de agenda no permitida). */
+        if ($message->lead !== null
+            && \App\Services\LeadEnvioSinAprobacion::politica_de_agenda_retiene($message->lead, $message->pending_actions ?: [], $message, 'job')) {
             $scheduler->retener_para_aprobacion_humana($message);
             return;
         }

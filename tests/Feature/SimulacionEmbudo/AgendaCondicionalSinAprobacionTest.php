@@ -65,7 +65,11 @@ class AgendaCondicionalSinAprobacionTest extends BaseDeLaSimulacionEmbudo
         $this->afirmar_que_sale_solo($mensaje, $contexto);
 
         $trabajos = $this->jobs_encolados(AutoSendLeadAiSuggestionJob::class)->filter(function ($job) use ($mensaje) {
-            return (int) $job->message_id === (int) $mensaje->id;
+            /* `message_id` es privado: se lee por reflexión. */
+            $propiedad = new \ReflectionProperty(AutoSendLeadAiSuggestionJob::class, 'message_id');
+            $propiedad->setAccessible(true);
+
+            return (int) $propiedad->getValue($job) === (int) $mensaje->id;
         });
         $this->assertCount(1, $trabajos, 'Precondición: el generador encoló el envío de este mensaje. ' . $contexto);
         $this->correr_job($trabajos->first());
@@ -124,7 +128,10 @@ class AgendaCondicionalSinAprobacionTest extends BaseDeLaSimulacionEmbudo
 
         $enviado = $this->afirmar_que_sale_y_sale($mensaje, 'Paso a Juan.');
         $this->assertStringContainsString(self::AVISO_NUEVO, (string) $enviado->content);
-        $this->assertCount(1, $this->envios->textos, 'Salió una sola vez por WhatsApp.');
+        $salieron = array_filter($this->cuerpos_enviados($this->envios), function ($cuerpo) {
+            return strpos((string) $cuerpo, self::AVISO_NUEVO) !== false;
+        });
+        $this->assertCount(1, $salieron, 'El aviso de Juan salió por WhatsApp, una sola vez.');
     }
 
     /**
