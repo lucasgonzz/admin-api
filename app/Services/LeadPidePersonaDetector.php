@@ -2,6 +2,9 @@
 
 namespace App\Services;
 
+use App\Models\Lead;
+use App\Models\LeadMessage;
+
 /**
  * Detector del pedido explícito de hablar con una persona (misión simulacion-embudo-perfiles, U3).
  *
@@ -54,6 +57,58 @@ class LeadPidePersonaDetector
         }
 
         return false;
+    }
+
+    /**
+     * Aplica el pedido de una persona al paquete del agente: si el lead la pidió (clave `pide_persona` del modelo o frase detectada en
+     * su último mensaje), escala al lead (`requiere_intervencion_humana`, motivo «Pidió hablar con una persona») y cierra el mensaje con
+     * {@see LeadAiService::FRASE_PERSONA}, como último segmento. El agente NO se calla: el resto de la charla sigue.
+     *
+     * No repite: un lead ya escalado por este mismo motivo no vuelve a crear tarea ni a recibir la frase.
+     *
+     * @param Lead                 $lead   Lead del turno.
+     * @param array<string, mixed> $parsed Paquete del agente.
+     *
+     * @return array<string, mixed> El paquete, con la escalada y la frase si correspondía.
+     */
+    public static function aplicar_al_paquete(Lead $lead, array $parsed): array
+    {
+        /* Ya escalado por este motivo: no se repite la tarea ni la frase. */
+        if ((bool) $lead->requiere_intervencion_humana && trim((string) $lead->intervencion_motivo) === LeadAiService::MOTIVO_PIDE_PERSONA) {
+            return $parsed;
+        }
+
+        $pide = ! empty($parsed['pide_persona']);
+        if (! $pide) {
+            /* Último mensaje del lead (no evento de estado): su texto o la transcripción de su audio. */
+            $ultimo = LeadMessage::query()
+                ->where('lead_id', (int) $lead->id)
+                ->where('sender', 'lead')
+                ->where(function ($consulta) {
+                    $consulta->whereNull('is_status_event')->orWhere('is_status_event', false);
+                })
+                ->orderByDesc('id')
+                ->first();
+            $pide = $ultimo !== null && self::pide_persona((string) $ultimo->content);
+        }
+
+        if (! $pide) {
+            return $parsed;
+        }
+
+        if (empty($parsed['requiere_intervencion_humana'])) {
+            $parsed['requiere_intervencion_humana'] = true;
+            $parsed['motivo_intervencion']          = LeadAiService::MOTIVO_PIDE_PERSONA;
+        } elseif (trim((string) ($parsed['motivo_intervencion'] ?? '')) === '') {
+            $parsed['motivo_intervencion'] = LeadAiService::MOTIVO_PIDE_PERSONA;
+        }
+
+        $mensaje = trim((string) ($parsed['mensaje_sugerido'] ?? ''));
+        if (strpos($mensaje, LeadAiService::FRASE_PERSONA) === false) {
+            $parsed['mensaje_sugerido'] = $mensaje === '' ? LeadAiService::FRASE_PERSONA : $mensaje . "\n---\n" . LeadAiService::FRASE_PERSONA;
+        }
+
+        return $parsed;
     }
 
     /**

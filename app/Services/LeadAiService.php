@@ -84,6 +84,12 @@ class LeadAiService
      * sin prometer nada concreto y sin dar por sabido nada del sistema. Lo escribe el sistema, no
      * el agente, porque se usa justamente cuando lo que escribió el agente no se puede confiar.
      */
+    /** Frase con la que cierra el mensaje cuando el lead pidió hablar con una persona (Lucas, 29/11/2026). Debe coincidir con el conocimiento de Martín. */
+    const FRASE_PERSONA = 'Ahora le pido a una persona del equipo que revise el chat.';
+
+    /** Motivo de la escalada por pedido de una persona (lo ve Lucas en rojo en la bandeja y en la tarea). */
+    const MOTIVO_PIDE_PERSONA = 'Pidió hablar con una persona';
+
     const MENSAJE_DE_ESPERA_SIN_RESPALDO = 'Dame un momento que lo verifico bien y te contesto.';
 
     /**
@@ -455,7 +461,16 @@ TXT;
             'response' => $text,
         ]);
 
-        $parsed = $this->parse_json_response($text);
+        /* Reintento por JSON inválido o vacío (simulación del embudo, 29/11/2026: un lead quedó sin respuesta porque el modelo devolvió
+         * basura y nadie volvió a pedir). UN solo reintento con el mismo pedido; si vuelve a fallar, la excepción sube como siempre
+         * (el job la deja asentada en el hilo). */
+        try {
+            $parsed = $this->parse_json_response($text);
+        } catch (\RuntimeException $e) {
+            Log::warning($etiqueta_log . ' - JSON inválido, se reintenta una vez', ['lead_id' => $lead->id, 'error' => $e->getMessage()]);
+            $text   = $this->run_with_tools($system_payload, $user_content, $max_tokens, $http, $model, $respaldo_deepseek, $lead, $recursos_leidos);
+            $parsed = $this->parse_json_response($text);
+        }
 
         $gate_rechazo = false;
         $motivo_gate  = '';
@@ -6104,13 +6119,19 @@ TXT;
         $mensaje_inutilizable = false;
         $parsed               = $this->retener_el_mensaje_inutilizable($parsed, $mensaje_inutilizable);
 
+        /* Pedido de hablar con una persona (Lucas, 29/11/2026): escala al lead y el mensaje cierra con FRASE_PERSONA. Sólo en respuestas, no en seguimientos. */
+        if (! $is_followup) {
+            $parsed = LeadPidePersonaDetector::aplicar_al_paquete($lead, $parsed);
+        }
+
         if ($mensaje_inutilizable) {
             /* 🔴 El lead queda marcado para intervención humana YA (no recién al aprobar): es lo que le dice al respaldo
              * automático (LeadAiSuggestionAutoSendScheduler) que este mensaje de espera NO se auto-envía nunca, y la tarea
              * le avisa a una persona con el motivo. Update acotado y sin tocar claude_auto_reply, igual que
              * frenar_por_horario_no_disponible(): apagar el agente deja al lead mudo y no se revierte desde el panel. */
-            Lead::query()->whereKey($lead->id)->update(['requiere_intervencion_humana' => true]);
+            Lead::query()->whereKey($lead->id)->update(['requiere_intervencion_humana' => true, 'intervencion_motivo' => mb_substr((string) $parsed['motivo_intervencion'], 0, 255)]);
             $lead->requiere_intervencion_humana = true;
+            $lead->intervencion_motivo          = mb_substr((string) $parsed['motivo_intervencion'], 0, 255);
 
             $this->crear_tarea_de_intervencion_humana($lead, (string) $parsed['motivo_intervencion']);
 
@@ -8521,7 +8542,10 @@ TXT;
             // Persistir la flag de intervención humana y desactivar respuesta automática de Claude.
             // Ambos campos se salvan en el único $lead->save() de más abajo.
             $lead->requiere_intervencion_humana = true;
-            $lead->claude_auto_reply            = false;
+            /* 🔴 29/11/2026 (Lucas, caso Omar): escalar un tema NO apaga al agente: sigue contestando el resto de la charla. Antes acá se
+             * ponía claude_auto_reply = false y el lead quedaba mudo (6 mensajes sin respuesta). El motivo queda en el lead para la
+             * bandeja (rojo y primero) y para el prompt del turno siguiente. */
+            $lead->intervencion_motivo          = mb_substr($motivo_intervencion !== '' ? $motivo_intervencion : 'Claude detectó que esta conversación requiere revisión humana.', 0, 255);
 
             /* 🔴 Misión martin-mensaje-puntos, ronda 3: el paquete retenido por no tener un mensaje utilizable ya creó su
              * tarea y avisó a las personas (notificaciones de la tarea) al GENERARSE, en
@@ -11693,6 +11717,12 @@ TXT;
          * apagado o el lead está en otro estado (con su prueba, rige «YA CREO SU PRUEBA»; en la demo, el flujo de la demo). */
         $bloque_del_flujo = LeadFlujoEntradaService::bloque_para_el_agente($lead);
         $txt .= $bloque_del_flujo !== '' ? $bloque_del_flujo : LeadOfertaDePruebaService::bloque_para_el_agente($lead);
+
+        /* Tema ya derivado a una persona (U3): el agente no lo repite ni promete plazos, y sigue con el resto. */
+        if ((bool) $lead->requiere_intervencion_humana) {
+            $motivo_derivado = trim((string) $lead->intervencion_motivo) !== '' ? trim((string) $lead->intervencion_motivo) : 'revisión humana de la conversación';
+            $txt .= "\nTEMA DERIVADO A UNA PERSONA: " . $motivo_derivado . ". Ya le dijiste que lo consulta una persona del equipo; no lo repitas ni prometas plazos. Seguí contestando todo lo demás.\n";
+        }
 
         $txt .= "\n¿Qué respuesta sugerís y en qué estado debería quedar el lead?";
 
