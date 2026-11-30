@@ -93,11 +93,12 @@ class RespuestaEnMarkdownSeRecuperaTest extends BaseDeLaSimulacionEmbudo
     }
 
     /**
-     * (b) Si el reintento también es inválido, no se crea ningún mensaje y los pedidos son exactamente 2 (ni 1 ni 3).
+     * (b) Ronda 6: si el reintento TAMBIÉN vuelve sin mensaje ni estado, no se tira una excepción (el lead quedaría sin respuesta ni
+     * marca roja): sale el mensaje de espera, el lead queda escalado y el pedido a la IA fue exactamente 2.
      *
      * @return void
      */
-    public function test_dos_paquetes_incompletos_no_crean_mensaje(): void
+    public function test_dos_paquetes_incompletos_salen_con_el_mensaje_de_espera_y_escalan(): void
     {
         $lead = $this->lead_en_charla('contactado', 2);
         $this->fakear_la_ia_de_compromisos([
@@ -105,13 +106,11 @@ class RespuestaEnMarkdownSeRecuperaTest extends BaseDeLaSimulacionEmbudo
             '{"ficha_para_juan": {"dolor": "stock"}}',
         ]);
 
-        try {
-            app(LeadAiService::class)->generate_suggestion($lead->fresh(), false);
-            $this->fail('Con dos respuestas incompletas tiene que subir la excepción de siempre.');
-        } catch (\RuntimeException $e) {
-            $this->assertStringContainsString('incompleta', $e->getMessage());
-        }
+        $mensaje = app(LeadAiService::class)->generate_suggestion($lead->fresh(), false);
 
         $this->assertSame(2, $this->llamadas_a_la_ia(), 'Exactamente 2 pedidos.');
+        $this->assertSame(LeadAiService::MENSAJE_DE_ESPERA_SIN_RESPALDO, (string) $mensaje->content, 'Sale el mensaje neutro.');
+        $this->assertTrue((bool) $lead->fresh()->requiere_intervencion_humana, 'Y el lead queda escalado (marca roja).');
+        $this->afirmar_que_sale_solo($mensaje, 'El mensaje de espera no espera aprobación.');
     }
 }
