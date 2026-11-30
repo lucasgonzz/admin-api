@@ -800,7 +800,7 @@ class AcompanamientoSobreUnSistemaVivoPorClaudeTest extends BaseDeImplementacion
 
         /* Sin `etapa` (la actual, la 1) las acciones siguen andando. */
         $this->enviar($implementacion, 'actions', ['accion' => 'presentacion', 'canal' => 'whatsapp_web', 'texto' => 'Hola Panchito.'])->assertStatus(201);
-        $this->enviar($implementacion, 'actions', ['accion' => 'recordatorio', 'canal' => 'whatsapp_web', 'texto' => 'Seguimos.', 'etapa' => 1])->assertStatus(201);
+        $this->enviar($implementacion, 'actions', ['accion' => 'seguimiento', 'canal' => 'whatsapp_web', 'texto' => 'Seguimos.', 'etapa' => 1])->assertStatus(201);
 
         /* Y el WhatsApp, en dry-run por defecto, sobre la etapa actual. */
         $dry = $this->enviar($implementacion, 'whatsapp', ['texto' => 'Hola Panchito.', 'accion' => 'form_link']);
