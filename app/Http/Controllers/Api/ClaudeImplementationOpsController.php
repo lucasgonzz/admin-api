@@ -169,7 +169,7 @@ class ClaudeImplementationOpsController extends Controller
      * escribe nada: un parámetro que el endpoint no entiende (un `force`, un `automation_mode`, un
      * `phone`) suele ser alguien esperando que haga algo que no hace.
      */
-    const PARAMETROS_DEL_ALTA = ['lead_id', 'client_id', 'subdominio', 'dry_run', 'confirm_nombre'];
+    const PARAMETROS_DEL_ALTA = ['lead_id', 'client_id', 'subdominio', 'dry_run', 'confirm_nombre', 'modo', 'confirm_acompanamiento'];
 
     /**
      * El subdominio de las URLs de un cliente nuevo: de 1 a 20 caracteres de `[a-z0-9-]`, empezando por
@@ -1198,10 +1198,16 @@ class ClaudeImplementationOpsController extends Controller
             'subdominio'     => 'nullable|string|regex:' . self::PATRON_DE_SUBDOMINIO,
             'dry_run'        => 'nullable|boolean',
             'confirm_nombre' => 'required_if:dry_run,false|nullable|string|max:190',
+            // Modo del alta: ausente o `estandar` = el alta de siempre; `acompanamiento` = sobre un sistema vivo.
+            'modo'                   => 'nullable|in:estandar,acompanamiento',
+            'confirm_acompanamiento' => 'nullable|boolean',
         ]);
         if ($invalido !== null) {
             return $invalido;
         }
+
+        // true = el alta pedida es en modo ACOMPAÑAMIENTO (sobre un sistema que ya está vivo, sin instalar).
+        $acompanamiento = (string) $request->input('modo') === Implementation::MODO_ACOMPANAMIENTO;
 
         $lead_id   = $this->entero_o_null($request->input('lead_id'));
         $client_id = $this->entero_o_null($request->input('client_id'));
@@ -1264,7 +1270,13 @@ class ClaudeImplementationOpsController extends Controller
         $subdominio = ['pedido' => $subdominio_pedido, 'sugerido' => null, 'valido' => null, 'motivo' => 'No aplica: el cliente ya existe y sus URLs ya están definidas.'];
         $efectivo   = null;
 
-        if ($promover) {
+        if ($promover && $acompanamiento) {
+            /* 🔴 El acompañamiento no promueve: promover un lead implica instalar el sistema, que es justo lo que el
+               modo no hace. Se promueve por el alta estándar y recién después, si hiciera falta, se acompaña. */
+            $bloqueos[] = 'El modo acompañamiento no promueve leads: el lead no está promovido a ningún cliente y promover implica '
+                . 'instalar un sistema nuevo. Promové el lead con el alta estándar (sin `modo`) o mandá el client_id de un cliente que '
+                . 'ya tenga su sistema andando.';
+        } elseif ($promover) {
             $creador = $this->resolver_creador();
             if ($creador === null) {
                 $bloqueos[] = 'No hay ningún admin que figure como creador de las tareas de la promoción '
@@ -1294,16 +1306,27 @@ class ClaudeImplementationOpsController extends Controller
                configurar y cerrar etapas sobre datos de producción. Vale para `client_id` y para un lead ya
                promovido a ese cliente. */
             $vivo = $this->sistema_vivo($client);
-            if ($vivo['vivo']) {
+            if ($acompanamiento) {
+                /* 🔴 El modo EXIGE un sistema vivo (lo inverso del alta estándar): así no sirve de atajo para saltear la
+                   instalación de un cliente nuevo. El sistema vivo pasa a ser el MOTIVO del modo y se cita en un aviso. */
+                if ($vivo['vivo']) {
+                    $avisos[] = 'Se acompaña un sistema que ya opera (' . implode(' ', $vivo['motivos']) . '): la etapa 2 (instalación y '
+                        . 'user setup) se omite y install / user-setup quedan bloqueados.';
+                } else {
+                    $bloqueos[] = 'El cliente no tiene un sistema vivo: no hay sistema que acompañar. Usá el alta estándar (sin `modo`) '
+                        . 'para instalarlo.';
+                }
+            } elseif ($vivo['vivo']) {
                 $bloqueos[] = 'El cliente ya tiene un sistema en producción (' . implode(' ', $vivo['motivos']) . '): no se arranca una implementación '
-                    . 'sobre un negocio que opera.';
+                    . 'sobre un negocio que opera. Si lo que se busca es acompañarlo sin reinstalar, pedí el alta con `modo: "acompanamiento"` '
+                    . '(y `confirm_acompanamiento: true` en el real).';
             }
 
             if (trim((string) $client->telefono_personal()) === '') {
                 $avisos[] = 'El cliente no tiene teléfono cargado: no se le va a poder escribir por WhatsApp.';
             }
 
-            if (! ClientApi::where('client_id', $client->id)->exists()) {
+            if (! $acompanamiento && ! ClientApi::where('client_id', $client->id)->exists()) {
                 $avisos[] = 'El cliente no tiene ninguna ClientApi: la instalación no va a poder correr hasta que tenga las dos '
                     . '(<sub> y <sub>2).';
             }
@@ -1321,13 +1344,18 @@ class ClaudeImplementationOpsController extends Controller
         }
 
         $version = Version::where('status', 'published')->orderByDesc('id')->first();
-        if ($version === null) {
+        if ($version === null && ! $acompanamiento) {
             $avisos[] = 'No hay ninguna versión publicada: el alta puede hacerse pero la instalación no va a poder correr.';
         }
 
         /* --- Freno 6: simulación por defecto. --- */
         if ($dry_run) {
-            return response()->json([
+            return response()->json(array_merge($acompanamiento ? [
+                // Lo propio del modo acompañamiento (aditivo: el alta estándar no trae estas claves).
+                'modo'             => Implementation::MODO_ACOMPANAMIENTO,
+                'etapas_omitidas'  => Implementation::ETAPAS_OMITIDAS_EN_ACOMPANAMIENTO,
+                'nunca_se_ejecuta' => ['install', 'user-setup (migrate:fresh)'],
+            ] : [], [
                 'dry_run'              => true,
                 'accion'               => $promover ? 'promover_y_empezar' : 'empezar',
                 'listo'                => count($bloqueos) === 0,
@@ -1358,8 +1386,10 @@ class ClaudeImplementationOpsController extends Controller
                 'form_url_configurada' => $url_del_formulario !== '',
                 'bloqueos'             => $bloqueos,
                 'avisos'               => $avisos,
-                'nota'                 => 'Simulacro: no se creó nada. Repetí con dry_run=false y confirm_nombre (el nombre del negocio) para dar el alta.',
-            ], 200);
+                'nota'                 => $acompanamiento
+                    ? 'Simulacro: no se creó nada. Repetí con dry_run=false, confirm_nombre (el nombre del negocio) y confirm_acompanamiento=true para dar el alta en acompañamiento.'
+                    : 'Simulacro: no se creó nada. Repetí con dry_run=false y confirm_nombre (el nombre del negocio) para dar el alta.',
+            ]), 200);
         }
 
         /* --- Freno 7: confirmación por nombre. --- */
@@ -1372,6 +1402,15 @@ class ClaudeImplementationOpsController extends Controller
             return $rechazo;
         }
 
+        /* --- Freno 8: el acompañamiento se confirma aparte (sólo en el real). --- */
+        if ($acompanamiento && $this->booleano_o_null($request, 'confirm_acompanamiento') !== true) {
+            return $this->error_422(
+                'El alta en modo acompañamiento exige confirm_acompanamiento=true: confirma que se acompaña un sistema que ya opera, '
+                    . 'sin instalarlo ni aplicar el user setup. No se creó nada.',
+                ['ayuda' => 'Repetí el pedido con confirm_acompanamiento=true.']
+            );
+        }
+
         if (count($bloqueos) > 0) {
             return $this->error_422(
                 'No se puede dar el alta: ' . implode(' | ', $bloqueos) . ' No se creó nada.',
@@ -1379,7 +1418,7 @@ class ClaudeImplementationOpsController extends Controller
             );
         }
 
-        $resultado = $this->ejecutar_el_alta($lead, $client, $promover, $efectivo, $creador);
+        $resultado = $this->ejecutar_el_alta($lead, $client, $promover, $efectivo, $creador, $acompanamiento);
 
         if ($resultado === 'lock') {
             return $this->error_422(
@@ -1421,6 +1460,7 @@ class ClaudeImplementationOpsController extends Controller
                 'current_stage' => (int) $implementation->current_stage,
                 'status'        => (string) $implementation->status,
                 'form_link'     => $implementation->form_link,
+                'modo'          => $implementation->es_acompanamiento() ? Implementation::MODO_ACOMPANAMIENTO : 'estandar',
             ],
             'cliente'        => [
                 'id'                   => (int) $client->id,
@@ -1454,6 +1494,7 @@ class ClaudeImplementationOpsController extends Controller
      * @param bool        $promover   true = promover el lead.
      * @param string|null $subdominio El subdominio confirmado (solo si se promueve).
      * @param Admin|null  $creador    Admin creador de las tareas de la promoción.
+     * @param bool        $acompanamiento true = alta en modo acompañamiento (`start_en_acompanamiento`: etapa 2 omitida).
      *
      * @return array<string, mixed>|string `lock` si no se pudo tomar el lock global; si no, un array
      *                                     con `client`, `implementation` y `promovido`, con `client` y
@@ -1461,7 +1502,7 @@ class ClaudeImplementationOpsController extends Controller
      *                                     `subdominio_ocupado` (el motivo) si con el lock tomado el
      *                                     subdominio ya no servía.
      */
-    protected function ejecutar_el_alta($lead, $client, $promover, $subdominio, $creador)
+    protected function ejecutar_el_alta($lead, $client, $promover, $subdominio, $creador, $acompanamiento = false)
     {
         $lock = null;
 
@@ -1489,7 +1530,7 @@ class ClaudeImplementationOpsController extends Controller
                 }
             }
 
-            return DB::transaction(function () use ($lead, $client, $promover, $subdominio, $creador) {
+            return DB::transaction(function () use ($lead, $client, $promover, $subdominio, $creador, $acompanamiento) {
                 $promovido = false;
 
                 if ($promover) {
@@ -1513,9 +1554,11 @@ class ClaudeImplementationOpsController extends Controller
                     return ['client' => $cliente, 'conflicto' => $existente];
                 }
 
+                $servicio_de_inicio = app(ImplementationStartService::class);
+
                 return [
                     'client'         => $cliente,
-                    'implementation' => app(ImplementationStartService::class)->start($cliente, true),
+                    'implementation' => $acompanamiento ? $servicio_de_inicio->start_en_acompanamiento($cliente) : $servicio_de_inicio->start($cliente, true),
                     'promovido'      => $promovido,
                 ];
             });
