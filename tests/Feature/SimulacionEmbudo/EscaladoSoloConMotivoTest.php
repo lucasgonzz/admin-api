@@ -22,16 +22,17 @@ class EscaladoSoloConMotivoTest extends BaseDeLaSimulacionEmbudo
      * @param string               $nombre
      * @param Carbon               $ultimo_mensaje
      * @param array<string, mixed> $campos
+     * @param string               $sender `lead` (queda sin responder) o `sistema` (el último mensaje es nuestro: no suma atención por sí solo).
      *
      * @return Lead
      */
-    private function lead_con_mensaje(string $nombre, Carbon $ultimo_mensaje, array $campos = []): Lead
+    private function lead_con_mensaje(string $nombre, Carbon $ultimo_mensaje, array $campos = [], string $sender = 'lead'): Lead
     {
         $lead = new Lead();
         $lead->forceFill(array_merge(['contact_name' => $nombre, 'phone' => '54911' . random_int(1000000, 9999999), 'status' => 'contactado'], $campos));
         $lead->save();
         LeadMessage::create([
-            'lead_id' => $lead->id, 'sender' => 'lead', 'content' => 'Hola, quiero ver el sistema', 'status' => 'enviado', 'kind' => 'text',
+            'lead_id' => $lead->id, 'sender' => $sender, 'content' => 'Hola, quiero ver el sistema', 'status' => 'enviado', 'kind' => 'text',
             'is_status_event' => false, 'is_error' => false, 'sent_at' => $ultimo_mensaje,
         ]);
         Lead::query()->whereKey($lead->id)->update(['last_message_at' => $ultimo_mensaje]);
@@ -90,8 +91,9 @@ class EscaladoSoloConMotivoTest extends BaseDeLaSimulacionEmbudo
      */
     public function test_el_filtro_de_atencion_no_trae_la_marca_vieja(): void
     {
-        $viejo = $this->lead_con_mensaje('Marca vieja', Carbon::now()->subDays(40), ['requiere_intervencion_humana' => true]);
-        $nuevo = $this->lead_con_mensaje('Escalado nuevo', Carbon::now()->subDays(2), ['requiere_intervencion_humana' => true, 'intervencion_motivo' => 'Pidió hablar con una persona']);
+        /* Con el último mensaje nuestro, así el único motivo posible de atención es la marca. */
+        $viejo = $this->lead_con_mensaje('Marca vieja', Carbon::now()->subDays(40), ['requiere_intervencion_humana' => true], 'sistema');
+        $nuevo = $this->lead_con_mensaje('Escalado nuevo', Carbon::now()->subDays(2), ['requiere_intervencion_humana' => true, 'intervencion_motivo' => 'Pidió hablar con una persona'], 'sistema');
 
         $filas = $this->filas('?solo_atencion=1');
 

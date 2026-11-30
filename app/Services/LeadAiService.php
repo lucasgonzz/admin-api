@@ -4549,6 +4549,8 @@ TXT;
          * pidió. */
         Lead::query()->whereKey($lead->id)->update([
             'requiere_intervencion_humana' => true,
+            /* Toda escalada deja su motivo: sin él la bandeja no la pone en rojo y primero. */
+            'intervencion_motivo'          => mb_substr('El horario que el mensaje confirmaba ya no está disponible (' . $motivo . ')', 0, 255),
         ]);
 
         /* Bajar `tiene_sugerencia_pendiente` ahora que el mensaje pasó a `rechazado`: si queda
@@ -9211,6 +9213,7 @@ TXT;
                     . implode(', ', $faltantes_reenvio) . '.';
                 $lead->update([
                     'requiere_intervencion_humana' => true,
+                    'intervencion_motivo'          => mb_substr((string) $parsed['motivo_intervencion'], 0, 255),
                     'claude_auto_reply'            => false,
                 ]);
             }
@@ -11780,7 +11783,8 @@ TXT;
         $txt .= $bloque_del_flujo !== '' ? $bloque_del_flujo : LeadOfertaDePruebaService::bloque_para_el_agente($lead);
 
         /* Tema ya derivado a una persona (U3): el agente no lo repite ni promete plazos, y sigue con el resto. */
-        if ((bool) $lead->requiere_intervencion_humana) {
+        /* Sólo con motivo: la marca vieja (de hace meses, sin motivo) no lleva el bloque; toda escalada nueva guarda su intervencion_motivo. */
+        if ((bool) $lead->requiere_intervencion_humana && $lead->intervencion_motivo !== null) {
             $motivo_derivado = trim((string) $lead->intervencion_motivo) !== '' ? trim((string) $lead->intervencion_motivo) : 'revisión humana de la conversación';
             $txt .= "\nTEMA DERIVADO A UNA PERSONA: " . $motivo_derivado . ". Ya le dijiste que lo consulta una persona del equipo; no lo repitas ni prometas plazos. Seguí contestando todo lo demás.\n";
         }

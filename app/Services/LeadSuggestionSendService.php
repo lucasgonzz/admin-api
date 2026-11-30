@@ -261,6 +261,8 @@ class LeadSuggestionSendService
                 $message->save();
 
                 $lead->requiere_intervencion_humana = true;
+                /* Toda escalada deja su motivo: sin él la bandeja no la pone en rojo y primero. */
+                $lead->intervencion_motivo          = 'El horario ofrecido dejó de estar disponible';
                 $lead->save();
 
                 (new LeadConversationErrorLogger())->log(
