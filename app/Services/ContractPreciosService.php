@@ -27,7 +27,7 @@ class ContractPreciosService
         'inicial'    => ['nombre' => 'Inicial',    'desde' => 0,   'limite' => 100,  'abono' => 55900,  'usuarios' => 1, 'excedente' => 760],
         'intermedio' => ['nombre' => 'Intermedio', 'desde' => 101, 'limite' => 250,  'abono' => 85400,  'usuarios' => 2, 'excedente' => 570],
         'plus'       => ['nombre' => 'Plus',       'desde' => 251, 'limite' => 500,  'abono' => 199400, 'usuarios' => 2, 'excedente' => 190],
-        'empresa'    => ['nombre' => 'Empresa',    'desde' => 501, 'limite' => 3000, 'abono' => 263000, 'usuarios' => 3, 'excedente' => 76],
+        'empresa'    => ['nombre' => 'Empresa',    'desde' => 501, 'limite' => 3000, 'abono' => 182700, 'usuarios' => 3, 'excedente' => 76],
         'a_medida'   => ['nombre' => 'A medida',   'desde' => 3001, 'limite' => null, 'abono' => null,  'usuarios' => 3, 'excedente' => null],
     ];
 
@@ -43,8 +43,8 @@ class ContractPreciosService
         'pro'      => ['nombre' => 'Pro',      'limite' => 7000, 'abono' => 105600],
     ];
 
-    /** Cada usuario adicional, por mes, en cualquier plan (Contagram $32.000 × 0,95 → $30.400). */
-    const USUARIO_EXTRA = 30400;
+    /** Cada usuario adicional, por mes, en cualquier plan ($19.000 desde el 29/11/2026; antes $30.400). */
+    const USUARIO_EXTRA = 19000;
 
     /** El descuento de bienvenida: 50 % del abono durante los primeros 3 meses (Lucas, 3/11/2026). */
     const DESCUENTO_INICIAL = ['porcentaje' => 50, 'meses' => 3];
