@@ -41,16 +41,16 @@ class CuotaMensualPorOperacionesTest extends BaseDeCobranzas
         $this->assertEqualsWithDelta(22800.0, $cuota['importe_excedentes'], 0.001);
         $this->assertEqualsWithDelta(78700.0, $cuota['total'], 0.001);
 
-        // Intermedio con 300 operaciones y un usuario extra: 85.400 + 50 × 570 + 30.400.
+        // Intermedio con 300 operaciones y un usuario extra: 85.400 + 50 × 570 + 19.000.
         $cuota = ContractPreciosService::cuota_mensual('intermedio', 300, 1);
         $this->assertSame(50, $cuota['excedentes']);
         $this->assertEqualsWithDelta(28500.0, $cuota['importe_excedentes'], 0.001);
-        $this->assertEqualsWithDelta(30400.0, $cuota['importe_usuarios'], 0.001);
-        $this->assertEqualsWithDelta(144300.0, $cuota['total'], 0.001);
+        $this->assertEqualsWithDelta(19000.0, $cuota['importe_usuarios'], 0.001);
+        $this->assertEqualsWithDelta(132900.0, $cuota['total'], 0.001);
 
         // Empresa pasado de 3.000: 500 × 76.
         $cuota = ContractPreciosService::cuota_mensual('empresa', 3500);
-        $this->assertEqualsWithDelta(301000.0, $cuota['total'], 0.001);
+        $this->assertEqualsWithDelta(220700.0, $cuota['total'], 0.001);
 
         // A medida: importe pactado, sin excedentes aunque haya muchas operaciones.
         $cuota = ContractPreciosService::cuota_mensual('a_medida', 5000, 0, 400000.0);
@@ -70,7 +70,7 @@ class CuotaMensualPorOperacionesTest extends BaseDeCobranzas
             $this->assertSame($plan, ContractPreciosService::plan_por_operaciones($operaciones), "Con $operaciones operaciones");
         }
         $this->assertEqualsWithDelta(27950.0, ContractPreciosService::abono_con_descuento_inicial(55900), 0.001);
-        $this->assertEqualsWithDelta(131500.0, ContractPreciosService::abono_con_descuento_inicial(263000), 0.001);
+        $this->assertEqualsWithDelta(91350.0, ContractPreciosService::abono_con_descuento_inicial(182700), 0.001);
     }
 
     public function test_traer_del_cliente_devuelve_las_operaciones_y_la_cuota_del_plan_del_contrato_sin_guardar_nada(): void
@@ -99,7 +99,7 @@ class CuotaMensualPorOperacionesTest extends BaseDeCobranzas
         $this->assertSame('intermedio', $response->json('cuota_sugerida.plan'));
         $this->assertTrue($response->json('cuota_sugerida.plan_del_contrato'));
         $this->assertSame(50, $response->json('cuota_sugerida.excedentes'));
-        $this->assertEqualsWithDelta(144300.0, $response->json('cuota_sugerida.total'), 0.001);
+        $this->assertEqualsWithDelta(132900.0, $response->json('cuota_sugerida.total'), 0.001);
 
         $client->refresh();
         $this->assertEqualsWithDelta(12000.0, (float) $client->total_mensualidad, 0.001, 'La cuota sugerida no se guarda.');

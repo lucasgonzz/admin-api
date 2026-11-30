@@ -44,8 +44,8 @@ class ContratoFotoDelPlanNoSeFalsificaTest extends BaseDeCobranzas
             'contract_mensualidad_moneda' => 'ARS',
             'contract_precios_sistemas' => [
                 'gestion' => ['licencia' => 628400, 'mensualidad' => 55900],
-                'ecommerce' => ['licencia' => 628400, 'mensualidad' => 44900],
-                'agentes' => ['licencia' => 628400, 'mensualidad' => 46750],
+                'ecommerce' => ['licencia' => 628400, 'mensualidad' => 24900],
+                'agentes' => ['licencia' => 628400, 'mensualidad' => 20100],
             ],
             'contract_descuento_conjunto' => 565560,
             'contract_mes_gratis' => false,

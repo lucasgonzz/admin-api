@@ -9,7 +9,7 @@ use Tests\Feature\Cobranzas\BaseDeCobranzas;
 
 /**
  * E4, decisión de Lucas (23/11/2026): el editor de contratos precarga los precios nuevos EN PESOS (licencia de
- * $628.400 por sistema, descuento conjunto del 30 % sólo con los tres, tienda $44.900, agentes por paquete).
+ * $628.400 por sistema, descuento conjunto del 30 % sólo con los tres, tienda $24.900, agentes por paquete).
  * Esta prueba confirma que la API ya guarda y dibuja bien un contrato con ese cuerpo: moneda `ARS` en la
  * licencia y en la mensualidad, el descuento conjunto de $565.560 y el total de $1.319.640 (los mismos números
  * que `PreciosVigentesSettings` devuelve en `tres_juntos`). Si esto fallara, el SPA no podría precargar pesos.
@@ -38,8 +38,8 @@ class ContratoEnPesosConPreciosNuevosTest extends BaseDeCobranzas
             'contract_plan_gestion' => 'inicial',
             'contract_precios_sistemas' => [
                 'gestion' => ['licencia' => 628400, 'mensualidad' => 55900],
-                'ecommerce' => ['licencia' => 628400, 'mensualidad' => 44900],
-                'agentes' => ['licencia' => 628400, 'mensualidad' => 46750],
+                'ecommerce' => ['licencia' => 628400, 'mensualidad' => 24900],
+                'agentes' => ['licencia' => 628400, 'mensualidad' => 20100],
             ],
             'contract_descuento_conjunto' => 565560,
             'contract_mes_gratis' => false,
@@ -60,14 +60,14 @@ class ContratoEnPesosConPreciosNuevosTest extends BaseDeCobranzas
 
         $this->assertSame('ARS', $lead->contract_currency);
         $this->assertSame('1319640', $lead->contract_precio_licencia, 'Total = 3 × 628.400 − 565.560.');
-        $this->assertSame('147550', $lead->contract_mensualidad_base, 'Gestión 55.900 + tienda 44.900 + agentes 46.750.');
+        $this->assertSame('100900', $lead->contract_mensualidad_base, 'Gestión 55.900 + tienda 24.900 + agentes 20.100.');
 
         $html = view('emails.lead.contract', LeadContractPdfService::datos_de_vista($lead))->render();
         $this->assertStringContainsString('ARS 628.400,00', $html);
         $this->assertStringContainsString('- ARS 565.560,00', $html);
         $this->assertStringContainsString('ARS 1.319.640,00', $html);
         $this->assertStringContainsString('Plan Inicial (hasta 200 operaciones por mes)', $html);
-        $this->assertStringContainsString('ARS 46.750,00', $html);
+        $this->assertStringContainsString('ARS 20.100,00', $html);
     }
 
     public function test_con_un_solo_sistema_el_descuento_guardado_no_se_aplica(): void

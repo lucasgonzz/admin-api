@@ -63,7 +63,7 @@ class ContratoPlanGestionTest extends BaseDeCobranzas
             ['inicial', 55900, 'Plan Inicial (hasta 200 operaciones por mes)'],
             ['intermedio', 85400, 'Plan Intermedio (de 201 a 600 operaciones por mes)'],
             ['plus', 199400, 'Plan Plus (de 251 a 500 operaciones por mes)'],
-            ['empresa', 263000, 'Plan Empresa (operaciones ilimitadas)'],
+            ['empresa', 182700, 'Plan Empresa (operaciones ilimitadas)'],
             ['a_medida', 400000, 'Plan A medida (más de 3.000 operaciones por mes)'],
         ];
         foreach ($esperado as [$plan, $abono, $texto]) {
@@ -188,12 +188,12 @@ class ContratoPlanGestionTest extends BaseDeCobranzas
     {
         $planes = array_values(ContractPreciosService::PLANES_GESTION);
         $this->assertSame(['inicial', 'intermedio', 'plus', 'empresa', 'a_medida'], array_keys(ContractPreciosService::PLANES_GESTION));
-        $this->assertSame([55900, 85400, 199400, 263000, null], array_column($planes, 'abono'));
+        $this->assertSame([55900, 85400, 199400, 182700, null], array_column($planes, 'abono'));
         $this->assertSame([100, 250, 500, 3000, null], array_column($planes, 'limite'));
         $this->assertSame([0, 101, 251, 501, 3001], array_column($planes, 'desde'));
         $this->assertSame([1, 2, 2, 3, 3], array_column($planes, 'usuarios'));
         $this->assertSame([760, 570, 190, 76, null], array_column($planes, 'excedente'));
-        $this->assertSame(30400, ContractPreciosService::USUARIO_EXTRA);
+        $this->assertSame(19000, ContractPreciosService::USUARIO_EXTRA);
         $this->assertSame(['porcentaje' => 50, 'meses' => 3], ContractPreciosService::DESCUENTO_INICIAL);
         $this->assertSame([34200, 71500, 105600], array_column(array_values(ContractPreciosService::PLANES_HISTORICOS), 'abono'));
     }
