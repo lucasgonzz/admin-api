@@ -999,12 +999,24 @@ class ImplementationConversationService
      * Se usa tanto al avanzar a la Etapa 2 (flujo automático y manual) como desde la acción
      * manual `crear_instalacion` del panel (ImplementationActionService).
      *
+     * 🔴 En acompañamiento (sistema vivo) NO crea ni devuelve nada: una `ClientInstallation` `pendiente` haría que el módulo
+     * Instalaciones ofrezca «Iniciar», que reescribe el .env del hosting de un sistema que opera. Se frena con una
+     * `InvalidArgumentException` (la acción del panel la traduce a un 422 con este mensaje) en vez de devolver
+     * `created=false`, que la acción leería como «ya existía» (un éxito falso). Los demás llamadores ya no llegan acá en
+     * acompañamiento (`handle_stage_advance` corta antes por `etapa_omitida`). No simplificar a un retorno silencioso.
+     *
      * @param Implementation $implementation
      *
      * @return array{created: bool, installation: \App\Models\ClientInstallation|null}
+     *
+     * @throws \InvalidArgumentException Si la implementación es de acompañamiento.
      */
     public function ensure_client_installation(Implementation $implementation): array
     {
+        if ($implementation->es_acompanamiento()) {
+            throw new \InvalidArgumentException('Modo acompañamiento: no hay instalación que crear (el sistema del cliente ya opera).');
+        }
+
         $client = $implementation->client ?? Client::find($implementation->client_id);
 
         if ($client === null) {
