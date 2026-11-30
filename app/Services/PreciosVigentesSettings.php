@@ -481,6 +481,41 @@ class PreciosVigentesSettings
             . ' Excel con un video que lo guía). Quien paga la implementación recibe la carga de productos, precios, fotos y descripciones hecha'
             . ' por ComercioCity y desarrollos a medida de por vida.' . $frase_anticipo;
 
+        /* Condiciones de la implementación (simulación del embudo, 29/11/2026): la otra parte del pago y el plazo de entrega. Sólo
+           con anticipo parcial hay «otra parte»; el plazo se dice siempre. */
+        if ($hay_anticipo_parcial) {
+            $lineas[] = '  - La otra parte de la implementación se paga junto con la mensualidad siguiente a la entrega, no antes.';
+        }
+        $lineas[] = '  - La entrega suele llevar 5 días hábiles desde que el negocio nos pasa su información (depende de cuánto tarde en pasarla).';
+
+        /* Integraciones (Lucas, 29/11/2026): Mercado Libre cuesta lo mismo que la implementación del sistema de gestión (la cifra sale
+           de la fuente, nunca escrita a mano); WooCommerce, Shopify u otra web se prometen y Juan las cotiza: Martín no da número. */
+        $precio_mercado_libre = null;
+        foreach ($implementaciones['items'] as $item) {
+            if ($item['clave'] === 'gestion') {
+                $precio_mercado_libre = (float) $item['precio'];
+            }
+        }
+        if ($precio_mercado_libre !== null) {
+            $lineas[] = '- Integración con Mercado Libre: se puede contratar; pago único igual a la implementación de un producto: '
+                . self::formato_pesos($precio_mercado_libre) . '.';
+        }
+        $lineas[] = '- Integración con WooCommerce, Shopify o cualquier otra web: se puede hacer; se cotiza aparte. No des un número:'
+            . ' decí que Juan, del equipo, se la cotiza.';
+
+        /* IVA: ComercioCity sólo emite factura C. */
+        $lineas[] = '- IVA: ComercioCity factura con factura C. Los precios son finales: no se suma IVA y la factura no lo discrimina'
+            . ' (un responsable inscripto no lo computa como crédito fiscal).';
+
+        /* Descuento de bienvenida: la cifra con descuento nunca se dice sola; se dice con lo que queda después (par del primer plan). */
+        if ($hay_promo && ! empty($gestion['planes'])) {
+            $primer_plan = $gestion['planes'][0];
+            $lineas[] = '- Al decir un plan, la cifra con descuento es el precio de BIENVENIDA de los primeros ' . (int) $promo['meses']
+                . ' meses: decilo así y, en la misma frase, cuánto queda después (ej.: «'
+                . self::formato_pesos(self::abono_con_descuento((float) $primer_plan['abono'])) . ' por mes los primeros ' . (int) $promo['meses']
+                . ' meses y después ' . self::formato_pesos((float) $primer_plan['abono']) . '»). Nunca la presentes sola como si fuera el precio.';
+        }
+
         $meta = $contrato['costos_meta'];
         $desde = \DateTime::createFromFormat('Y-m-d', (string) $meta['vigente_desde']);
         $lineas[] = '- Costos de Meta por WhatsApp (los paga el negocio aparte, en su cuenta de WhatsApp), vigentes desde el '
