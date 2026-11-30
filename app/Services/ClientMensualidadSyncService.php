@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Models\Client;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -68,77 +70,73 @@ class ClientMensualidadSyncService
             return $this->no_soportado($preparado['error']);
         }
 
-        try {
-            $response = Http::withHeaders([
-                    'X-Admin-Api-Key' => $client->api_key,
-                    'Accept'          => 'application/json',
-                ])
-                ->timeout((int) config('services.client_api.timeout', 15))
-                ->retry((int) config('services.client_api.retries', 2), 500)
-                ->get($preparado['url']);
-
-            // 404: la empresa-api del cliente todavía no tiene este endpoint (versión sin prompt 326).
-            if ($response->status() === 404) {
-                return $this->no_soportado('Este cliente todavía no soporta sincronización (versión antigua de empresa-api).');
-            }
-
-            if (! $response->successful()) {
-                Log::warning(
-                    'ClientMensualidadSyncService::traer_del_cliente status '
-                    . $response->status() . ' body ' . $response->body()
-                );
-
-                return $this->no_soportado('No se pudo consultar la mensualidad del cliente (HTTP ' . $response->status() . ').');
-            }
-
-            /** Snapshot vivo devuelto por empresa-api (conteos, precios guardados y datos fiscales). */
-            $data = $response->json();
-            if (! is_array($data)) {
-                $data = [];
-            }
-
-            /** Conteos vivos: empleados, ecommerce, mercado_libre, tienda_nube. */
-            $conteos = is_array($data['conteos'] ?? null) ? $data['conteos'] : [];
-
-            /* C5 (programa «Prueba gratuita de 7 días», 3/11/2026): las operaciones del mes
-             * (ventas + compras + gastos) que el empresa-api manda en la clave OPCIONAL
-             * `operaciones_mes`. Un cliente con una versión anterior no la manda: queda null, la
-             * cuota sugerida también, y todo lo demás sigue igual. No se persiste nada. */
-            $operaciones_mes = $this->leer_operaciones_mes($data['operaciones_mes'] ?? null);
-
-            return [
-                'soportado' => true,
-                // Conteos vivos mapeados a los campos locales de mensualidad (cantidad_empleados y toggles).
-                'cantidad_empleados'   => (int) ($conteos['empleados'] ?? 0),
-                /* El conteo vivo sale de la propiedad `online` del dueño en el empresa-api del cliente, que
-                 * puede estar vacía aunque la tienda exista (Ferre Total y Masquito). Si pasara solo eso,
-                 * «Traer del cliente» desmarcaba el check. La ficha del cliente en admin (su tienda con la
-                 * URL cargada) también cuenta, y el check ya guardado en admin NUNCA lo apaga este botón
-                 * (Masquito no tiene la tienda en la ficha): lo apaga Lucas a mano y lo confirma con Guardar.
-                 * Alcanza con una de las tres fuentes. */
-                'tiene_ecommerce'      => (int) ($conteos['ecommerce'] ?? 0) > 0
-                    || $this->ficha_tiene_ecommerce($client)
-                    || (bool) $client->tiene_ecommerce,
-                'tiene_mercado_libre'  => (int) ($conteos['mercado_libre'] ?? 0) > 0,
-                'tiene_tienda_nube'    => (int) ($conteos['tienda_nube'] ?? 0) > 0,
-                // Precios ya guardados en el cliente, por si Lucas quiere ofrecerlos como referencia.
-                'precio_plan'          => $data['precio_plan'] ?? null,
-                'precio_por_cuenta'    => $data['precio_por_cuenta'] ?? null,
-                'precio_ecommerce'     => $data['precio_ecommerce'] ?? null,
-                'precio_mercado_libre' => $data['precio_mercado_libre'] ?? null,
-                'precio_tienda_nube'   => $data['precio_tienda_nube'] ?? null,
-                'payment_expired_at'   => $data['payment_expired_at'] ?? null,
-                // Datos fiscales para pre-cargar los campos de facturación si están vacíos en admin.
-                'afip_information'     => $data['afip_information'] ?? null,
-                // C5: operaciones del mes y la cuota de Gestión que sale de ellas (plan + excedentes + usuarios).
-                'operaciones_mes'      => $operaciones_mes,
-                'cuota_sugerida'       => $operaciones_mes !== null ? $this->cuota_sugerida($client, $operaciones_mes) : null,
-            ];
-        } catch (\Throwable $exception) {
-            Log::warning('ClientMensualidadSyncService::traer_del_cliente exception: ' . $exception->getMessage());
-
-            return $this->no_soportado('Error al conectar con el empresa-api del cliente: ' . $exception->getMessage());
+        /** Resultado de la consulta, ya clasificado por motivo (ver `pedir()`). */
+        $resultado = $this->pedir($client, 'get', $preparado['url']);
+        if (! $resultado['ok']) {
+            return $this->no_soportado($resultado['error'], $resultado['motivo']);
         }
+
+        /** Snapshot vivo devuelto por empresa-api (conteos, precios guardados y datos fiscales). */
+        $data = $resultado['data'];
+
+        /** Conteos vivos: empleados, ecommerce, mercado_libre, tienda_nube. */
+        $conteos = is_array($data['conteos'] ?? null) ? $data['conteos'] : [];
+
+        /* C5 (programa «Prueba gratuita de 7 días», 3/11/2026): las operaciones del mes
+         * (ventas + compras + gastos) que el empresa-api manda en la clave OPCIONAL
+         * `operaciones_mes`. Un cliente con una versión anterior no la manda: queda null, la
+         * cuota sugerida también, y todo lo demás sigue igual. No se persiste nada. */
+        $operaciones_mes = $this->leer_operaciones_mes($data['operaciones_mes'] ?? null);
+
+        /* Qué tiene funcionando el sistema del cliente, SÓLO por el conteo vivo (sin la ficha ni el
+         * check guardado en admin). Es informativo: el admin decide lo que se cobra y traer nunca lo
+         * pisa (misión cobranza-sincronia-y-bloqueo, 30/11/2026). */
+        $en_el_sistema = [
+            'ecommerce'     => (int) ($conteos['ecommerce'] ?? 0) > 0,
+            'mercado_libre' => (int) ($conteos['mercado_libre'] ?? 0) > 0,
+            'tienda_nube'   => (int) ($conteos['tienda_nube'] ?? 0) > 0,
+        ];
+
+        return [
+            'soportado' => true,
+            'motivo'       => 'ok',
+            'reintentable' => false,
+            // Conteos vivos mapeados a los campos locales de mensualidad (cantidad_empleados y toggles).
+            'cantidad_empleados'   => (int) ($conteos['empleados'] ?? 0),
+            /* `tiene_*` = lo DETECTADO. El conteo vivo del e-commerce sale de la propiedad `online` del
+             * dueño, que puede estar vacía aunque la tienda exista (Ferre Total y Masquito), así que
+             * también cuentan la ficha del cliente en admin (su tienda con la URL cargada) y el check ya
+             * guardado: alcanza con una de las tres fuentes. Se mantiene por compatibilidad; el SPA
+             * nuevo NO los copia al formulario: usa `en_el_sistema_del_cliente` y
+             * `difiere_de_lo_cobrado` para avisar y deja el toggle como lo decidió el admin. */
+            'tiene_ecommerce'      => $en_el_sistema['ecommerce']
+                || $this->ficha_tiene_ecommerce($client)
+                || (bool) $client->tiene_ecommerce,
+            'tiene_mercado_libre'  => $en_el_sistema['mercado_libre'],
+            'tiene_tienda_nube'    => $en_el_sistema['tienda_nube'],
+            // Lo que el sistema del cliente tiene funcionando (sólo conteo vivo) y dónde difiere de lo que se cobra.
+            'en_el_sistema_del_cliente' => $en_el_sistema,
+            'difiere_de_lo_cobrado'     => [
+                'ecommerce'     => $en_el_sistema['ecommerce'] !== (bool) $client->tiene_ecommerce,
+                'mercado_libre' => $en_el_sistema['mercado_libre'] !== (bool) $client->tiene_mercado_libre,
+                'tienda_nube'   => $en_el_sistema['tienda_nube'] !== (bool) $client->tiene_tienda_nube,
+            ],
+            // Marcas de cobro y bloqueo que tiene el cliente (contrato v2); null si es una versión anterior.
+            'marcas_de_cobro_en_cliente'   => is_array($data['marcas_de_cobro'] ?? null) ? $data['marcas_de_cobro'] : null,
+            'sistema_bloqueado_en_cliente' => array_key_exists('sistema_bloqueado', $data) ? (bool) $data['sistema_bloqueado'] : null,
+            // Precios ya guardados en el cliente, por si Lucas quiere ofrecerlos como referencia.
+            'precio_plan'          => $data['precio_plan'] ?? null,
+            'precio_por_cuenta'    => $data['precio_por_cuenta'] ?? null,
+            'precio_ecommerce'     => $data['precio_ecommerce'] ?? null,
+            'precio_mercado_libre' => $data['precio_mercado_libre'] ?? null,
+            'precio_tienda_nube'   => $data['precio_tienda_nube'] ?? null,
+            'payment_expired_at'   => $data['payment_expired_at'] ?? null,
+            // Datos fiscales para pre-cargar los campos de facturación si están vacíos en admin.
+            'afip_information'     => $data['afip_information'] ?? null,
+            // C5: operaciones del mes y la cuota de Gestión que sale de ellas (plan + excedentes + usuarios).
+            'operaciones_mes'      => $operaciones_mes,
+            'cuota_sugerida'       => $operaciones_mes !== null ? $this->cuota_sugerida($client, $operaciones_mes) : null,
+        ];
     }
 
     /**
@@ -159,75 +157,200 @@ class ClientMensualidadSyncService
     }
 
     /**
-     * Empuja al empresa-api del cliente la fecha de próximo pago y los
-     * precios actuales guardados en admin (`clients.*`), para que el cliente
-     * no tenga que cargarlos a mano en su propio sistema. Devuelve el total
-     * recalculado por el cliente cuando la operación es soportada.
+     * Empuja al empresa-api del cliente las decisiones del admin guardadas en `clients.*`: la fecha de
+     * próximo pago, los módulos que se cobran (e-commerce, Mercado Libre, Tienda Nube), el bloqueo del
+     * sistema y los precios. Devuelve qué quedó aplicado según lo que confirmó el cliente.
      *
-     * @param  Client $client Cliente a actualizar (necesita api_url/api_key y payment_expired_at cargados).
-     * @return array{soportado: bool, error?: string, payment_expired_at?: string|null, total_mensualidad?: float|null}
+     * Reglas del payload (misión cobranza-sincronia-y-bloqueo, 30/11/2026):
+     *  - Los tres módulos y el bloqueo van SIEMPRE, con el valor guardado.
+     *  - La fecha y los dos precios base se mandan sólo si el admin los tiene: antes, sin fecha el envío
+     *    se cortaba y sin precio se mandaba 0, pisando el precio real del cliente.
+     *
+     * Registra el intento en `mensualidad_ultimo_envio` (siempre) y, si el cliente respondió bien, el
+     * envío en `mensualidad_enviado` (de ahí salen «cambios sin enviar» y el bloqueo confirmado).
+     *
+     * @param  Client $client Cliente a actualizar (necesita api_url/api_key).
+     * @return array{soportado: bool, error?: string, motivo: string, reintentable: bool, payment_expired_at?: string|null, total_mensualidad?: float|null, enviado_at: string, enviado: array, aplicado: array|null, avisos: array, estado: array}
      */
     public function actualizar_en_cliente(Client $client): array
     {
+        /** Momento del intento, el mismo para el registro y la respuesta. */
+        $enviado_at = now()->toIso8601String();
+
+        /** Payload que se manda (o se mandaría): ver las reglas arriba. */
+        $payload = $this->armar_payload_de_envio($client);
+
         /** URL absoluta del endpoint de actualización, o vacía/con error si el cliente no está configurado. */
         $preparado = $this->preparar_llamada($client, self::MENSUALIDAD_UPDATE_PATH);
+
         if ($preparado['error'] !== null) {
-            return $this->no_soportado($preparado['error']);
+            $resultado = $this->no_soportado($preparado['error']);
+            $resultado['aplicado'] = null;
+            $resultado['avisos'] = [];
+
+            return $this->cerrar_envio($client, $payload, $enviado_at, $resultado);
         }
 
-        // Sin fecha de pago cargada en admin no hay nada que empujar (evita mandar null al PUT del cliente).
-        if (empty($client->payment_expired_at)) {
-            return $this->no_soportado('Cargá primero la fecha de próximo pago en admin antes de sincronizarla.');
+        $respuesta = $this->pedir($client, 'put', $preparado['url'], $payload);
+
+        if (! $respuesta['ok']) {
+            $resultado = $this->no_soportado($respuesta['error'], $respuesta['motivo']);
+            $resultado['aplicado'] = null;
+            $resultado['avisos'] = [];
+
+            return $this->cerrar_envio($client, $payload, $enviado_at, $resultado);
         }
 
-        /** Payload esperado por empresa-api (misma validación que UserPaymentExpiredAtController::update). */
+        /** Resultado devuelto por empresa-api tras recalcular y guardar. */
+        $data = $respuesta['data'];
+
+        /** Qué confirmó el cliente y avisos de lo que no pudo confirmar. */
+        $aplicado = $this->leer_lo_aplicado($payload, $data);
+        $avisos = $this->armar_avisos($payload, $aplicado);
+
+        return $this->cerrar_envio($client, $payload, $enviado_at, [
+            'soportado'          => true,
+            'motivo'             => 'ok',
+            'reintentable'       => false,
+            'payment_expired_at' => $data['payment_expired_at'] ?? null,
+            'total_mensualidad'  => $data['total_mensualidad'] ?? null,
+            'aplicado'           => $aplicado,
+            'avisos'             => $avisos,
+        ]);
+    }
+
+    /**
+     * Arma el payload del PUT de mensualidad con las decisiones guardadas en admin.
+     *
+     * @param  Client $client
+     * @return array<string, mixed>
+     */
+    protected function armar_payload_de_envio(Client $client): array
+    {
+        /** Lo que se manda siempre: módulos que se cobran, bloqueo y precios por módulo (null = precio por cuenta). */
         $payload = [
-            'payment_expired_at'   => substr((string) $client->payment_expired_at, 0, 10),
-            'precio_plan'          => (float) ($client->precio_plan ?? 0),
-            'precio_por_cuenta'    => (float) ($client->precio_por_cuenta ?? 0),
+            'tiene_ecommerce'      => (bool) $client->tiene_ecommerce,
+            'tiene_mercado_libre'  => (bool) $client->tiene_mercado_libre,
+            'tiene_tienda_nube'    => (bool) $client->tiene_tienda_nube,
+            'bloquear_sistema'     => (bool) $client->bloquear_sistema,
             'precio_ecommerce'     => $client->precio_ecommerce,
             'precio_mercado_libre' => $client->precio_mercado_libre,
             'precio_tienda_nube'   => $client->precio_tienda_nube,
         ];
 
-        try {
-            $response = Http::withHeaders([
-                    'X-Admin-Api-Key' => $client->api_key,
-                    'Accept'          => 'application/json',
-                ])
-                ->timeout((int) config('services.client_api.timeout', 15))
-                ->retry((int) config('services.client_api.retries', 2), 500)
-                ->put($preparado['url'], $payload);
-
-            if ($response->status() === 404) {
-                return $this->no_soportado('Este cliente todavía no soporta sincronización (versión antigua de empresa-api).');
-            }
-
-            if (! $response->successful()) {
-                Log::warning(
-                    'ClientMensualidadSyncService::actualizar_en_cliente status '
-                    . $response->status() . ' body ' . $response->body()
-                );
-
-                return $this->no_soportado('No se pudo actualizar la mensualidad en el cliente (HTTP ' . $response->status() . ').');
-            }
-
-            /** Resultado devuelto por empresa-api tras recalcular y guardar. */
-            $data = $response->json();
-            if (! is_array($data)) {
-                $data = [];
-            }
-
-            return [
-                'soportado'          => true,
-                'payment_expired_at' => $data['payment_expired_at'] ?? null,
-                'total_mensualidad'  => $data['total_mensualidad'] ?? null,
-            ];
-        } catch (\Throwable $exception) {
-            Log::warning('ClientMensualidadSyncService::actualizar_en_cliente exception: ' . $exception->getMessage());
-
-            return $this->no_soportado('Error al conectar con el empresa-api del cliente: ' . $exception->getMessage());
+        // La fecha y los precios base sólo si el admin los tiene: ausente = el cliente conserva el suyo.
+        if (! empty($client->payment_expired_at)) {
+            $payload['payment_expired_at'] = substr((string) $client->payment_expired_at, 0, 10);
         }
+        if ($client->precio_plan !== null) {
+            $payload['precio_plan'] = (float) $client->precio_plan;
+        }
+        if ($client->precio_por_cuenta !== null) {
+            $payload['precio_por_cuenta'] = (float) $client->precio_por_cuenta;
+        }
+
+        return $payload;
+    }
+
+    /**
+     * Interpreta la respuesta del cliente: qué dejó aplicado. Un valor null significa «el cliente no lo
+     * confirma» (versión anterior del contrato), que es distinto de false («lo confirma apagado»).
+     *
+     * @param  array $payload Lo que se mandó.
+     * @param  array $data    Respuesta JSON del cliente.
+     * @return array{fecha: bool, total_mensualidad: float|int|null, marcas_de_cobro: bool|null, bloqueo: bool|null}
+     */
+    protected function leer_lo_aplicado(array $payload, array $data): array
+    {
+        $fecha_aplicada = isset($payload['payment_expired_at'])
+            && substr((string) ($data['payment_expired_at'] ?? ''), 0, 10) === $payload['payment_expired_at'];
+
+        return [
+            'fecha'             => $fecha_aplicada,
+            'total_mensualidad' => $data['total_mensualidad'] ?? null,
+            'marcas_de_cobro'   => array_key_exists('marcas_de_cobro_aplicadas', $data) ? (bool) $data['marcas_de_cobro_aplicadas'] : null,
+            'bloqueo'           => array_key_exists('bloqueo_aplicado', $data) ? (bool) $data['bloqueo_aplicado'] : null,
+        ];
+    }
+
+    /**
+     * Avisos para el operador cuando el cliente no confirmó algo que se pidió o confirmó otra cosa.
+     *
+     * @param  array $payload  Lo que se mandó.
+     * @param  array $aplicado Salida de `leer_lo_aplicado()`.
+     * @return string[]
+     */
+    protected function armar_avisos(array $payload, array $aplicado): array
+    {
+        $avisos = [];
+
+        if ($aplicado['marcas_de_cobro'] === null) {
+            $avisos[] = 'El sistema del cliente tiene una versión anterior: no registró los módulos que se cobran'
+                . ' (e-commerce, Mercado Libre, Tienda Nube). Se aplican cuando el cliente actualice y se vuelva a enviar.';
+        }
+
+        if ($aplicado['bloqueo'] === null) {
+            if (! empty($payload['bloquear_sistema'])) {
+                $avisos[] = 'El sistema del cliente tiene una versión anterior: no aplicó el bloqueo. El cliente NO está bloqueado;'
+                    . ' se aplica cuando actualice y se vuelva a enviar.';
+            }
+        } elseif ($aplicado['bloqueo'] !== (bool) ($payload['bloquear_sistema'] ?? false)) {
+            $avisos[] = $aplicado['bloqueo']
+                ? 'El sistema del cliente quedó bloqueado, pero en el admin el bloqueo está apagado.'
+                : 'El sistema del cliente no quedó bloqueado, aunque en el admin el bloqueo está prendido.';
+        }
+
+        return $avisos;
+    }
+
+    /**
+     * Asienta el intento de envío en el cliente y arma la respuesta final: `mensualidad_ultimo_envio`
+     * siempre y `mensualidad_enviado` sólo si el cliente respondió bien (un intento fallido no pisa lo
+     * último que sí se aplicó). Si no se pueden escribir las columnas (migración sin correr), el envío
+     * igual se informa: el registro es un extra, no puede romper el botón.
+     *
+     * @param  Client $client
+     * @param  array  $payload    Lo que se mandó.
+     * @param  string $enviado_at Momento del intento (ISO 8601).
+     * @param  array  $resultado  `soportado`, `motivo`, `reintentable`, `error?`, `aplicado`, `avisos`, y datos del cliente.
+     * @return array
+     */
+    protected function cerrar_envio(Client $client, array $payload, string $enviado_at, array $resultado): array
+    {
+        $resultado['enviado_at'] = $enviado_at;
+        $resultado['enviado'] = $payload;
+
+        try {
+            /** Registro del intento, aplicado o no. */
+            $client->mensualidad_ultimo_envio = [
+                'enviado_at'   => $enviado_at,
+                'soportado'    => (bool) $resultado['soportado'],
+                'motivo'       => $resultado['motivo'] ?? null,
+                'error'        => $resultado['error'] ?? null,
+                'reintentable' => (bool) ($resultado['reintentable'] ?? false),
+                'aplicado'     => $resultado['aplicado'],
+                'avisos'       => $resultado['avisos'],
+                'enviado'      => $payload,
+            ];
+
+            if ($resultado['soportado']) {
+                $client->mensualidad_enviado = [
+                    'enviado_at' => $enviado_at,
+                    'enviado'    => $payload,
+                    'aplicado'   => $resultado['aplicado'],
+                    'avisos'     => $resultado['avisos'],
+                ];
+            }
+
+            $client->save();
+        } catch (\Throwable $exception) {
+            Log::warning('ClientMensualidadSyncService::cerrar_envio no pudo asentar el envío: ' . $exception->getMessage());
+        }
+
+        // Snapshot ya actualizado para que la pantalla se refresque sin otra llamada.
+        $resultado['estado'] = app(ClientMensualidadService::class)->estado($client);
+
+        return $resultado;
     }
 
     /**
@@ -361,18 +484,151 @@ class ClientMensualidadSyncService
     }
 
     /**
-     * Arma la respuesta uniforme de "no soportado" (versión vieja del
-     * cliente o configuración faltante), para que el front distinga este
-     * caso de un error genérico y deshabilite los botones con aviso.
+     * Llama al empresa-api del cliente y clasifica el resultado por motivo.
+     *
+     * Por qué se atrapa `RequestException` y no se mira `status()` (hallazgo H2 de la misión
+     * cobranza-sincronia-y-bloqueo): con `retry()` de más de un intento, Laravel 8.83 lanza una
+     * excepción ante CUALQUIER respuesta no-2xx, así que un chequeo de `$response->status() === 404`
+     * quedaba muerto y el 404 se mostraba como un error técnico. Acá se lee la respuesta de la
+     * excepción. Además el reintento sólo ocurre ante una falla de conexión: un 4xx es una respuesta
+     * definitiva del cliente (un 422 no mejora pidiéndolo de nuevo) y se pide UNA sola vez.
+     *
+     * @param  Client $client
+     * @param  string $metodo  'get' o 'put'.
+     * @param  string $url     URL absoluta del endpoint.
+     * @param  array  $payload Cuerpo del PUT.
+     * @return array{ok: bool, data: array, motivo: string, error: string|null}
+     */
+    protected function pedir(Client $client, string $metodo, string $url, array $payload = []): array
+    {
+        /** Respuesta del cliente, o null si no hubo ninguna (sin conexión). */
+        $response = null;
+
+        try {
+            $pendiente = Http::withHeaders([
+                    'X-Admin-Api-Key' => $client->api_key,
+                    'Accept'          => 'application/json',
+                ])
+                ->timeout((int) config('services.client_api.timeout', 15))
+                // Sólo una falla de conexión se reintenta; una respuesta con error HTTP no.
+                ->retry((int) config('services.client_api.retries', 2), 500, function ($exception) {
+                    return $exception instanceof ConnectionException;
+                });
+
+            $response = $metodo === 'put' ? $pendiente->put($url, $payload) : $pendiente->get($url);
+        } catch (RequestException $exception) {
+            // Respuesta no-2xx con retries > 1: la respuesta viene en la excepción.
+            $response = $exception->response;
+        } catch (\Throwable $exception) {
+            Log::warning('ClientMensualidadSyncService::pedir sin conexión (' . $metodo . ' ' . $url . '): ' . $exception->getMessage());
+
+            return $this->fallo('sin_conexion', 'No se pudo conectar con el sistema del cliente (no respondió). Probá de nuevo en unos minutos.');
+        }
+
+        if ($response->successful()) {
+            $data = $response->json();
+
+            return ['ok' => true, 'data' => is_array($data) ? $data : [], 'motivo' => 'ok', 'error' => null];
+        }
+
+        Log::warning(
+            'ClientMensualidadSyncService::pedir ' . $metodo . ' ' . $url . ' status '
+            . $response->status() . ' body ' . $response->body()
+        );
+
+        return $this->clasificar_respuesta_con_error($response);
+    }
+
+    /**
+     * Traduce una respuesta no-2xx del cliente a un motivo y un mensaje para el operador.
+     *
+     * @param  \Illuminate\Http\Client\Response $response
+     * @return array{ok: bool, data: array, motivo: string, error: string}
+     */
+    protected function clasificar_respuesta_con_error($response): array
+    {
+        $estado = $response->status();
+
+        // 404: el empresa-api del cliente todavía no tiene el endpoint (versión sin prompt 326).
+        if ($estado === 404) {
+            return $this->fallo('version_anterior', 'Este cliente todavía no soporta sincronización (versión antigua de empresa-api).');
+        }
+
+        if ($estado === 401 || $estado === 403) {
+            return $this->fallo('clave_invalida', 'El sistema del cliente rechazó la clave de acceso (api_key). Revisá que coincida con la del cliente.');
+        }
+
+        if ($estado === 422) {
+            return $this->fallo('datos_invalidos', 'El sistema del cliente rechazó los datos' . $this->describir_errores_de_validacion($response->json()) . '.');
+        }
+
+        return $this->fallo('error_del_cliente', 'El sistema del cliente respondió con un error (HTTP ' . $estado . '). Probá de nuevo en unos minutos.');
+    }
+
+    /**
+     * Nombra, en castellano, los campos que el cliente rechazó en un 422 (forma Laravel `{message, errors}`).
+     *
+     * @param  mixed $cuerpo Cuerpo JSON de la respuesta.
+     * @return string Texto para pegar después de «rechazó los datos» (vacío si no se puede saber).
+     */
+    protected function describir_errores_de_validacion($cuerpo): string
+    {
+        if (! is_array($cuerpo) || ! is_array($cuerpo['errors'] ?? null) || $cuerpo['errors'] === []) {
+            return '';
+        }
+
+        /** Nombre legible de cada campo que el cliente puede rechazar. */
+        $etiquetas = [
+            'payment_expired_at'   => 'la fecha de próximo pago',
+            'precio_plan'          => 'el precio del plan',
+            'precio_por_cuenta'    => 'el precio por cuenta',
+            'precio_ecommerce'     => 'el precio del e-commerce',
+            'precio_mercado_libre' => 'el precio de Mercado Libre',
+            'precio_tienda_nube'   => 'el precio de Tienda Nube',
+            'tiene_ecommerce'      => 'el módulo e-commerce',
+            'tiene_mercado_libre'  => 'el módulo Mercado Libre',
+            'tiene_tienda_nube'    => 'el módulo Tienda Nube',
+            'bloquear_sistema'     => 'el bloqueo del sistema',
+        ];
+
+        /** Campos rechazados, con su etiqueta o su clave si no la conocemos. */
+        $campos = [];
+        foreach (array_keys($cuerpo['errors']) as $clave) {
+            $campos[] = $etiquetas[$clave] ?? (string) $clave;
+        }
+
+        return ': ' . implode(', ', $campos);
+    }
+
+    /**
+     * Resultado fallido de `pedir()`.
+     *
+     * @param  string $motivo
+     * @param  string $error  Mensaje para el operador.
+     * @return array{ok: bool, data: array, motivo: string, error: string}
+     */
+    protected function fallo(string $motivo, string $error): array
+    {
+        return ['ok' => false, 'data' => [], 'motivo' => $motivo, 'error' => $error];
+    }
+
+    /**
+     * Arma la respuesta uniforme de "no soportado" (versión vieja del cliente, configuración faltante o
+     * una falla al hablar con él), para que el front distinga el caso y muestre un mensaje claro.
+     * `soportado` conserva su semántica de siempre (false ante cualquier falla); `motivo` dice cuál fue
+     * y `reintentable` si tiene sentido volver a intentar (falla del cliente o sin conexión).
      *
      * @param  string $message Mensaje explicativo para el operador.
-     * @return array{soportado: bool, error: string}
+     * @param  string $motivo  sin_configuracion | version_anterior | clave_invalida | datos_invalidos | error_del_cliente | sin_conexion.
+     * @return array{soportado: bool, error: string, motivo: string, reintentable: bool}
      */
-    protected function no_soportado(string $message): array
+    protected function no_soportado(string $message, string $motivo = 'sin_configuracion'): array
     {
         return [
-            'soportado' => false,
-            'error'     => $message,
+            'soportado'    => false,
+            'error'        => $message,
+            'motivo'       => $motivo,
+            'reintentable' => in_array($motivo, ['error_del_cliente', 'sin_conexion'], true),
         ];
     }
 }
