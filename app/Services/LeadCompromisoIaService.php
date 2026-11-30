@@ -60,6 +60,9 @@ class LeadCompromisoIaService
     /** Las decisiones válidas de una re-evaluación. */
     const DECISIONES = ['ejecutar', 'reprogramar', 'cancelar'];
 
+    /** Minutos de margen DESPUÉS de la hora que dijo el lead en un compromiso `esperar` o `escribir` («después de las 16» vence 16:30). */
+    const MARGEN_DESPUES_DE_LA_HORA_MINUTOS = 30;
+
     /** Reglas de la detección. */
     private const INSTRUCCIONES_DE_DETECCION = <<<'TXT'
 TAREA DE ESTE TURNO — DETECTAR UN COMPROMISO DE CONTACTO
@@ -227,11 +230,11 @@ TXT;
             /* La franja que pidió el lead («después de las 16», «hasta la 1»): sin hora exacta, ella marca cuándo vence. */
             $hora_desde = $this->hora_valida(isset($json['desde']) ? (string) $json['desde'] : '');
             $hora_hasta = $this->hora_valida(isset($json['hasta']) ? (string) $json['hasta'] : '');
+            $accion = isset($json['accion']) ? trim((string) $json['accion']) : '';
             if (strlen($vence_at) === 10) {
-                $vence_at = $this->vence_con_la_franja($fecha, $hora_desde, $hora_hasta);
+                $vence_at = $this->vence_con_la_franja($fecha, $hora_desde, $hora_hasta, $accion);
             }
 
-            $accion = isset($json['accion']) ? trim((string) $json['accion']) : '';
             if (! in_array($accion, LeadCompromiso::ACCIONES, true)) {
                 return array_merge($vacio, ['motivo' => 'accion_invalida']);
             }
@@ -276,22 +279,36 @@ TXT;
     }
 
     /**
-     * Cuándo vence un compromiso con franja y SIN hora exacta (misión simulacion-embudo-perfiles, U6):
-     *  - con `desde`: la fecha a esa hora («después de las 16» → 16:00);
-     *  - con sólo `hasta`: una hora ANTES del tope («hasta la 1» → 12:00), para que la tarea de llamar llegue a tiempo; si esa hora
-     *    ya pasó pero el tope todavía no, vence en un par de minutos (no se pierde el pedido de hoy);
-     *  - sin franja: sólo la fecha (la hora por defecto la pone {@see LeadCompromisoService::limpiar_datos()}).
+     * Cuándo vence un compromiso con franja y SIN hora exacta (misión simulacion-embudo-perfiles, U6 y ronda 2 de revisión):
+     *  - `llamar` con `desde`: la fecha a esa hora («llamame después de las 16» → 16:00);
+     *  - `llamar` con sólo `hasta`: una hora ANTES del tope («hasta la 1» → 12:00), para que la tarea de llamar llegue a tiempo; si esa
+     *    hora ya pasó pero el tope todavía no, vence en un par de minutos (no se pierde el pedido de hoy);
+     *  - `esperar` / `escribir`: la anticipación NO vale (es para que la tarea de llamar llegue a tiempo). Con `hasta` vence en el tope
+     *    mismo («te aviso antes de la 1» → 13:00); con `desde` nunca antes de esa hora, con un margen de
+     *    {@see self::MARGEN_DESPUES_DE_LA_HORA_MINUTOS} minutos después («te escribo después de las 16» → 16:30). Si el tope ya pasó, se
+     *    cae a la fecha sola (la hora por defecto la pone {@see LeadCompromisoService::limpiar_datos()});
+     *  - sin franja: sólo la fecha.
      *
      * @param string      $fecha      `AAAA-MM-DD`.
      * @param string|null $hora_desde `HH:MM` o null.
      * @param string|null $hora_hasta `HH:MM` o null.
+     * @param string      $accion     `llamar`, `escribir` o `esperar` ('' si la IA no la dijo: se trata como `llamar`, el caso de antes).
      *
      * @return string `AAAA-MM-DD` o `AAAA-MM-DD HH:MM`.
      */
-    private function vence_con_la_franja(string $fecha, $hora_desde, $hora_hasta): string
+    private function vence_con_la_franja(string $fecha, $hora_desde, $hora_hasta, string $accion = 'llamar'): string
     {
+        $es_llamar = ! in_array($accion, ['esperar', 'escribir'], true);
+
         if ($hora_desde !== null) {
-            return $fecha . ' ' . $hora_desde;
+            if ($es_llamar) {
+                return $fecha . ' ' . $hora_desde;
+            }
+
+            /* Esperar o escribir: el lead dijo «después de las 16»; vence un poco después, nunca antes. */
+            $desde = Carbon::createFromFormat('Y-m-d H:i', $fecha . ' ' . $hora_desde, 'America/Argentina/Buenos_Aires');
+
+            return $desde === false ? $fecha : $desde->addMinutes(self::MARGEN_DESPUES_DE_LA_HORA_MINUTOS)->format('Y-m-d H:i');
         }
         if ($hora_hasta === null) {
             return $fecha;
@@ -301,8 +318,14 @@ TXT;
         if ($tope === false) {
             return $fecha;
         }
-        $ahora  = AppTime::now();
-        $antes  = $tope->copy()->subMinutes(LeadCompromisoService::ANTICIPACION_DE_LLAMAR_MINUTOS);
+        $ahora = AppTime::now();
+
+        if (! $es_llamar) {
+            /* Sin anticipación: vence en el tope mismo; si ya pasó, queda la fecha sola. */
+            return $tope->gt($ahora) ? $tope->format('Y-m-d H:i') : $fecha;
+        }
+
+        $antes = $tope->copy()->subMinutes(LeadCompromisoService::ANTICIPACION_DE_LLAMAR_MINUTOS);
         if ($antes->lte($ahora) && $tope->gt($ahora)) {
             /* La hora de aviso ya pasó pero el tope no: vence ya, con un margen para que sea futura. */
             return $ahora->copy()->addMinutes(2)->format('Y-m-d H:i');
