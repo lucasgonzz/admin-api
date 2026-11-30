@@ -11495,7 +11495,33 @@ BLOQUE_DEL_MANUAL;
     public function historial_de_la_conversacion(Lead $lead): string
     {
         $historial = '';
+
+        /* Misión wa-conversaciones-lead (27/11/2026): además del hilo con Martín, el historial lleva lo que Lucas habló con el lead
+         * por su WhatsApp personal y lo que el lead charló en soporte (los últimos 30 de cada canal, ya con su etiqueta). Los turnos
+         * extra se INTERCALAN por fecha SIN reordenar los `lead_messages`: cada uno sale justo antes del primer mensaje del lead cuya
+         * `created_at` es posterior a su momento (si empatan, después del del lead). Así el orden del hilo de siempre queda idéntico y,
+         * sin turnos extra, la salida es byte a byte la de antes. El interruptor `lead_historial_otros_canales` ('0') lo apaga sin
+         * deploy; cualquier falla de esta parte se registra y deja el historial como estaba (nunca rompe a Martín). */
+        $turnos_extra = [];
+        if ((string) \App\Models\AdminSetting::get('lead_historial_otros_canales', '1') === '1') {
+            try {
+                $turnos_extra = app(\App\Services\Conversations\SubjectConversationsService::class)->history_turns_for_lead($lead);
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('Historial de Martín: no se pudieron leer los otros canales.', ['lead_id' => $lead->id, 'error' => get_class($e)]);
+                $turnos_extra = [];
+            }
+        }
+        $siguiente_extra = 0;
+
         foreach ($lead->messages as $msg) {
+            /* Turnos de otros canales que ocurrieron antes de este mensaje del lead. */
+            if ($msg->created_at) {
+                while ($siguiente_extra < count($turnos_extra) && $turnos_extra[$siguiente_extra]['momento']->lt($msg->created_at)) {
+                    $historial .= $turnos_extra[$siguiente_extra]['linea'];
+                    $siguiente_extra++;
+                }
+            }
+
             /* Saltar mensajes que el operador marcó como eliminados del contexto de IA. */
             if ($msg->deleted_from_context) {
                 continue;
@@ -11574,6 +11600,12 @@ BLOQUE_DEL_MANUAL;
                     $historial .= "[{$fecha}] NOTA DE SISTEMA: [El lead mandó un archivo: {$nombre}" . ($es_planilla ? ' — ya se le pasó al equipo' : '') . "]\n";
                 }
             }
+        }
+
+        /* Los turnos de otros canales posteriores a todo el hilo del lead. */
+        while ($siguiente_extra < count($turnos_extra)) {
+            $historial .= $turnos_extra[$siguiente_extra]['linea'];
+            $siguiente_extra++;
         }
 
         return $historial;

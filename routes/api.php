@@ -1178,6 +1178,16 @@ Route::prefix('admin')->group(function () {
         ->middleware('signed')
         ->middleware('throttle:adjuntos-firmados');
 
+    /* Media del WhatsApp personal para el panel (misión wa-conversaciones-lead): URL FIRMADA propia, sin token, igual que los adjuntos de
+       arriba. La URI no contiene `whatsapp-personal` a propósito: las rutas de ese número son sólo de agentes (siete, fijadas por test) y
+       el panel sólo recibe esta URL dentro de una respuesta autorizada de las conversaciones de una oportunidad. */
+    Route::get('conversation-personal-media/{id}/file', [\App\Http\Controllers\PipelineOpportunityConversationsController::class, 'personal_media_file'])
+        ->name('conversation.personal.media.file')
+        ->whereNumber('id')
+        ->withoutMiddleware('throttle:api')
+        ->middleware('signed')
+        ->middleware('throttle:adjuntos-firmados');
+
     /* WhatsApp PERSONAL de Lucas (número en coexistencia con Kapso), sólo para agentes (misión wa-personal-coexistencia).
      * `admin.solo_agente` va ANTES de `admin.solo_leads`: un humano o un `solo_leads` recibe 404 y no se entera de que existe.
      * Ninguna de estas rutas está bajo `claude/*` ni en `whatsapp-config`. */
@@ -2070,6 +2080,9 @@ Route::prefix('admin')->group(function () {
         Route::get('pipeline-opportunities', [PipelineOpportunityController::class, 'index_json']);
         Route::get('pipeline-opportunities/agenda', [PipelineOpportunityController::class, 'agenda_json']);
         Route::get('pipeline-opportunities/{id}', [PipelineOpportunityController::class, 'show_json'])->whereNumber('id');
+        /* Conversaciones de WhatsApp del sujeto de la oportunidad (misión wa-conversaciones-lead): resumen por canal y mensajes. */
+        Route::get('pipeline-opportunities/{id}/conversaciones', [\App\Http\Controllers\PipelineOpportunityConversationsController::class, 'summary_json'])->whereNumber('id');
+        Route::get('pipeline-opportunities/{id}/conversaciones/{canal}', [\App\Http\Controllers\PipelineOpportunityConversationsController::class, 'messages_json'])->whereNumber('id');
         Route::put('pipeline-opportunities/{id}', [PipelineOpportunityController::class, 'update_json'])->whereNumber('id');
         Route::post('pipeline-opportunities/{id}/move', [PipelineOpportunityController::class, 'move_json'])->whereNumber('id');
         Route::post('pipeline-opportunities/{id}/notes', [PipelineOpportunityController::class, 'store_note_json'])->whereNumber('id');
