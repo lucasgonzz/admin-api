@@ -789,6 +789,8 @@ class CobranzasMensualidadService
                 'is_active'               => (bool) $client->is_active,
                 // Cliente que no usa el sistema y no paga mensualidad: sus meses no cuentan como deuda (misión no-paga-mensualidad, 29/10/2026).
                 'no_paga_mensualidad'     => (bool) $client->no_paga_mensualidad,
+                // Bloqueo administrativo del sistema del cliente (decisión del admin): la tabla muestra el badge «bloqueado» (misión cobranza-sincronia-y-bloqueo, 30/11/2026).
+                'bloquear_sistema'        => (bool) $client->bloquear_sistema,
                 'mensualidad_inicio'      => $client->mensualidad_inicio ? Carbon::parse($client->mensualidad_inicio)->toDateString() : null,
                 'total_mensualidad'       => $client->total_mensualidad !== null ? (float) $client->total_mensualidad : null,
                 'cantidad_empleados'      => (int) $client->cantidad_empleados,

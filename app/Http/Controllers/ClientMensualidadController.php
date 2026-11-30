@@ -61,7 +61,10 @@ class ClientMensualidadController extends Controller
         $validated = $request->validate([
             'precio_plan' => ['required', 'numeric', 'min:0'],
             'precio_por_cuenta' => ['required', 'numeric', 'min:0'],
-            'cantidad_empleados' => ['required', 'integer', 'min:0'],
+            /* Los empleados son un dato del sistema del cliente: se traen con «Traer datos del cliente» y
+               no se editan desde el admin (misión cobranza-sincronia-y-bloqueo, 30/11/2026). Ya no es
+               obligatorio y, si un SPA anterior en caché lo manda, se valida y se DESCARTA más abajo. */
+            'cantidad_empleados' => ['sometimes', 'nullable', 'integer', 'min:0'],
             'tiene_ecommerce' => ['boolean'],
             'tiene_mercado_libre' => ['boolean'],
             'tiene_tienda_nube' => ['boolean'],
@@ -87,7 +90,14 @@ class ClientMensualidadController extends Controller
             /* Cliente que no paga mensualidad (misión no-paga-mensualidad, 29/10/2026). Opcional por
                la misma razón: un SPA anterior no manda la clave y no tiene por qué apagar la marca. */
             'no_paga_mensualidad' => ['nullable', 'boolean'],
+            /* «Bloquear sistema» (misión cobranza-sincronia-y-bloqueo, 30/11/2026). Opcional por la misma
+               razón: una clave ausente o null no desbloquea. Guardarlo no bloquea al cliente: se aplica
+               al enviar la mensualidad a su sistema. */
+            'bloquear_sistema' => ['nullable', 'boolean'],
         ]);
+
+        // Los empleados vienen del sistema del cliente: lo que mande el SPA no se guarda.
+        unset($validated['cantidad_empleados']);
 
         $service->guardar($client, $validated);
 
