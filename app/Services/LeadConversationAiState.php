@@ -28,6 +28,11 @@ class LeadConversationAiState
         if (AgendaDemoAutomaticaPolicy::activa()) {
             return ! app(AgendaDemoAutomaticaPolicy::class)->evaluar($lead)['permitido'];
         }
+        /* 29/11/2026 (Lucas): con el envío sin aprobación prendido el escudo del lead no retiene ningún mensaje. */
+        if (LeadEnvioSinAprobacion::activo()) {
+            return false;
+        }
+
         return (bool) $lead->requiere_verificacion_mensajes;
     }
 

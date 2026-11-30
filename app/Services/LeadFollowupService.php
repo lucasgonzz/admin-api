@@ -268,7 +268,9 @@ class LeadFollowupService
              */
             // 22/10/2026 (decisión de Lucas): solo retiene el escudo del lead. Estar en el tramo con
             // el escudo apagado a mano ya no retiene el seguimiento.
-            $retener_seguimiento = (bool) $fresh->requiere_verificacion_mensajes;
+            // 29/11/2026 (Lucas: ningún mensaje a un lead espera su confirmación): con el envío sin aprobación prendido el escudo no
+            // retiene el seguimiento; sale por la plantilla.
+            $retener_seguimiento = (bool) $fresh->requiere_verificacion_mensajes && ! LeadEnvioSinAprobacion::activo();
 
             if ($retener_seguimiento) {
                 $this->create_pending_followup_for_verification($fresh, $template, $followup_number);
@@ -454,7 +456,9 @@ class LeadFollowupService
             // deliberado, no redundante — ver el comentario del otro call site en este archivo.
             // 22/10/2026 (decisión de Lucas): solo retiene el escudo del lead. Estar en el tramo con
             // el escudo apagado a mano ya no retiene el seguimiento.
-            $retener_seguimiento = (bool) $fresh->requiere_verificacion_mensajes;
+            // 29/11/2026 (Lucas: ningún mensaje a un lead espera su confirmación): con el envío sin aprobación prendido el escudo no
+            // retiene el seguimiento; sale por la plantilla.
+            $retener_seguimiento = (bool) $fresh->requiere_verificacion_mensajes && ! LeadEnvioSinAprobacion::activo();
 
             if ($retener_seguimiento) {
                 // Tramo de agenda (solicita_disponibilidad en adelante) con el interruptor global

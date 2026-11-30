@@ -36,6 +36,9 @@ class TareaParaElVendedorTest extends BaseDePruebaGratuita
     {
         parent::setUp();
 
+        /* Misión simulacion-embudo-perfiles (U2, regla 3a/3f del plan): este test prueba el modo CON aprobación de Lucas; el default nuevo es sin aprobación. */
+        \App\Models\AdminSetting::set('lead_mensajes_sin_aprobacion', '0');
+
         /* El Http de la base ya atiende Meta y los ERP: acá sólo se suma la IA simulada. El resto del armado del
            flujo (pool propio, variantes) no se usa: el alta trae su propia instancia libre. */
         $this->fakear_http_del_flujo(true);

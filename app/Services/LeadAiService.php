@@ -6218,6 +6218,12 @@ TXT;
      */
     protected function requires_agendamiento_verification_gate(Lead $lead, array $parsed): bool
     {
+        /* 🔴 29/11/2026 (Lucas: «ningún mensaje a un lead debe requerir mi confirmación»): con el envío sin aprobación prendido,
+         * ni el tramo de agenda retiene. Con el interruptor apagado (camino de vuelta) todo sigue como estaba. */
+        if (LeadEnvioSinAprobacion::activo()) {
+            return false;
+        }
+
         /*
          * INTERRUPTOR GLOBAL (1/9/2026, decisión explícita de Lucas, viendo la consecuencia). Este
          * gate era, hasta hoy, independiente de cualquier flag: retenía el paquete por el solo
@@ -6305,6 +6311,14 @@ TXT;
      */
     protected function el_paquete_queda_retenido(Lead $lead, array $parsed): bool
     {
+        /* 🔴 29/11/2026 (Lucas: «ningún mensaje a un lead debe requerir mi confirmación»): ni el escudo del lead, ni las guardas de
+         * integridad, ni la derivación retienen el mensaje: sale solo. Las guardas siguen reescribiendo el texto a uno neutro y
+         * la derivación sigue avisando y creando la tarea; lo que ya no hacen es dejar al lead esperando. Con el interruptor
+         * apagado (camino de vuelta) todo sigue como estaba. */
+        if (LeadEnvioSinAprobacion::activo()) {
+            return false;
+        }
+
         return (bool) $lead->requiere_verificacion_mensajes
             || ! empty($parsed['requiere_verificacion'])
             || (! empty($parsed['requiere_intervencion_humana']) && ! empty($parsed['requiere_verificacion_pedida_por_claude']));

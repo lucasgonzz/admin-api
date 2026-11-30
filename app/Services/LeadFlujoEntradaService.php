@@ -1765,8 +1765,10 @@ class LeadFlujoEntradaService
             $mensaje                    = trim((string) $parsed['mensaje_sugerido']);
         }
 
-        /* 5. El link de la prueba no se manda solo en la charla: la prueba la ofrece Lucas a mano. El paquete queda retenido. */
-        if ($mensaje !== '' && strpos($mensaje, LeadOfertaDePruebaService::link()) !== false) {
+        /* 5. El link de la prueba no se manda solo en la charla: la prueba la ofrece Lucas a mano. El paquete queda retenido.
+           🔴 29/11/2026 (Lucas: ningún mensaje a un lead espera su confirmación; pedir el link ya es un sí): con el envío sin aprobación
+           prendido el mensaje con el link sale como cualquier otro. Con el interruptor apagado queda retenido como antes. */
+        if (! LeadEnvioSinAprobacion::activo() && $mensaje !== '' && strpos($mensaje, LeadOfertaDePruebaService::link()) !== false) {
             $parsed['requiere_verificacion'] = true;
             $parsed = self::sumar_nota_al_razonamiento($parsed, 'Charla: el mensaje lleva el link de la prueba; lo decide Lucas.');
         }

@@ -48,6 +48,9 @@ class EjecucionDeCompromisosTest extends BaseDeReferidosYCompromisos
     {
         parent::setUp();
 
+        /* Misión simulacion-embudo-perfiles (U2, regla 3a/3f del plan): este test prueba el modo CON aprobación de Lucas; el default nuevo es sin aprobación. */
+        \App\Models\AdminSetting::set('lead_mensajes_sin_aprobacion', '0');
+
         $this->ir_a('2026-11-24 12:00:00');
         $this->prender_el_motor();
     }

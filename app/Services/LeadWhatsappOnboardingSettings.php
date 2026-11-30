@@ -171,6 +171,8 @@ class LeadWhatsappOnboardingSettings
             'verificacion_agendamiento_auto_send_delay_minutes' => self::get_verificacion_agendamiento_auto_send_delay_minutes(),
             'auto_activar_verificacion_al_solicitar_disponibilidad' => self::get_auto_activar_verificacion_al_solicitar_disponibilidad(),
             'placeholder_nombre'                  => self::PLACEHOLDER_NOMBRE,
+            /* Ningún mensaje a un lead espera aprobación (misión simulacion-embudo-perfiles, U2): prendido por defecto. El SPA viejo lo ignora. */
+            'mensajes_sin_aprobacion'             => LeadEnvioSinAprobacion::activo(),
             /* Flujo de entrada nuevo (misión embudo-whatsapp-precios, E2): el interruptor (apagado por defecto) y los
              * textos precargados de los anuncios (uno por línea; no cuentan como pregunta). El SPA de hoy los ignora. */
             'flujo_entrada_activo'                => LeadFlujoEntradaService::activo(),
@@ -223,6 +225,10 @@ class LeadWhatsappOnboardingSettings
             if ($data['flujo_entrada_activo'] && ! $estaba_prendido) {
                 LeadFlujoEntradaService::sellar_encendido();
             }
+        }
+        /* El interruptor «mensajes a leads sin aprobación» es OPCIONAL en el PUT: un SPA viejo que no lo manda no lo cambia. */
+        if (array_key_exists('mensajes_sin_aprobacion', $data) && $data['mensajes_sin_aprobacion'] !== null) {
+            LeadEnvioSinAprobacion::guardar((bool) $data['mensajes_sin_aprobacion']);
         }
         /* El interruptor de la charla antes de la demo es OPCIONAL en el PUT, por la misma razón: un SPA que no lo manda no puede prenderla
          * ni apagarla. Se escribe sólo si vino. */

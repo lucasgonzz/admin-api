@@ -1126,6 +1126,14 @@ class LeadCompromisoService
             return;
         }
 
+        /* Un borrador con la ventana cerrada no se puede mandar como texto libre: queda para una persona. */
+        $solo_borrador = $ventana_cerrada && $plantilla === null;
+
+        /* 🔴 29/11/2026 (Lucas: ningún mensaje a un lead espera su confirmación; el caso Graciela quedó sin mensaje porque este envío
+           estaba apagado): con el envío sin aprobación prendido el mensaje del compromiso sale solo. Quedan para una persona sólo
+           el borrador con la ventana cerrada y el compromiso que ALGUIEN marcó a propósito `sin_envio_automatico`. */
+        $sale_solo = LeadEnvioSinAprobacion::activo() && ! $solo_borrador && ! (bool) $compromiso->sin_envio_automatico;
+
         $mensaje = LeadMessage::create([
             'lead_id'               => (int) $lead->id,
             'sender'                => 'sistema',
@@ -1133,7 +1141,7 @@ class LeadCompromisoService
             'status'                => 'sugerido',
             'is_followup'           => $plantilla !== null,
             'followup_template_id'  => $plantilla !== null ? (int) $plantilla->id : null,
-            'requiere_verificacion' => true,
+            'requiere_verificacion' => ! $sale_solo,
             'system_message_kind'   => self::KIND_DEL_MENSAJE,
             'ai_reasoning'          => 'Compromiso #' . $compromiso->id . ': ' . ($compromiso->resumen !== null && trim((string) $compromiso->resumen) !== '' ? trim((string) $compromiso->resumen) : 'retomar el contacto acordado')
                 . ($ventana_cerrada && $plantilla === null ? ' (la ventana de 24 h está cerrada: hay que retomarlo con una plantilla)' : ''),
@@ -1145,7 +1153,6 @@ class LeadCompromisoService
         $lead->fresh()->sync_suggestion_flags();
         \App\Services\LeadBroadcastService::emit_conversation_updated((int) $lead->id, (int) $mensaje->id);
 
-        $solo_borrador = $ventana_cerrada && $plantilla === null;
         /* Un borrador con la ventana cerrada no se puede mandar como texto: además de la sugerencia, Juan recibe su tarea (nadie
            queda sin contacto). */
         if ($solo_borrador) {
@@ -1153,7 +1160,7 @@ class LeadCompromisoService
         }
 
         $resultado = 'Mensaje sugerido para aprobar.';
-        if (self::envio_automatico_activo() && ! $solo_borrador && ! (bool) $compromiso->sin_envio_automatico) {
+        if ((self::envio_automatico_activo() || LeadEnvioSinAprobacion::activo()) && ! $solo_borrador && ! (bool) $compromiso->sin_envio_automatico) {
             $enviado   = app(LeadSuggestionSendService::class)->send_suggestion($mensaje, null, null, true);
             $resultado = (string) $enviado->status === 'enviado' ? 'Mensaje enviado.' : 'Mensaje creado; quedó para aprobar.';
         }
