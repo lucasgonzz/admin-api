@@ -8,6 +8,7 @@ use App\Models\Client;
 use App\Models\Lead;
 use App\Models\TrialInstance;
 use App\Services\Prueba\PruebaCicloService;
+use App\Services\Prueba\PruebaLinkDelSistemaService;
 use App\Services\Prueba\PruebaNombres;
 use App\Services\Prueba\PruebaPoolService;
 use App\Services\Prueba\PruebaSettings;
@@ -24,6 +25,9 @@ use Illuminate\Http\Request;
  *  - `POST prueba/instancias/{id}/dormir|despertar|borrar|reintentar`.
  *  - `GET  client/{id}/prueba` / `PUT client/{id}/prueba {trial_days}` → los días (C3 hacia el ERP).
  *  - `GET  lead/{id}/prueba` / `PUT lead/{id}/prueba {trial_days}`     → lo mismo, desde el lead.
+ *  - `PUT  lead/{id}/prueba/link {installed_system_url}` → el link del sistema que el lead tiene instalado (misión
+ *    ficha-lead-prueba; sólo si está haciendo la prueba, vacío lo borra). El JSON de la prueba suma `haciendo_prueba`,
+ *    `installed_system_url` y las fechas en días de Argentina (`inicio_el`, `vence_el`, `vence_el_minimo`, `vence_el_maximo`).
  */
 class PruebaInstanciaController extends Controller
 {
@@ -150,6 +154,40 @@ class PruebaInstanciaController extends Controller
     }
 
     /**
+     * Carga, cambia o borra el link del sistema que el lead tiene instalado (`leads.installed_system_url`).
+     *
+     * Vacío (null, "" o sólo espacios) borra el link y siempre se permite. Un link no vacío sólo se guarda si el lead está haciendo
+     * la prueba y es una dirección http/https completa de hasta 255 caracteres. No le avisa al ERP ni toca los días de la prueba.
+     *
+     * @param Request                        $request  Cuerpo con `installed_system_url`.
+     * @param int|string                     $id       Id del lead.
+     * @param PruebaLinkDelSistemaService    $servicio Reglas del link.
+     *
+     * @return JsonResponse El mismo cuerpo que `GET lead/{id}/prueba` (200), el 422 de validación o el 404 del lead.
+     */
+    public function guardar_link_del_lead_json(Request $request, $id, PruebaLinkDelSistemaService $servicio): JsonResponse
+    {
+        $lead = Lead::find($id);
+        if ($lead === null) {
+            return response()->json(['message' => 'Lead inexistente.'], 404);
+        }
+        $client = $lead->promoted_client_id ? Client::find($lead->promoted_client_id) : null;
+
+        [$link, $error] = $servicio->validar($request->input('installed_system_url'));
+        if ($error === null && $link !== null && ! $servicio->haciendo_prueba($lead, $client)) {
+            $error = PruebaLinkDelSistemaService::MENSAJE_SIN_PRUEBA;
+        }
+        if ($error !== null) {
+            return response()->json(['message' => $error, 'errors' => ['installed_system_url' => [$error]]], 422);
+        }
+
+        $lead->installed_system_url = $link;
+        $lead->save();
+
+        return response()->json($this->prueba_json($client, $lead->fresh()));
+    }
+
+    /**
      * Cambia la duración de la prueba de un cliente (panel y API de Claude comparten este método: no hay dos formas de cambiarla).
      *
      * El pedido trae `trial_days` (1..máx) o, desde la misión simulacion-embudo-perfiles (U10), `vence_el` (AAAA-MM-DD, hora de
@@ -190,6 +228,14 @@ class PruebaInstanciaController extends Controller
 
             $dia_del_alta = ($client->created_at ? $client->created_at->copy() : \Carbon\Carbon::now())->setTimezone('America/Argentina/Buenos_Aires')->startOfDay();
             $dias         = $dia_del_alta->diffInDays($fecha_de_fin, false);
+
+            /* Fuera de rango: el mensaje dice QUÉ FECHAS valen (alta + 1 y alta + máximo), no sólo cuántos días. */
+            if ($dias < 1 || $dias > PruebaSettings::MAX_DIAS) {
+                $mensaje_de_rango = 'La fecha de fin tiene que estar entre el ' . $dia_del_alta->copy()->addDay()->format('d/m/Y')
+                    . ' y el ' . $dia_del_alta->copy()->addDays(PruebaSettings::MAX_DIAS)->format('d/m/Y') . '.';
+
+                return response()->json(['message' => $mensaje_de_rango, 'errors' => ['vence_el' => [$mensaje_de_rango]]], 422);
+            }
         }
 
         if (! is_numeric($dias) || (int) $dias < 1 || (int) $dias > PruebaSettings::MAX_DIAS) {
@@ -212,22 +258,45 @@ class PruebaInstanciaController extends Controller
     }
 
     /**
+     * El JSON de la prueba de un cliente / lead (lo leen la solapa «Prueba» y la ficha del lead en el tablero).
+     *
+     * Siempre trae `haciendo_prueba`, `installed_system_url` y `lead_id` (0 si no hay lead). Con prueba suma además las fechas en
+     * días de Argentina para que el navegador no haga cuentas con zonas horarias: `inicio_el`, `vence_el`, `vence_el_minimo`
+     * (inicio + 1) y `vence_el_maximo` (inicio + máximo de días).
+     *
+     * @param Client|null $client Cliente de la prueba, si hay.
+     * @param Lead|null   $lead   Lead de la ficha; si falta y hay cliente, se busca el lead más nuevo promovido a ese cliente.
+     *
      * @return array<string, mixed>
      */
     private function prueba_json(?Client $client, ?Lead $lead = null): array
     {
+        $servicio_link = new PruebaLinkDelSistemaService();
+
+        /* El lead de la ficha: el que llegó o, desde la ruta del cliente, el más nuevo promovido a ese cliente. */
+        if ($lead === null && $client !== null) {
+            $lead = Lead::where('promoted_client_id', $client->id)->orderByDesc('id')->first();
+        }
+        $comunes = [
+            'haciendo_prueba'      => $lead !== null && $servicio_link->haciendo_prueba($lead, $client),
+            'installed_system_url' => $lead !== null && $lead->installed_system_url !== null && $lead->installed_system_url !== '' ? (string) $lead->installed_system_url : null,
+        ];
+
         if ($client === null || ! in_array((string) $client->estado, [PruebaCicloService::CLIENTE_PRUEBA, PruebaCicloService::CLIENTE_PRUEBA_VENCIDA, PruebaCicloService::CLIENTE_PRUEBA_BORRADA], true)) {
-            return ['en_prueba' => false, 'estado' => $client ? (string) $client->estado : null, 'instancia' => null];
+            return array_merge(['en_prueba' => false, 'estado' => $client ? (string) $client->estado : null, 'instancia' => null, 'lead_id' => $lead ? (int) $lead->id : 0], $comunes);
         }
 
         $instancia = PruebaCicloService::instancia_de($client);
         $vence     = $client->trial_ends_at ? \Carbon\Carbon::parse($client->trial_ends_at) : null;
 
-        return [
+        /* Día del alta en Argentina: de acá se cuentan los días de la prueba (mismo criterio que `cambiar_dias()`). */
+        $dia_del_alta = ($client->created_at ? $client->created_at->copy() : \Carbon\Carbon::now())->setTimezone('America/Argentina/Buenos_Aires')->startOfDay();
+
+        return array_merge([
             'en_prueba'      => true,
             'estado'         => (string) $client->estado,
             'client_id'      => (int) $client->id,
-            'lead_id'        => $lead ? (int) $lead->id : (int) (Lead::where('promoted_client_id', $client->id)->value('id') ?: 0),
+            'lead_id'        => $lead ? (int) $lead->id : 0,
             'trial_days'     => $client->trial_days === null ? null : (int) $client->trial_days,
             'trial_ends_at'  => $vence ? $vence->toIso8601String() : null,
             'dias_restantes' => $vence === null ? null : ($vence->isPast() ? 0 : (int) ceil(now()->floatDiffInDays($vence, false))),
@@ -235,7 +304,11 @@ class PruebaInstanciaController extends Controller
             'url'            => $instancia && $instancia->alias_slug ? 'https://' . PruebaNombres::hosts_del_slug((string) $instancia->alias_slug)['erp_spa'] : null,
             'instancia'      => $instancia ? $this->instancia_json($instancia) : null,
             'max_dias'       => PruebaSettings::MAX_DIAS,
-        ];
+            'inicio_el'       => $dia_del_alta->format('Y-m-d'),
+            'vence_el'        => $vence ? $vence->copy()->setTimezone('America/Argentina/Buenos_Aires')->format('Y-m-d') : null,
+            'vence_el_minimo' => $dia_del_alta->copy()->addDay()->format('Y-m-d'),
+            'vence_el_maximo' => $dia_del_alta->copy()->addDays(PruebaSettings::MAX_DIAS)->format('Y-m-d'),
+        ], $comunes);
     }
 
     /**

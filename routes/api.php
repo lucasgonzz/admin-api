@@ -1309,6 +1309,8 @@ Route::prefix('admin')->group(function () {
         Route::post('client/{id}/prueba/reanudar', [\App\Http\Controllers\ClientImplementacionContratadaController::class, 'reanudar_json'])->whereNumber('id');
         Route::get('lead/{leadId}/prueba', [\App\Http\Controllers\PruebaInstanciaController::class, 'prueba_del_lead_json']);
         Route::put('lead/{leadId}/prueba', [\App\Http\Controllers\PruebaInstanciaController::class, 'cambiar_dias_del_lead_json']);
+        /* Link del sistema que el lead tiene instalado (misión ficha-lead-prueba): sólo si está haciendo la prueba. */
+        Route::put('lead/{leadId}/prueba/link', [\App\Http\Controllers\PruebaInstanciaController::class, 'guardar_link_del_lead_json']);
         Route::get('prueba/instancias', [\App\Http\Controllers\PruebaInstanciaController::class, 'index_json']);
         Route::post('prueba/instancias/mantener', [\App\Http\Controllers\PruebaInstanciaController::class, 'mantener_json']);
         Route::post('prueba/instancias/{id}/dormir', [\App\Http\Controllers\PruebaInstanciaController::class, 'dormir_json']);
