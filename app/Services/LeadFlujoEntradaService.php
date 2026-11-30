@@ -2027,8 +2027,9 @@ class LeadFlujoEntradaService
                     $quito   = true;
                     continue;
                 }
-                /* Un pronombre sin referente («Él te escribe hoy») tras lo quitado se va con ello. */
-                if ($quitada && preg_match('/^(?:él|ella|ellos)\b/iu', $oracion) === 1) {
+                /* Un pronombre sin referente («Él te escribe hoy») o un fragmento en minúscula («y te cuenta los precios») tras lo quitado
+                   se va con ello (misma recomposición que oraciones_sin()). */
+                if ($quitada && (preg_match('/^(?:él|ella|ellos)\b/iu', $oracion) === 1 || preg_match('/^\p{Ll}/u', $oracion) === 1)) {
                     continue;
                 }
                 $quitada   = false;
