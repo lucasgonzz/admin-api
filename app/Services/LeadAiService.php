@@ -4608,14 +4608,44 @@ TXT;
      * No tira nunca: todo el cuerpo está envuelto en try/catch, porque fallar creando una tarea no
      * puede impedir ni el procesamiento del mensaje ni el freno de la aprobación.
      *
-     * @param Lead   $lead                Lead que requiere revisión humana.
-     * @param string $motivo_intervencion Motivo legible; vacío cae a un texto por defecto.
+     * Una sola tarea abierta por lead escalado (29/11/2026): como escalar ya no apaga al agente, el lead sigue generando turnos
+     * escalados. Si el lead ya estaba escalado y tiene una tarea `lead_alert` abierta, NO se crea otra: el motivo nuevo se suma al
+     * contenido de la abierta (si no estaba) y la función devuelve false para que el llamador no repita push ni WhatsApp.
      *
-     * @return void
+     * @param Lead      $lead                Lead que requiere revisión humana.
+     * @param string    $motivo_intervencion Motivo legible; vacío cae a un texto por defecto.
+     * @param bool|null $ya_estaba_escalado  false = el lead NO estaba escalado antes de este turno (la escalada es nueva: siempre
+     *                                       tarea nueva); true o null = estaba escalado o no se sabe (se reutiliza la tarea abierta).
+     *
+     * @return bool false sólo si se reutilizó la tarea abierta (no se avisa de nuevo); true si se creó una nueva o si falló al crearla (se avisa igual).
      */
-    private function crear_tarea_de_intervencion_humana(Lead $lead, string $motivo_intervencion): void
+    private function crear_tarea_de_intervencion_humana(Lead $lead, string $motivo_intervencion, ?bool $ya_estaba_escalado = null): bool
     {
         try {
+            /* La tarea de alerta abierta del lead, si la hay y el lead sigue escalado. */
+            if ($ya_estaba_escalado !== false) {
+                $abierta = \App\Models\AdminTask::query()
+                    ->where('lead_id', (int) $lead->id)
+                    ->where('created_via', 'lead_alert')
+                    ->where('is_done', false)
+                    ->orderByDesc('id')
+                    ->first();
+                if ($abierta !== null) {
+                    $motivo_nuevo = trim($motivo_intervencion);
+                    if ($motivo_nuevo !== '' && mb_strpos((string) $abierta->content, $motivo_nuevo) === false) {
+                        $abierta->content = trim((string) $abierta->content) . "\n— " . $motivo_nuevo;
+                        $abierta->save();
+                    }
+
+                    Log::info('LeadAiService: el lead sigue escalado con su tarea abierta; no se crea otra ni se avisa de nuevo.', [
+                        'lead_id' => $lead->id,
+                        'task_id' => $abierta->id,
+                    ]);
+
+                    return false;
+                }
+            }
+
             /* Obtener el admin con is_default_task_assignee = true para notificarlo (si existe). */
             $default_assignee = \App\Models\Admin::where('is_default_task_assignee', true)->first();
 
@@ -4699,11 +4729,16 @@ TXT;
                 'motivo'             => $task_content,
                 'assigned_admin_ids' => $setter_ids,
             ]);
+
+            return true;
         } catch (\Throwable $e) {
             Log::error('LeadAiService: error al crear tarea de alerta de intervención humana.', [
                 'lead_id' => $lead->id,
                 'error'   => $e->getMessage(),
             ]);
+
+            /* Si falló crear la tarea, el aviso sale igual (como antes de esta regla): sin tarea, el push es lo único que le llega a una persona. */
+            return true;
         }
     }
 
@@ -8552,13 +8587,23 @@ TXT;
         $motivo_intervencion   = isset($parsed['motivo_intervencion']) ? trim((string) $parsed['motivo_intervencion']) : '';
 
         if ($requiere_intervencion) {
+            /* ¿Ya estaba escalado antes de este turno? Se lee ANTES de prender la marca: sin esto el aviso se repetiría en cada turno
+             * escalado (el agente ya no se apaga al escalar, 29/11/2026). */
+            $ya_estaba_escalado = (bool) $lead->requiere_intervencion_humana;
+            $motivo_anterior    = trim((string) $lead->intervencion_motivo);
+
             // Persistir la flag de intervención humana y desactivar respuesta automática de Claude.
             // Ambos campos se salvan en el único $lead->save() de más abajo.
             $lead->requiere_intervencion_humana = true;
             /* 🔴 29/11/2026 (Lucas, caso Omar): escalar un tema NO apaga al agente: sigue contestando el resto de la charla. Antes acá se
              * ponía claude_auto_reply = false y el lead quedaba mudo (6 mensajes sin respuesta). El motivo queda en el lead para la
              * bandeja (rojo y primero) y para el prompt del turno siguiente. */
-            $lead->intervencion_motivo          = mb_substr($motivo_intervencion !== '' ? $motivo_intervencion : 'Claude detectó que esta conversación requiere revisión humana.', 0, 255);
+            /* Un turno escalado sin motivo no pisa el motivo que el lead ya tenía. */
+            $lead->intervencion_motivo          = mb_substr(
+                $motivo_intervencion !== '' ? $motivo_intervencion : ($ya_estaba_escalado && $motivo_anterior !== '' ? $motivo_anterior : 'Claude detectó que esta conversación requiere revisión humana.'),
+                0,
+                255
+            );
 
             /* 🔴 Misión martin-mensaje-puntos, ronda 3: el paquete retenido por no tener un mensaje utilizable ya creó su
              * tarea y avisó a las personas (notificaciones de la tarea) al GENERARSE, en
@@ -8572,20 +8617,24 @@ TXT;
                  * freno por horario ya no disponible (frenar_por_horario_no_disponible()): ese camino
                  * marca el lead igual que este, y sin tarea el único aviso sería un toast en el
                  * navegador del admin que apretó aprobar. Extraído sin cambiarle el comportamiento. */
-                $this->crear_tarea_de_intervencion_humana($lead, $motivo_intervencion);
+                $se_creo_la_tarea = $this->crear_tarea_de_intervencion_humana($lead, $motivo_intervencion, $ya_estaba_escalado);
 
                 /* Notificar por WhatsApp a los admins suscritos a escalaciones de lead.
                  * Se ejecuta en bloque separado para que un fallo en WhatsApp no afecte
-                 * el AdminTask ya creado ni el flujo principal del mensaje. */
+                 * el AdminTask ya creado ni el flujo principal del mensaje.
+                 * 🔴 Sólo si la tarea es NUEVA: un lead que sigue escalado con su tarea abierta no vuelve a mandar push ni WhatsApp
+                 * (el motivo nuevo ya se sumó a la tarea abierta). */
                 try {
                     /* Web Push primero: llega al teléfono con el admin cerrado y no gasta plantilla.
                      * El WhatsApp queda como red de seguridad, solo para los admins que no tienen
                      * ningún device registrado. Ver EscalationPushNotificationService. */
-                    $reparto_escalado = app(\App\Services\EscalationPushNotificationService::class)
-                        ->notificar_lead($lead, $motivo_intervencion);
+                    $reparto_escalado = $se_creo_la_tarea
+                        ? app(\App\Services\EscalationPushNotificationService::class)->notificar_lead($lead, $motivo_intervencion)
+                        : ['sin_device' => []];
 
                     /* Por el contenedor (resuelve el WhatsappSendService igual que el `new` de antes) para que los tests puedan espiar el envío. */
                     $escalation_service = app(\App\Services\LeadEscalationWhatsappService::class);
+                    /* Lista vacía = nadie a quien avisar (notify() devuelve [] sin consultar): es el caso de la escalada repetida. */
                     $escalation_notified = $escalation_service->notify($lead, $motivo_intervencion, $reparto_escalado['sin_device']);
                     if (! empty($escalation_notified)) {
                         $admin_notifications_log[] = ['evento' => 'Escalación a humano requerida', 'admins' => $escalation_notified];
