@@ -870,8 +870,14 @@ class PruebaImportacionService
             return ['prueba_import' => true, 'prueba_import_resolver' => true];
         }
 
+        /* Con el Excel gratis disponible la puerta de la compuerta (`sin_implementacion`) igual deja pasar el primer Excel de artículos
+           (va a Lucas por tarea): la capacidad va en true, o Soporte lo manda y el admin lo rechaza. Un ticket cerrado sigue en false. */
+        $puerta           = $this->puerta($ticket);
+        $pasa_el_gratis   = $puerta !== null && $puerta['estado'] === 'sin_implementacion'
+            && app(ImplementacionContratadaService::class)->excel_gratis_en_la_prueba($ticket->client);
+
         return [
-            'prueba_import'          => $this->puerta($ticket) === null,
+            'prueba_import'          => $puerta === null || $pasa_el_gratis,
             'prueba_import_resolver' => $this->automatizacion_disponible($ticket),
         ];
     }
