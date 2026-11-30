@@ -239,6 +239,9 @@ class LeadFlujoEntradaService
     /** La pregunta que reemplaza a la promesa «Juan te llama» cuando el sí no valió (el aviso del sí es el texto nuevo de Lucas). */
     public const CONFIRMACION_DE_JUAN_PARA_LA_DEMO = '¿Querés que Juan se comunique con vos para prepararte la demo?';
 
+    /** Lo que se le dice al lead cuando su pedido de cancelar o reagendar la demo no se pudo hacer solo (ronda 6): ni «ya cancelé» ni «te preparo la demo». */
+    public const PEDIDO_DE_AGENDA_A_JUAN = 'Le paso tu pedido a Juan para que lo vea con vos.';
+
     /** Ídem para el pedido de la implementación. */
     public const CONFIRMACION_DE_JUAN_PARA_LA_IMPLEMENTACION = '¿Querés que Juan se comunique con vos para contarte cómo es la implementación?';
 
@@ -2017,21 +2020,28 @@ class LeadFlujoEntradaService
      * Se usa cuando la acción de agenda se descartó (la política condicional no la permitió): el texto no puede prometer un horario que
      * no se reservó. Es la misma idea que {@see sin_promesa_de_juan()}: reemplazar la promesa, no dejarla.
      *
-     * @param array<string, mixed> $parsed Paquete del agente.
+     * Con `$cancelacion` (se descartó un `cancelar_demo`, ronda 6) el texto no puede decir que se canceló ni que Juan prepara la demo: toda
+     * oración que lo afirme se reemplaza, una vez, por {@see PEDIDO_DE_AGENDA_A_JUAN}, que además se agrega si el texto no la tenía.
+     *
+     * @param array<string, mixed> $parsed       Paquete del agente.
+     * @param bool                 $cancelacion  true si lo descartado fue una cancelación o reagendado.
      *
      * @return array<string, mixed> El paquete con el texto sin la confirmación del turno (intacto si no confirmaba ninguno).
      */
-    public static function sin_confirmar_un_turno(array $parsed): array
+    public static function sin_confirmar_un_turno(array $parsed, bool $cancelacion = false): array
     {
         $mensaje = isset($parsed['mensaje_sugerido']) ? (string) $parsed['mensaje_sugerido'] : '';
-        if (trim($mensaje) === '') {
+        if (trim($mensaje) === '' && ! $cancelacion) {
             return $parsed;
         }
 
         /* Una oración confirma un turno si trae una hora, habla de reservar/agendar/turno, o junta un día de la semana con la demo. */
-        $confirma_un_turno = function (string $oracion): bool {
+        $confirma_un_turno = function (string $oracion) use ($cancelacion): bool {
             if (strpos($oracion, '?') !== false) {
                 return false;
+            }
+            if ($cancelacion && preg_match('/cancel|anul|liber|reagend|reprogram|prepararte\s+la\s+demo/iu', $oracion) === 1) {
+                return true;
             }
             if (preg_match('/\b\d{1,2}\s*(?::|\.)\s*\d{2}\b|\ba\s+las\s+\d|\b\d{1,2}\s*(?:hs|h)\b|reserv|agend|\bturno\b|te\s+llega(?:r[aá])?\s+(?:el\s+)?(?:mail|correo)/iu', $oracion) === 1) {
                 return true;
@@ -2041,10 +2051,11 @@ class LeadFlujoEntradaService
                 && preg_match('/\b(?:demo|confirm\w*|qued\w*|llam\w*)\b/iu', $oracion) === 1;
         };
 
-        $aviso      = self::texto_aviso_juan();
+        $aviso      = $cancelacion ? self::PEDIDO_DE_AGENDA_A_JUAN : self::texto_aviso_juan();
         $hubo_turno = false;
-        /* Si el texto ya avisa que Juan se comunica, las oraciones del turno se quitan sin sumar otro aviso. */
-        $ya_avisa  = stripos($mensaje, 'prepararte la demo') !== false;
+        /* Si el texto ya avisa que Juan se comunica, las oraciones del turno se quitan sin sumar otro aviso (al cancelar, el aviso de
+           «preparar la demo» es justo lo que sobra). */
+        $ya_avisa  = ! $cancelacion && stripos($mensaje, 'prepararte la demo') !== false;
         $segmentos = [];
         foreach (preg_split('/\n---\n/u', $mensaje) as $segmento) {
             $nuevas = [];
@@ -2068,8 +2079,12 @@ class LeadFlujoEntradaService
             }
         }
 
-        if (! $hubo_turno) {
+        if (! $hubo_turno && ! $cancelacion) {
             return $parsed;
+        }
+        /* Al cancelar, el lead siempre tiene que leer que el pedido pasa a Juan, aunque el texto no confirmara nada. */
+        if ($cancelacion && ! $ya_avisa) {
+            $segmentos[] = $aviso;
         }
 
         $parsed['mensaje_sugerido'] = implode("\n---\n", $segmentos);

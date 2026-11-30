@@ -6230,6 +6230,7 @@ TXT;
              * acciones en el momento (escalada, tarea, estado) y deja salir el mensaje solo. Con la política permitiendo, o con el
              * interruptor apagado (camino de vuelta), todo sigue como estaba. */
             if (! $decision['permitido'] && LeadEnvioSinAprobacion::activo()) {
+                LeadEnvioSinAprobacion::avisar_a_juan_de_la_agenda($lead, $parsed);
                 $parsed = LeadEnvioSinAprobacion::sin_la_accion_de_agenda($parsed, (string) $lead->status);
             } else {
                 // También el camino automático difiere los efectos hasta el servicio de envío:

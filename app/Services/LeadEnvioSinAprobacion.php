@@ -79,16 +79,47 @@ class LeadEnvioSinAprobacion
             return $paquete;
         }
 
+        /* Ronda 6: una cancelación descartada deja el turno reservado; el estado no se mueve ni el texto dice que se canceló. */
+        $cancela = ! empty($paquete['cancelar_demo']);
+
         /* La evidencia que la política pidió para evaluar la reserva ya no tiene a qué servir. */
         unset($paquete['agendar_demo'], $paquete['cancelar_demo'], $paquete['evidencia_correo'], $paquete['destinatario_correo']);
         $paquete['solicita_disponibilidad'] = false;
 
         $sugerido = trim((string) ($paquete['estado_sugerido'] ?? ''));
-        if (in_array($sugerido, ['demo_agendada', 'solicita_disponibilidad'], true)) {
+        if ($cancela || in_array($sugerido, ['demo_agendada', 'solicita_disponibilidad'], true)) {
             $paquete['estado_sugerido'] = $estado_actual;
         }
 
-        return LeadFlujoEntradaService::sin_confirmar_un_turno($paquete);
+        return LeadFlujoEntradaService::sin_confirmar_un_turno($paquete, $cancela);
+    }
+
+    /**
+     * Le avisa a Juan que una acción de agenda se descartó (ronda 6): sin esto el pedido del lead se perdía en silencio.
+     *
+     * Con el lead escalado el pedido se suma al contenido de la `lead_alert` abierta; si no, a la tarea de Juan abierta del lead o, si no
+     * tiene, nace UNA tarea del embudo («pidió cancelar o reagendar la demo» / «pidió agendar la demo»). Nunca falla el turno.
+     *
+     * @param Lead                 $lead    Lead del turno.
+     * @param array<string, mixed> $paquete Paquete ANTES de sacarle la acción.
+     *
+     * @return void
+     */
+    public static function avisar_a_juan_de_la_agenda(Lead $lead, array $paquete): void
+    {
+        try {
+            $cancela = ! empty($paquete['cancelar_demo']);
+            $ultimo  = LeadMessage::query()
+                ->where('lead_id', (int) $lead->id)->where('sender', 'lead')
+                ->where(function ($consulta) {
+                    $consulta->whereNull('is_status_event')->orWhere('is_status_event', false);
+                })
+                ->orderByDesc('id')->value('content');
+
+            LeadTareaVendedorService::dejar_el_pedido_de_agenda($lead, $cancela ? 'cancelar o reagendar la demo' : 'agendar la demo', (string) $ultimo);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::channel('daily')->warning('LeadEnvioSinAprobacion: no se pudo avisar a Juan del pedido de agenda.', ['lead_id' => $lead->id, 'error' => $e->getMessage()]);
+        }
     }
 
     /**
@@ -119,6 +150,7 @@ class LeadEnvioSinAprobacion
 
         if ($mensaje !== null && self::tiene_accion_de_agenda($paquete)) {
             $limpio = self::sin_la_accion_de_agenda($paquete, (string) $lead->status);
+            self::avisar_a_juan_de_la_agenda($lead, $paquete);
             $mensaje->content         = (string) ($limpio['mensaje_sugerido'] ?? $mensaje->content);
             $mensaje->pending_actions = $limpio;
             $mensaje->save();

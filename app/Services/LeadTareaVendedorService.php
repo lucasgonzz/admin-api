@@ -29,6 +29,12 @@ class LeadTareaVendedorService
     /** Motivo: el lead aceptó ver la plataforma en la charla antes de la demo (misión leads-charla-antes-de-la-demo). */
     public const MOTIVO_ACEPTO_PROBAR = 'acepto_probar';
 
+    /** Motivo: el lead pidió agendar, cancelar o reagendar una demo y la política no dejó hacerlo solo (ronda 6). */
+    public const MOTIVO_PEDIDO_DE_AGENDA = 'pedido_agenda';
+
+    /** Comienzo de la línea del contenido con el pedido de agenda del lead. */
+    public const MARCA_PEDIDO_DE_AGENDA = 'Pedido de agenda: ';
+
     /**
      * Motivo => [valor de `created_via`, cola del título].
      *
@@ -40,10 +46,11 @@ class LeadTareaVendedorService
         self::MOTIVO_PRUEBA_CREADA          => ['created_via' => 'embudo_prueba_creada', 'titulo' => 'creó su prueba'],
         self::MOTIVO_IMPLEMENTACION_PEDIDA => ['created_via' => 'embudo_impl_pedida', 'titulo' => 'pidió la implementación'],
         self::MOTIVO_ACEPTO_PROBAR         => ['created_via' => 'embudo_acepto_probar', 'titulo' => 'quiere ver la demo'],
+        self::MOTIVO_PEDIDO_DE_AGENDA      => ['created_via' => 'embudo_pedido_agenda', 'titulo' => 'pidió cambiar la demo'],
     ];
 
     /** Los `created_via` de las tareas del embudo que Juan trabaja: de estas hay UNA sola abierta por lead. */
-    private const VIAS_DE_JUAN = ['embudo_prueba_creada', 'embudo_impl_pedida', 'embudo_acepto_probar'];
+    private const VIAS_DE_JUAN = ['embudo_prueba_creada', 'embudo_impl_pedida', 'embudo_acepto_probar', 'embudo_pedido_agenda'];
 
     /** Comienzo de la línea del contenido que dice cuándo quedó pactada la llamada (la deja el compromiso `llamar`). */
     public const MARCA_LLAMADA_PACTADA = 'Llamada pactada: ';
@@ -261,12 +268,62 @@ class LeadTareaVendedorService
     private static function reescribir(AdminTask $tarea, Lead $lead, string $motivo): void
     {
         /* Ronda 5: si el compromiso `llamar` ya dejó pactada la llamada en esta tarea, ni el título ni esa línea se pisan. */
-        $pactada = self::linea_de_la_llamada_pactada((string) $tarea->content);
+        $contenido_anterior = (string) $tarea->content;
+        $pactada            = self::linea_de_la_llamada_pactada($contenido_anterior);
         if ($pactada === '') {
             $tarea->title = self::titulo($lead, self::cola_del_titulo($lead, $motivo));
         }
         $tarea->content = self::contenido($lead) . ($pactada !== '' ? "\n\n" . $pactada : '');
+        /* Y los pedidos de agenda que el lead dejó en la tarea tampoco se pierden. */
+        foreach (preg_split('/\R/u', $contenido_anterior) as $linea) {
+            if (strpos($linea, self::MARCA_PEDIDO_DE_AGENDA) === 0) {
+                $tarea->content .= "\n\n" . trim($linea);
+            }
+        }
         $tarea->save();
+    }
+
+    /**
+     * Deja el pedido de agenda del lead donde Juan lo va a ver (ronda 6): en la `lead_alert` abierta si el lead está escalado, en la tarea
+     * de Juan abierta si la tiene y, si no, en una tarea nueva del embudo. Una sola vez por pedido.
+     *
+     * @param Lead   $lead
+     * @param string $que        Qué pidió, en palabras («cancelar o reagendar la demo»).
+     * @param string $del_lead   Lo que escribió el lead.
+     *
+     * @return void
+     */
+    public static function dejar_el_pedido_de_agenda(Lead $lead, string $que, string $del_lead): void
+    {
+        $linea = self::MARCA_PEDIDO_DE_AGENDA . 'pidió ' . $que . '. Dijo: «' . mb_substr(preg_replace('/\s+/u', ' ', trim($del_lead)), 0, 300) . '»';
+
+        $agregar = function (AdminTask $tarea) use ($linea): void {
+            if (strpos((string) $tarea->content, $linea) === false) {
+                $tarea->content = rtrim((string) $tarea->content) . "\n\n" . $linea;
+                $tarea->save();
+            }
+        };
+
+        if ((bool) $lead->requiere_intervencion_humana) {
+            $alerta = AdminTask::query()->where('lead_id', (int) $lead->id)->where('created_via', 'lead_alert')->where('is_done', false)->orderBy('id')->first();
+            if ($alerta !== null) {
+                $agregar($alerta);
+
+                return;
+            }
+        }
+
+        $abierta = self::tarea_abierta_de_juan($lead);
+        if ($abierta !== null) {
+            $agregar($abierta);
+
+            return;
+        }
+
+        $nueva = self::crear($lead, self::MOTIVO_PEDIDO_DE_AGENDA);
+        if ($nueva !== null) {
+            $agregar($nueva);
+        }
     }
 
     /**
