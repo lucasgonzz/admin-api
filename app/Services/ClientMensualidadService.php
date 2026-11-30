@@ -105,8 +105,13 @@ class ClientMensualidadService
     public function guardar(Client $client, array $payload)
     {
         // Inputs de mensualidad: se asignan tal cual vienen validados.
-        $client->precio_plan = $payload['precio_plan'];
-        $client->precio_por_cuenta = $payload['precio_por_cuenta'];
+        // Los dos precios base sólo si la clave viene y no es null: un null no borra el precio guardado.
+        if (array_key_exists('precio_plan', $payload) && $payload['precio_plan'] !== null) {
+            $client->precio_plan = $payload['precio_plan'];
+        }
+        if (array_key_exists('precio_por_cuenta', $payload) && $payload['precio_por_cuenta'] !== null) {
+            $client->precio_por_cuenta = $payload['precio_por_cuenta'];
+        }
         /* Los empleados son un dato del sistema del cliente (se traen con «Traer datos del cliente»):
          * se asignan SÓLO si la clave viene y no es null. El PUT del admin ya no los manda y los
          * llamadores internos (sincronizar empleados, actualización de precios) sí. */
