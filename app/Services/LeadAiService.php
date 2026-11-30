@@ -473,7 +473,23 @@ TXT;
             Log::warning($etiqueta_log . ' - JSON inválido, se reintenta una vez', ['lead_id' => $lead->id, 'error' => $e->getMessage()]);
             $text   = $this->run_with_tools($system_payload, $user_content, $max_tokens, $http, $model, $respaldo_deepseek, $lead, $recursos_leidos);
             $parsed = $this->parse_json_response($text);
-            $this->exigir_un_paquete_completo($parsed);
+
+            /* Ronda 6: si tras el reintento se leyó algo pero sigue sin mensaje o estado, no se tira una excepción (el lead quedaría
+             * sin respuesta ni marca roja): sale el mensaje de espera y se escala, por el camino de siempre del mensaje inutilizable. */
+            try {
+                $this->exigir_un_paquete_completo($parsed);
+            } catch (\RuntimeException $incompleto) {
+                Log::warning($etiqueta_log . ' - paquete incompleto tras el reintento; sale el mensaje de espera y se escala', ['lead_id' => $lead->id]);
+                $gate_rechazo = true;
+
+                return [
+                    'mensaje_sugerido' => '',
+                    'estado_sugerido'  => (string) $lead->status,
+                    'razonamiento'     => 'La IA no devolvió un paquete completo (sin mensaje o estado) ni en el reintento.',
+                    'tipo_respuesta'   => 'conversacional',
+                    'fuentes_kb'       => [],
+                ];
+            }
         }
 
         $gate_rechazo = false;
