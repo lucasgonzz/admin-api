@@ -763,6 +763,12 @@ class ImplementationConversationService
      */
     public function handle_stage_advance(Implementation $implementation, int $new_stage): void
     {
+        // 🔴 Modo acompañamiento: una etapa omitida (la 2) no dispara NADA, ni siquiera `ensure_client_installation`: la implementación
+        // acompaña un sistema vivo y no se instala ni se aplica el user setup. (Tampoco se llega acá por el avance normal, que la salta.)
+        if ($implementation->etapa_omitida($new_stage)) {
+            return;
+        }
+
         // Modo manual: avanzar de etapa no manda ningún mensaje ni dispara jobs automáticos.
         // Se conserva únicamente el efecto colateral no-comunicacional de la Etapa 2 (crear la
         // ClientInstallation para que aparezca en el módulo de Instalaciones) — el resto de las

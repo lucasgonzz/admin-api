@@ -451,7 +451,8 @@ class ImplementationController extends Controller
         }
 
         // Número de la etapa siguiente.
-        $next_stage = $implementation->current_stage + 1;
+        // En modo acompañamiento se saltan las etapas omitidas (de la 1 se pasa a la 3); en el estándar es current_stage + 1.
+        $next_stage = $implementation->siguiente_etapa_aplicable((int) $implementation->current_stage);
 
         if ($next_stage > Implementation::ULTIMA_ETAPA) {
             // La implementación finalizó: todas las etapas del flujo cubiertas. current_stage NO se mueve (queda

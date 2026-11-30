@@ -2008,7 +2008,7 @@ class ClaudeImplementationOpsController extends Controller
                 'implementation_id'        => (int) $implementation->id,
                 'de'                       => ['numero' => $etapa_pedida, 'nombre' => $nombres[$etapa_pedida]],
                 'marca_la_etapa_como'      => $saltar ? 'skipped' : 'completed',
-                'a'                        => $cierra ? null : ['numero' => $etapa_pedida + 1, 'nombre' => $nombres[$etapa_pedida + 1]],
+                'a'                        => $cierra ? null : ['numero' => $implementation->siguiente_etapa_aplicable($etapa_pedida), 'nombre' => $nombres[$implementation->siguiente_etapa_aplicable($etapa_pedida)]],
                 'cierra_la_implementacion' => $cierra,
                 'guarda_nota'              => $nota !== null,
                 'avisos'                   => $avisos,
@@ -2149,6 +2149,12 @@ class ClaudeImplementationOpsController extends Controller
             $avisos[] = 'La etapa ' . (int) $etapa . ' queda marcada como skipped (no aplica) y no como completed.';
         }
 
+        /* Modo acompañamiento: se avisa que la etapa omitida no se pisa y a cuál se pasa. */
+        if ($implementation->es_acompanamiento() && $implementation->etapa_omitida($etapa + 1)) {
+            $avisos[] = 'Modo acompañamiento: la etapa ' . ($etapa + 1) . ' (instalación y user setup) se omite; se pasa a la etapa '
+                . $implementation->siguiente_etapa_aplicable((int) $etapa) . '.';
+        }
+
         if ($etapa >= Implementation::ULTIMA_ETAPA) {
             $avisos[] = 'Es la etapa ' . (int) $etapa . ' (la última): avanzar CIERRA la implementación (status completed, current_stage queda en '
                 . (int) $etapa . '). Desde ese momento lo que el '
@@ -2218,11 +2224,14 @@ class ClaudeImplementationOpsController extends Controller
             return ['implementation' => $implementation, 'cerrada' => true, 'siguiente' => null];
         }
 
-        $implementation->current_stage = $etapa + 1;
+        // La etapa que sigue: `$etapa + 1`, salvo en acompañamiento, donde salta las omitidas (de la 1 se pasa a la 3).
+        $numero_siguiente = $implementation->siguiente_etapa_aplicable((int) $etapa);
+
+        $implementation->current_stage = $numero_siguiente;
         $implementation->save();
 
         $siguiente = ImplementationStage::where('implementation_id', $implementation->id)
-            ->where('stage_number', $etapa + 1)
+            ->where('stage_number', $numero_siguiente)
             ->lockForUpdate()
             ->first();
 
