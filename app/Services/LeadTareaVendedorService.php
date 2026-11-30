@@ -77,7 +77,7 @@ class LeadTareaVendedorService
      *
      * @return AdminTask|null La tarea (nueva o existente); null si el motivo no existe o no se pudo crear.
      */
-    public static function crear(Lead $lead, string $motivo, bool $avisar = true): ?AdminTask
+    public static function crear(Lead $lead, string $motivo, bool $avisar = true, bool $nueva_si_la_anterior_esta_cerrada = false): ?AdminTask
     {
         if (! isset(self::MOTIVOS[$motivo])) {
             Log::channel('daily')->warning('LeadTareaVendedor: motivo desconocido.', ['lead_id' => $lead->id, 'motivo' => $motivo]);
@@ -88,7 +88,8 @@ class LeadTareaVendedorService
         $created_via = self::MOTIVOS[$motivo]['created_via'];
 
         $existente = AdminTask::query()->where('lead_id', (int) $lead->id)->where('created_via', $created_via)->first();
-        if ($existente !== null) {
+        /* Ronda 6: la idempotencia vale sólo contra una tarea ABIERTA cuando quien llama lo pide (un pedido nuevo no puede perderse). */
+        if ($existente !== null && ! ($nueva_si_la_anterior_esta_cerrada && (bool) $existente->is_done)) {
             return $existente;
         }
 
@@ -320,7 +321,7 @@ class LeadTareaVendedorService
             return;
         }
 
-        $nueva = self::crear($lead, self::MOTIVO_PEDIDO_DE_AGENDA);
+        $nueva = self::crear($lead, self::MOTIVO_PEDIDO_DE_AGENDA, true, true);
         if ($nueva !== null) {
             $agregar($nueva);
         }

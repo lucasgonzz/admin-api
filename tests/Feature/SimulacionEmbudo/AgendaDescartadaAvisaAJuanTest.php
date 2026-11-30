@@ -198,10 +198,10 @@ class AgendaDescartadaAvisaAJuanTest extends BaseDeLaSimulacionEmbudo
         $primera->save();
 
         $this->avanzar(60);
-        $this->mensaje_del_lead($lead, 'che, cancelame igual esa demo');
+        $this->mensaje_del_lead($lead, 'che, mejor lo dejamos para más adelante');
         $this->generar_con_cancelar($lead, 'Listo, ya cancelé la demo.');
 
-        $abiertas = AdminTask::query()->where('lead_id', (int) $lead->id)->where('is_done', false)->where('content', 'like', '%cancelame igual esa demo%')->count();
+        $abiertas = AdminTask::query()->where('lead_id', (int) $lead->id)->where('is_done', false)->where('content', 'like', '%lo dejamos para más adelante%')->count();
         $this->assertSame(1, $abiertas, 'El pedido nuevo quedó en una tarea abierta.');
     }
 }
