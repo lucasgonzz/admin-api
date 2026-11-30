@@ -24,17 +24,21 @@ class LeadPidePersonaDetector
      * @var array<int, string>
      */
     private const PATRONES = [
-        /* «quiero/necesito/prefiero/puedo hablar con una persona / un humano / alguien / un asesor / un vendedor». */
-        '/\bhabl(ar|o|arle|emos)\s+con\s+(una\s+|un\s+)?(persona|humano|alguien|asesor|asesora|vendedor|vendedora|representante|operador|operadora|agente humano|ser humano)\b/',
-        /* «pasame con una persona / alguien», «comunicame con una persona». */
-        '/\b(pasame|pasenme|pasarme|comunicame|comuniquenme|derivame|derivenme|conectame|conectenme)\s+con\s+(una\s+|un\s+)?(persona|humano|alguien|asesor|asesora|vendedor|vendedora|representante|operador|operadora)\b/',
-        /* «que me atienda una persona / un humano / alguien de verdad». */
-        '/\bque\s+me\s+(atienda|conteste|responda|escriba|hable)\s+(una\s+|un\s+)?(persona|humano|alguien|ser humano)\b/',
-        /* «quiero una persona», «necesito una persona de verdad», «quiero un humano». */
+        /* Sólo cuando el lead dice que QUIERE hablar («quiero / necesito / prefiero / puedo hablar con…»). No cuenta «hablo con una
+           persona o con un bot?» (pregunta) ni «lo tengo que hablar con alguien» (consulta con un tercero). Una persona / un humano
+           / un asesor / un vendedor alcanza solo; «alguien» sólo cuando es de nosotros («de ustedes», «del equipo», «de verdad»,
+           «real») o cuando queda solo al final de la frase. */
+        '/\b(quiero|necesito|prefiero|puedo|podria|podriamos|podemos|me\s+gustaria|quisiera|queria|deseo|exijo)\s+(poder\s+)?habl(ar|arle|arles)\s+con\s+(((una|un)\s+)?(persona|humano|ser\s+humano|asesor|asesora|vendedor|vendedora|representante|operador|operadora|agente\s+humano)\b|alguien(\s+(de\s+(ustedes|verdad|comerciocity|comercio\s+city|soporte|ventas|la\s+empresa|el\s+equipo|su\s+equipo)|del\s+equipo|real|que\s+(me\s+)?(atienda|pueda|sepa|entienda|responda))\b|\s*$))/',
+        /* «pasame con una persona / alguien», «comunicame con un humano». */
+        '/\b(pasame|pasenme|pasarme|comunicame|comuniquenme|derivame|derivenme|conectame|conectenme)\s+con\s+(una\s+|un\s+)?(persona|humano|alguien|asesor|asesora|vendedor|vendedora|representante|operador|operadora)\b(?!\s+de\s+(mi|mis|confianza|casa|la\s+familia)\b)/',
+        /* «que me atienda / conteste / llame una persona / un humano / alguien». */
+        '/\bque\s+me\s+(atienda|atiendan|conteste|contesten|responda|respondan|escriba|escriban|hable|hablen|llame|llamen)\s+(una\s+|un\s+)?(persona|humano|alguien|ser\s+humano)\b/',
+        /* «¿me puede atender alguien de verdad?», «¿podrían atenderme una persona?». */
+        '/\b(me\s+)?(puede|pueden|podria|podrian|podes|puedes)\s+(me\s+)?atender(me)?\s+(una\s+persona|un\s+humano|alguien)\b/',
+        /* «quiero una persona», «necesito una persona de verdad», «quiero un humano», «quiero alguien de verdad». */
         '/\b(quiero|necesito|prefiero|exijo)\s+(una\s+persona|un\s+humano|un\s+ser\s+humano|alguien\s+de\s+verdad|una\s+persona\s+real)\b/',
-        /* «alguien de verdad», «una persona de verdad», «una persona real». */
-        '/\b(persona|humano|alguien)\s+(de\s+verdad|real)\b/',
     ];
+
 
     /**
      * ¿El texto pide hablar con una persona?
