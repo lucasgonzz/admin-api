@@ -697,11 +697,6 @@ class LeadScheduledMessageService
             return $this->marcar_cancelado($programado, LeadScheduledMessage::CANCELED_COMPROMISO_VIGENTE);
         }
 
-        /* Ronda 7 (Omar #2486): un lead escalado a una persona con motivo no recibe seguimientos de venta mientras siga escalado. */
-        if (LeadEmbudoSeguimientosService::esta_escalado_con_motivo($lead)) {
-            return $this->marcar_cancelado($programado, LeadScheduledMessage::CANCELED_ESCALADO);
-        }
-
         /* Frenos de ruido (simulación del embudo, U7). 🔴 Van ANTES de la espera por conversación pendiente: un lead que escribió algo
            sin contestar tiene que ver cancelado el paso, no pospuesto 60 minutos para salir después igual.
            - salió del embudo de ventas (cliente con un reclamo de soporte);
@@ -720,6 +715,11 @@ class LeadScheduledMessageService
            confirmación de la baja queda como «conversación a medio contestar» y pospondría el paso en vez de cancelarlo. */
         if ($lead->no_recibe_mensajes_at !== null) {
             return $this->marcar_cancelado($programado, LeadScheduledMessage::CANCELED_LEAD_NO_RECIBE);
+        }
+
+        /* Ronda 7 (Omar #2486): un lead escalado (después de los frenos de ruido, que tienen su propio motivo) a una persona con motivo no recibe seguimientos de venta mientras siga escalado. */
+        if (LeadEmbudoSeguimientosService::esta_escalado_con_motivo($lead)) {
+            return $this->marcar_cancelado($programado, LeadScheduledMessage::CANCELED_ESCALADO);
         }
 
         if ((string) $lead->status !== (string) $programado->estado_lead_al_programar) {
