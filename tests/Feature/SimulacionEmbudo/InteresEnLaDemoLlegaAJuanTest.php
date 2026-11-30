@@ -155,18 +155,21 @@ class InteresEnLaDemoLlegaAJuanTest extends BaseDeLaSimulacionEmbudo
     }
 
     /**
-     * (b) `implementacion_pedida` sin cita con un «sí, quiero que me lo carguen ustedes» posterior: pasa.
+     * (b) `implementacion_pedida` sin cita con un «sí, quiero que me lo carguen ustedes»: con la lista blanca de la ronda 4 esa frase no
+     * alcanza como cita sin que el modelo la mande, así que NO pasa; antes pregunta si quiere que Juan se comunique (camino seguro). Con
+     * `cita_del_si` del modelo sí pasa (lo cubre `TareaDeJuanConFichaTest`).
      *
      * @return void
      */
-    public function test_implementacion_pedida_sin_cita_con_un_si_claro_pasa(): void
+    public function test_implementacion_pedida_sin_cita_pregunta_antes_de_pasar(): void
     {
         $lead = $this->lead_con_oferta('contactado', 'Sí, quiero que me lo carguen ustedes');
 
-        $this->turno($lead, $this->paquete_ia('Perfecto, hoy te llama Juan.', 'implementacion_pedida'));
+        $mensaje = $this->turno($lead, $this->paquete_ia('Perfecto, hoy te llama Juan.', 'implementacion_pedida'));
 
-        $this->assertSame('implementacion_pedida', (string) $lead->fresh()->status);
-        $this->assertSame(1, AdminTask::query()->where('lead_id', (int) $lead->id)->where('created_via', 'like', 'embudo\\_%')->count());
+        $this->assertSame('contactado', (string) $lead->fresh()->status);
+        $this->assertSame(0, AdminTask::query()->where('lead_id', (int) $lead->id)->where('created_via', 'like', 'embudo\\_%')->count());
+        $this->assertStringContainsString('¿Querés que Juan se comunique con vos para contarte cómo es la implementación?', (string) $mensaje->content);
     }
 
     /**
