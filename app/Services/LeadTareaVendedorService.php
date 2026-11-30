@@ -45,6 +45,9 @@ class LeadTareaVendedorService
     /** Los `created_via` de las tareas del embudo que Juan trabaja: de estas hay UNA sola abierta por lead. */
     private const VIAS_DE_JUAN = ['embudo_prueba_creada', 'embudo_impl_pedida', 'embudo_acepto_probar'];
 
+    /** Comienzo de la línea del contenido que dice cuándo quedó pactada la llamada (la deja el compromiso `llamar`). */
+    public const MARCA_LLAMADA_PACTADA = 'Llamada pactada: ';
+
     /** Claves de la ficha que Martín le deja a Juan y largo máximo de cada valor. */
     private const CLAVES_DE_LA_FICHA = ['dolor', 'horario_pedido', 'cotizado', 'prometido'];
 
@@ -236,7 +239,7 @@ class LeadTareaVendedorService
      *
      * @return AdminTask|null
      */
-    private static function tarea_abierta_de_juan(Lead $lead): ?AdminTask
+    public static function tarea_abierta_de_juan(Lead $lead): ?AdminTask
     {
         return AdminTask::query()
             ->where('lead_id', (int) $lead->id)
@@ -257,8 +260,54 @@ class LeadTareaVendedorService
      */
     private static function reescribir(AdminTask $tarea, Lead $lead, string $motivo): void
     {
-        $tarea->title   = self::titulo($lead, self::cola_del_titulo($lead, $motivo));
-        $tarea->content = self::contenido($lead);
+        /* Ronda 5: si el compromiso `llamar` ya dejó pactada la llamada en esta tarea, ni el título ni esa línea se pisan. */
+        $pactada = self::linea_de_la_llamada_pactada((string) $tarea->content);
+        if ($pactada === '') {
+            $tarea->title = self::titulo($lead, self::cola_del_titulo($lead, $motivo));
+        }
+        $tarea->content = self::contenido($lead) . ($pactada !== '' ? "\n\n" . $pactada : '');
+        $tarea->save();
+    }
+
+    /**
+     * La línea «Llamada pactada: …» de un contenido, o '' si no la tiene.
+     *
+     * @param string $contenido Contenido de la tarea.
+     *
+     * @return string
+     */
+    private static function linea_de_la_llamada_pactada(string $contenido): string
+    {
+        foreach (preg_split('/\R/u', $contenido) as $linea) {
+            if (strpos($linea, self::MARCA_LLAMADA_PACTADA) === 0) {
+                return trim($linea);
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * Deja en la tarea de Juan abierta la llamada pactada con el lead (ronda 5: una sola tarea por llamada). Cambia el título por el
+     * de la llamada (con el día y la hora) y agrega o reemplaza la línea «Llamada pactada: …» del contenido.
+     *
+     * @param AdminTask $tarea   Tarea de Juan abierta del lead.
+     * @param string    $titulo  Título con el día y la hora de la llamada.
+     * @param string    $detalle Qué se pactó, en una línea.
+     *
+     * @return void
+     */
+    public static function fijar_la_llamada_pactada(AdminTask $tarea, string $titulo, string $detalle): void
+    {
+        $sin_la_vieja = [];
+        foreach (preg_split('/\R/u', (string) $tarea->content) as $linea) {
+            if (strpos($linea, self::MARCA_LLAMADA_PACTADA) !== 0) {
+                $sin_la_vieja[] = $linea;
+            }
+        }
+
+        $tarea->title   = mb_substr($titulo, 0, 250);
+        $tarea->content = rtrim(implode("\n", $sin_la_vieja)) . "\n\n" . self::MARCA_LLAMADA_PACTADA . preg_replace('/\s+/u', ' ', trim($detalle));
         $tarea->save();
     }
 

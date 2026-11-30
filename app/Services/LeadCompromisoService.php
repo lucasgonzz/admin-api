@@ -457,7 +457,73 @@ class LeadCompromisoService
             $this->fijar_la_tarjeta($lead, $nuevo, $admin_id);
         }
 
+        /* Ronda 5 (Graciela): el lead que aplazó la decisión después de una oferta («todavía no, lo hablo y te aviso») queda en pausa. */
+        if ($origen === LeadCompromiso::ORIGEN_IA_MENSAJE && (string) $limpios['accion'] === LeadCompromiso::ACCION_ESPERAR) {
+            $this->pausar_si_aplazo_despues_de_una_oferta($lead);
+        }
+
         return $nuevo->fresh();
+    }
+
+    /**
+     * Pasa a `en_pausa` al lead que aplazó la decisión después de una oferta (ronda 5, caso Graciela: quedaba `contactado` con
+     * seguimientos de venta que no correspondían).
+     *
+     * Vale sólo desde los estados previos a Juan (`nuevo`, `contactado`, `calificado`): quien ya pasó a Juan, a la prueba o más
+     * adelante no vuelve atrás por esto. Y sólo si el estado `en_pausa` existe en el catálogo del embudo: si no, no se fuerza. «Después
+     * de una oferta» es que Martín ya le habló de la demo, la prueba, la implementación o un precio.
+     *
+     * @param Lead $lead Lead del compromiso.
+     *
+     * @return bool true si el lead pasó a `en_pausa`.
+     */
+    private function pausar_si_aplazo_despues_de_una_oferta(Lead $lead): bool
+    {
+        try {
+            $actual = Lead::query()->find((int) $lead->id);
+            if ($actual === null || ! in_array((string) $actual->status, LeadFlujoEntradaService::ESTADOS_QUE_PUEDEN_ACEPTAR_PROBAR, true)) {
+                return false;
+            }
+            if (! \App\Models\LeadPipelineStatus::query()->where('slug', 'en_pausa')->exists()) {
+                return false;
+            }
+
+            $hubo_oferta = LeadMessage::query()
+                ->where('lead_id', (int) $actual->id)
+                ->where('sender', 'sistema')
+                ->where('is_status_event', false)
+                ->where('status', 'enviado')
+                ->where(function ($consulta) {
+                    $consulta->where('content', 'like', '%demo%')->orWhere('content', 'like', '%prueba%')
+                        ->orWhere('content', 'like', '%implementaci%')->orWhere('content', 'like', '%precio%')
+                        ->orWhere('content', 'like', '%plan %')->orWhere('content', 'like', '%$%');
+                })
+                ->exists();
+            if (! $hubo_oferta) {
+                return false;
+            }
+
+            $anterior = (string) $actual->status;
+            $actual->status = 'en_pausa';
+            $actual->save();
+
+            LeadMessage::create([
+                'lead_id'               => (int) $actual->id,
+                'sender'                => 'sistema',
+                'content'               => 'Estado cambiado de "' . \App\Models\LeadPipelineStatus::label_for($anterior) . '" a "' . \App\Models\LeadPipelineStatus::label_for('en_pausa')
+                    . '": el lead aplazó la decisión y quedó en avisar.',
+                'status'                => 'enviado',
+                'is_followup'           => false,
+                'is_status_event'       => true,
+                'requiere_verificacion' => false,
+            ]);
+
+            return true;
+        } catch (\Throwable $e) {
+            Log::channel('daily')->warning('LeadCompromisoService: no se pudo pasar a en_pausa al lead que aplazó.', ['lead_id' => $lead->id, 'error' => $e->getMessage()]);
+
+            return false;
+        }
     }
 
     /**
@@ -1043,7 +1109,17 @@ class LeadCompromisoService
     private function dejar_la_tarea_de_llamar(LeadCompromiso $compromiso, Lead $lead): void
     {
         if ($compromiso->admin_task_id === null) {
-            $this->crear_la_tarea($compromiso, $lead, $this->titulo_de_la_tarea_de_llamar($compromiso, $lead), $this->contenido_de_la_tarea($compromiso, $lead));
+            /* Ronda 5 (Alina #35/#39, Seba #34/#42): una sola tarea de Juan por llamada. Si el lead ya tiene la del embudo abierta se la
+               actualiza con el día y la hora pactados en lugar de crear otra. */
+            $del_embudo = LeadTareaVendedorService::tarea_abierta_de_juan($lead);
+            if ($del_embudo !== null) {
+                $titulo  = $this->titulo_de_la_tarea_de_llamar($compromiso, $lead);
+                $cita    = trim((string) $compromiso->cita_del_lead);
+                LeadTareaVendedorService::fijar_la_llamada_pactada($del_embudo, $titulo, $titulo . ($cita !== '' ? '. Lo que dijo el lead: «' . $cita . '»' : ''));
+                LeadCompromiso::query()->where('id', (int) $compromiso->id)->update(['admin_task_id' => (int) $del_embudo->id]);
+            } else {
+                $this->crear_la_tarea($compromiso, $lead, $this->titulo_de_la_tarea_de_llamar($compromiso, $lead), $this->contenido_de_la_tarea($compromiso, $lead));
+            }
         }
 
         $this->cerrar($compromiso->fresh(), LeadCompromiso::STATUS_EJECUTADO, 'Tarea para llamar creada.');
