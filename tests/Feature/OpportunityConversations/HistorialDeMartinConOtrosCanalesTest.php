@@ -16,7 +16,9 @@ class HistorialDeMartinConOtrosCanalesTest extends BaseDeConversaciones
     const LINEAS_DEL_LEAD = "[27/11/2026 10:00] LEAD: Hola, quiero info del sistema\n"
         . "[27/11/2026 10:01] SISTEMA: Hola, soy Martin, que rubro tenes?\n"
         . "[27/11/2026 10:05] SETTER: Te llamo en un rato\n"
-        . "[27/11/2026 10:10] LEAD (audio transcripto): te mando un audio con mi rubro\n";
+        . "[27/11/2026 10:10] LEAD (audio transcripto): te mando un audio con mi rubro\n"
+        // Desde master, un archivo del lead suma una nota de sistema debajo del turno (LeadAiService, ronda 7).
+        . "[27/11/2026 10:10] NOTA DE SISTEMA: [El lead mandó un archivo: audio.ogg]\n";
 
     /**
      * El historial del lead, con el árbol de relaciones cargado de cero.
