@@ -912,4 +912,36 @@ class AcompanamientoSobreUnSistemaVivoPorClaudeTest extends BaseDeImplementacion
         $this->assertNotSame('respuesta_al_hilo', $motivo);
         $this->assertNotSame('sin_etapa', $motivo);
     }
+
+    /**
+     * La acción `crear_instalacion` del panel (otra puerta a `ensure_client_installation`) no crea nada en
+     * acompañamiento: rechaza con 422 y un mensaje claro, y no deja ninguna `ClientInstallation` `pendiente`
+     * (el módulo Instalaciones ofrecería «Iniciar», que reescribe el .env del hosting de un sistema vivo).
+     * Control: en una implementación estándar la misma acción sigue creando la instalación.
+     *
+     * @return void
+     */
+    public function test_la_accion_crear_instalacion_del_panel_no_crea_nada_en_acompanamiento(): void
+    {
+        $cliente        = $this->cliente_con_sistema_vivo();
+        $implementacion = $this->implementacion_en_acompanamiento($cliente);
+
+        $respuesta = $this->actingAs($this->crear_admin(), 'sanctum')
+            ->postJson('/api/admin/implementation/' . $implementacion->id . '/actions/crear_instalacion');
+
+        $respuesta->assertStatus(422);
+        $this->assertStringContainsString('acompañamiento', (string) $respuesta->json('message'));
+        $this->assertSame(0, ClientInstallation::where('client_id', $cliente->id)->count(), 'La acción del panel creó una instalación en acompañamiento.');
+
+        /* Control: una implementación estándar sigue creando la instalación pendiente. */
+        $otro     = $this->crear_cliente('Estandar S.A.');
+        $estandar = $this->crear_implementacion($otro);
+
+        $this->actingAs($this->crear_admin(), 'sanctum')
+            ->postJson('/api/admin/implementation/' . $estandar->id . '/actions/crear_instalacion')
+            ->assertStatus(200)
+            ->assertJsonPath('result.ok', true);
+
+        $this->assertSame(1, ClientInstallation::where('client_id', $otro->id)->where('status', 'pendiente')->count(), 'La implementación estándar dejó de crear la instalación.');
+    }
 }
