@@ -27,8 +27,8 @@ class LeadPidePersonaDetector
         /* Sólo cuando el lead dice que QUIERE hablar («quiero / necesito / prefiero / puedo hablar con…»). No cuenta «hablo con una
            persona o con un bot?» (pregunta) ni «lo tengo que hablar con alguien» (consulta con un tercero). Una persona / un humano
            / un asesor / un vendedor alcanza solo; «alguien» sólo cuando es de nosotros («de ustedes», «del equipo», «de verdad»,
-           «real») o cuando queda solo al final de la frase. */
-        '/\b(quiero|necesito|prefiero|puedo|podria|podriamos|podemos|me\s+gustaria|quisiera|queria|deseo|exijo)\s+(poder\s+)?habl(ar|arle|arles)\s+con\s+(((una|un)\s+)?(persona|humano|ser\s+humano|asesor|asesora|vendedor|vendedora|representante|operador|operadora|agente\s+humano)\b|alguien(\s+(de\s+(ustedes|verdad|comerciocity|comercio\s+city|soporte|ventas|la\s+empresa|el\s+equipo|su\s+equipo)|del\s+equipo|real|que\s+(me\s+)?(atienda|pueda|sepa|entienda|responda))\b|\s*$))/',
+           «real»): «necesito hablar con alguien» solo es consultar con un tercero, no pedir una persona nuestra. */
+        '/\b(quiero|necesito|prefiero|puedo|podria|podriamos|podemos|me\s+gustaria|quisiera|queria|deseo|exijo)\s+(poder\s+)?habl(ar|arle|arles)\s+con\s+(((una|un)\s+)?(persona|humano|ser\s+humano|asesor|asesora|vendedor|vendedora|representante|operador|operadora|agente\s+humano)\b|alguien\s+(de\s+(ustedes|verdad|comerciocity|comercio\s+city|soporte|ventas|la\s+empresa|el\s+equipo|su\s+equipo)|del\s+equipo|real|que\s+(me\s+)?(atienda|pueda|sepa|entienda|responda))\b)/',
         /* «pasame con una persona / alguien», «comunicame con un humano». */
         '/\b(pasame|pasenme|pasarme|comunicame|comuniquenme|derivame|derivenme|conectame|conectenme)\s+con\s+(una\s+|un\s+)?(persona|humano|alguien|asesor|asesora|vendedor|vendedora|representante|operador|operadora)\b(?!\s+de\s+(mi|mis|confianza|casa|la\s+familia)\b)/',
         /* «que me atienda / conteste / llame una persona / un humano / alguien». */
