@@ -1997,17 +1997,53 @@ class LeadFlujoEntradaService
             return $parsed;
         }
 
+        /* ¿El lead se llama Juan? Entonces «Juan» suelto es él: sólo se quitan las frases de contacto explícitas sobre el del equipo. */
+        $nombre_del_lead = LeadPidePersonaDetector::normalizar((string) $lead->contact_name);
+        $lead_es_juan    = preg_match('/\bjuan(?:a)?\b/u', $nombre_del_lead) === 1;
+
+        /* Una oración nombra al Juan del equipo si tiene `juan` (no «San Juan», no el nombre del lead) y un verbo de contacto. */
+        $nombra_a_juan = function (string $oracion) use ($lead_es_juan): bool {
+            if (preg_match('/(?<!san\s)\bjuan\b/iu', $oracion) !== 1) {
+                return false;
+            }
+            if ($lead_es_juan) {
+                return preg_match('/\bjuan\b,?\s+del\s+equipo|\bjuan\s+te\s+(?:llama|escribe|contacta)/iu', $oracion) === 1;
+            }
+
+            return preg_match('/\b(?:llam|escrib|contact|comunic|revis|prepar|arma)\w*|\bve\b|\bmira\w*/iu', $oracion) === 1;
+        };
+
         $segmentos = [];
+        $quito     = false;
         foreach (preg_split('/\n---\n/u', $mensaje) as $segmento) {
-            $texto = trim(implode(' ', self::oraciones_sin(trim($segmento), function (string $oracion): bool {
-                return stripos($oracion, 'juan') !== false;
-            })));
+            $nuevas  = [];
+            $quitada = false;
+            foreach (preg_split('/(?<=[.!?])\s+/u', trim($segmento)) as $oracion) {
+                if ($oracion === '') {
+                    continue;
+                }
+                if ($nombra_a_juan($oracion)) {
+                    $quitada = true;
+                    $quito   = true;
+                    continue;
+                }
+                /* Un pronombre sin referente («Él te escribe hoy») tras lo quitado se va con ello. */
+                if ($quitada && preg_match('/^(?:él|ella|ellos)\b/iu', $oracion) === 1) {
+                    continue;
+                }
+                $quitada   = false;
+                $nuevas[]  = $oracion;
+            }
+            $texto = trim(implode(' ', $nuevas));
             if ($texto !== '') {
                 $segmentos[] = $texto;
             }
         }
-        if ($segmentos === []) {
+        if (! $quito) {
             return $parsed;
+        }
+        if ($segmentos === []) {
+            $segmentos[] = LeadAiService::FRASE_PERSONA;
         }
 
         $parsed['mensaje_sugerido'] = implode("\n---\n", $segmentos);
@@ -2091,7 +2127,11 @@ class LeadFlujoEntradaService
             if (preg_match('/\bninguna\s+venta\s+sin\s+factur|\bnada\s+(?:queda\s+)?sin\s+factur|\bni\s+una\s+(?:venta\s+)?sin\s+factur/u', $limpio) === 1) {
                 return false;
             }
-            if (preg_match('/\bremito\b.{0,40}\b(?:en\s+vez\s+de|en\s+lugar\s+de)\b|\bcargas\s+como\s+remito\b/u', $limpio) === 1) {
+            /* Ronda 10: «remito … en vez de» sólo cuenta si la MISMA oración habla de facturar (un remito en el reparto no es no facturar). */
+            if (preg_match('/\bremito\b.{0,40}\b(?:en\s+vez\s+de|en\s+lugar\s+de)\b/u', $limpio) === 1 && $factura) {
+                return true;
+            }
+            if (preg_match('/\bcargas\s+como\s+remito\b/u', $limpio) === 1) {
                 return true;
             }
             if (preg_match('/\blo\s+manejas\s+vos\b/u', $limpio) === 1) {
