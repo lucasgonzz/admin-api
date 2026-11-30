@@ -235,12 +235,6 @@ class LeadFlujoEntradaService
     /** Más de estas palabras el mensaje deja de ser una respuesta corta: una muletilla adentro no vale como sí. */
     private const PALABRAS_DE_UN_MENSAJE_CORTO = 6;
 
-    /**
-     * Tope de palabras del mensaje del lead que la red de seguridad acepta como cita cuando el modelo no mandó `cita_del_si`: un sí claro
-     * es corto («dale, sí, quiero verla»); un mensaje largo sobre otra cosa no se toma como sí sin que el modelo cite qué parte lo es.
-     */
-    private const PALABRAS_MAXIMAS_DE_UN_SI_SIN_CITA = 12;
-
     /** La pregunta que reemplaza a la promesa «Juan te llama» cuando el sí no valió (el aviso del sí es el texto nuevo de Lucas). */
     public const CONFIRMACION_DE_JUAN_PARA_LA_DEMO = '¿Querés que Juan se comunique con vos para prepararte la demo?';
 
@@ -1977,23 +1971,24 @@ class LeadFlujoEntradaService
     }
 
     /**
-     * Afirmaciones explícitas que, en el mensaje del lead, lo hacen un sí (sobre texto normalizado: minúsculas, sin tildes ni signos).
-     * Las busca la red de seguridad de {@see cita_de_respaldo()}.
+     * Las únicas palabras que puede tener un mensaje del lead para valer como cita de un sí cuando el modelo no la mandó (normalizadas:
+     * minúsculas, sin tildes, sin puntuación ni emojis). Lista blanca CERRADA: cualquier otra palabra («gracias», «pero», «mañana»,
+     * «aviso», «mirá»…) descarta el mensaje entero.
      */
-    private const AFIRMACIONES_DEL_SI = '/\b(si|dale|de una|me interesa|quiero (verla|ver la demo|la demo|probar|que me llamen|que me contacten)|ok|okey|bueno|perfecto|genial|claro|obvio|me sirve|cuando quieras|listo)\b/';
+    private const PALABRAS_PERMITIDAS_DEL_SI = [
+        'si', 'dale', 'de', 'una', 'ok', 'okey', 'oka', 'bueno', 'buenisimo', 'perfecto', 'genial', 'claro', 'obvio', 'joya', 'listo', 'me',
+        'interesa', 'quiero', 'verla', 'ver', 'la', 'demo', 'que', 'llamen', 'llame', 'contacten', 'contacte', 'sirve', 'cuando', 'quieras',
+        'por', 'favor', 'porfa', 'va', 'vamos', 'sisi',
+    ];
 
-    /** Negaciones y aplazamientos que anulan una afirmación («sí pero más adelante», «no», «lo pienso», «lo hablo con mi socio»). */
-    private const NEGACIONES_DEL_SI = '/\b(no|todavia|lo pienso|pensar|pensarlo|despues|mas adelante|otro dia|manana lo veo|lo (hablo|veo|consulto) con|no se|capaz)\b/';
+    /** Las palabras de la lista blanca que afirman por sí solas: el mensaje tiene que traer al menos una. */
+    private const PALABRAS_NUCLEO_DEL_SI = ['si', 'dale', 'ok', 'okey', 'oka', 'bueno', 'perfecto', 'genial', 'claro', 'obvio', 'joya', 'listo', 'interesa', 'quiero', 'sirve', 'vamos', 'sisi'];
 
     /**
-     * El texto del último mensaje del lead como cita cuando el modelo no la mandó. Regla POSITIVA: sólo sirve si
-     *  (a) trae una afirmación explícita ({@see AFIRMACIONES_DEL_SI}),
-     *  (b) no trae negación ni aplazamiento ({@see NEGACIONES_DEL_SI}),
-     *  (c) no es una pregunta (lleva «?» o «¿»; no cuentan las palabras como «sirve», que en «sí me sirve» afirma),
-     *  (d) es corto (hasta {@see PALABRAS_MAXIMAS_DE_UN_SI_SIN_CITA} palabras) y no es una muletilla de varias palabras dentro de un
-     *      mensaje más largo que una respuesta corta.
-     * Así «no gracias», «lo pienso», «Ferreteria», «jaja» o «Te mando el Excel» no pasan a Juan; siguen sin pasar Valeria (pregunta) y
-     * Graciela (muletilla en un audio largo).
+     * El último mensaje del lead como cita cuando el modelo no la mandó. Regla (ronda 4, decidida por el Coordinador): el mensaje ENTERO,
+     * normalizado, tiene que estar compuesto exclusivamente por palabras de {@see PALABRAS_PERMITIDAS_DEL_SI} y traer al menos una de
+     * {@see PALABRAS_NUCLEO_DEL_SI}. Así «ah mirá qué bueno, sí sí», «sí, pero el mes que viene», «ok gracias» o «dale, en enero» no
+     * pasan a Juan; sin cita sale la pregunta de confirmación, que es el camino seguro. («Posterior a la oferta» lo asegura quien llama.)
      *
      * @param string $contenido Último mensaje del lead posterior a la oferta.
      *
@@ -2001,30 +1996,28 @@ class LeadFlujoEntradaService
      */
     private static function cita_de_respaldo(string $contenido): string
     {
-        if (strpos($contenido, '?') !== false || strpos($contenido, '¿') !== false) {
-            return '';
-        }
-
         $texto = LeadPidePersonaDetector::normalizar($contenido);
-        if ($texto === '' || preg_match(self::AFIRMACIONES_DEL_SI, $texto) !== 1 || preg_match(self::NEGACIONES_DEL_SI, $texto) === 1) {
+        if ($texto === '') {
             return '';
         }
 
-        $palabras = count(explode(' ', $texto));
-        if ($palabras > self::PALABRAS_MAXIMAS_DE_UN_SI_SIN_CITA) {
-            return '';
-        }
-
-        /* Una muletilla de varias palabras («sí sí», «ah mirá qué bueno») adentro de un mensaje más largo que una respuesta corta no es un sí. */
-        if ($palabras > self::PALABRAS_DE_UN_MENSAJE_CORTO) {
-            foreach (self::MULETILLAS as $muletilla) {
-                if (strpos($muletilla, ' ') !== false && strpos(' ' . $texto . ' ', ' ' . $muletilla . ' ') !== false) {
-                    return '';
-                }
+        $palabras    = explode(' ', $texto);
+        $hay_nucleo  = false;
+        foreach ($palabras as $palabra) {
+            if (! in_array($palabra, self::PALABRAS_PERMITIDAS_DEL_SI, true)) {
+                return '';
+            }
+            if (in_array($palabra, self::PALABRAS_NUCLEO_DEL_SI, true)) {
+                $hay_nucleo = true;
             }
         }
 
-        return $texto;
+        /* «de una» afirma como frase (ni «de» ni «una» son núcleos sueltos): es un sí de los más comunes. */
+        if (! $hay_nucleo && strpos(' ' . $texto . ' ', ' de una ') !== false) {
+            $hay_nucleo = true;
+        }
+
+        return $hay_nucleo ? $texto : '';
     }
 
     // ------------------------------------------------------------------------------------------
