@@ -75,6 +75,11 @@ class DemoChatAiService
         if ($importa_soporte) {
             return 'decile que se lo cargamos y que adjunte el Excel o el PDF del proveedor en este mismo chat. ';
         }
+        if ($excel_gratis) {
+            return 'decile que su prueba incluye UN Excel de artículos gratis, que lo adjunte en este mismo chat y que lo carga una persona del equipo; '
+                . 'lo demás (clientes, proveedores, otro Excel) lo sube él mismo con el video de importar y existe el servicio de implementación, que es pago; no prometas cargar nada más ni digas que otra cosa es gratis. ';
+        }
+
         return 'explicale que lo sube él mismo con el video de importar y que existe el servicio de implementación, que es pago; no prometas cargarlo ni digas que es gratis. ';
     }
 

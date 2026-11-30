@@ -576,6 +576,11 @@ class PruebaRespaldoSoporteService
         if ($gestion->importa_soporte($client)) {
             return 'Recibí tu archivo. Martín lo revisa y te lo carga desde las ' . self::hora_de_martin() . '; te avisa por acá.';
         }
+        if ($gestion->excel_gratis_en_la_prueba($client)) {
+            /* 29/11/2026: el Excel de artículos gratis de la prueba lo carga una persona del equipo. */
+            return 'Recibí tu archivo. Si es tu Excel de artículos, es el gratis de tu prueba y lo carga una persona del equipo; Martín te avisa por acá desde las ' . self::hora_de_martin() . '.';
+        }
+
         return 'Recibí tu archivo. Martín lo mira desde las ' . self::hora_de_martin() . ' y te dice cómo seguir.';
     }
 
@@ -599,6 +604,17 @@ class PruebaRespaldoSoporteService
                     . ($ticket->source === 'erp' ? 'con el clip, acá abajo' : 'por acá') . ', y Martín lo toma apenas vuelve.',
                 'videos' => $video,
                 'intro_del_video' => 'Si preferís hacerlo vos, acá te muestra cómo',
+            ];
+        }
+
+        if ($gestion->excel_gratis_en_la_prueba($ticket->client)) {
+            /* 29/11/2026 (igual que en ventas y en soporte.py): un Excel de artículos gratis en la prueba, que carga una persona del equipo. */
+            return [
+                'contenido' => 'Tu prueba incluye un Excel de artículos gratis: adjuntalo '
+                    . ($ticket->source === 'erp' ? 'con el clip, acá abajo' : 'por acá') . ' y lo carga una persona del equipo. '
+                    . 'Lo demás (clientes, proveedores u otro Excel) lo podés subir vos con el video; si preferís que te lo dejemos armado, existe el servicio de implementación.',
+                'videos' => $video,
+                'intro_del_video' => 'Acá te muestra cómo hacerlo vos',
             ];
         }
 
