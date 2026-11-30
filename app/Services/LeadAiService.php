@@ -6117,11 +6117,21 @@ TXT;
          * llamada, el fallback de la segunda y la segunda misma). Si el mensaje es un marcador de lugar o está vacío,
          * se retiene para una persona con el mensaje de espera, antes de cualquier política de envío o de agenda. */
         $mensaje_inutilizable = false;
+
+        /* Autorrespuesta de un comercio (simulación del embudo, U7, caso Lubricentro): no se le contesta. Queda un evento de estado en el
+         * hilo, el entrante marcado y atendido, y ninguna otra acción del paquete se aplica. Sólo en respuestas, no en seguimientos. */
+        if (! $is_followup && ! empty($parsed['es_autorrespuesta'])) {
+            return LeadPideBajaDetector::registrar_autorrespuesta($lead);
+        }
+
         $parsed               = $this->retener_el_mensaje_inutilizable($parsed, $mensaje_inutilizable);
 
         /* Pedido de hablar con una persona (Lucas, 29/11/2026): escala al lead y el mensaje cierra con FRASE_PERSONA. Sólo en respuestas, no en seguimientos. */
         if (! $is_followup) {
             $parsed = LeadPidePersonaDetector::aplicar_al_paquete($lead, $parsed);
+            /* Ruido del embudo (U7): la baja se confirma y se marca; el cliente con un reclamo de soporte sale del embudo de ventas. */
+            $parsed = LeadPideBajaDetector::aplicar_baja_al_paquete($lead, $parsed);
+            $parsed = LeadPideBajaDetector::aplicar_cliente_al_paquete($lead, $parsed);
         }
 
         if ($mensaje_inutilizable) {
@@ -11726,6 +11736,9 @@ TXT;
             $motivo_derivado = trim((string) $lead->intervencion_motivo) !== '' ? trim((string) $lead->intervencion_motivo) : 'revisión humana de la conversación';
             $txt .= "\nTEMA DERIVADO A UNA PERSONA: " . $motivo_derivado . ". Ya le dijiste que lo consulta una persona del equipo; no lo repitas ni prometas plazos. Seguí contestando todo lo demás.\n";
         }
+
+        /* Cliente que escribe a ventas (U7): no se le vende, se lo manda a Soporte. */
+        $txt .= LeadPideBajaDetector::bloque_de_cliente_para_el_agente($lead);
 
         $txt .= "\n¿Qué respuesta sugerís y en qué estado debería quedar el lead?";
 

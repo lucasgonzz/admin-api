@@ -239,6 +239,8 @@ class LeadMessage extends Model
         /* True si en este mensaje el agente confirmó por primera vez el fin de la demo. */
         'marca_demo_terminada_confirmada' => 'boolean',
         'requiere_verificacion'           => 'boolean',
+        /* True si el entrante es la respuesta automática de un comercio (contestador): no se contesta (misión simulacion-embudo-perfiles, U7). */
+        'es_autorrespuesta'               => 'boolean',
         'sent_at'                 => 'datetime',
         'read_at'                 => 'datetime',
         'ai_auto_send_at'         => 'datetime',

@@ -97,6 +97,15 @@ class LeadScheduledMessage extends Model
      */
     public const CANCELED_CAMBIO_DE_ESTADO = 'cambio_de_estado';
 
+    /** El número del lead es el de un cliente (Soporte lo atiende): no recibe seguimientos de venta (simulación del embudo, U7). */
+    public const CANCELED_ES_CLIENTE = 'es_cliente';
+
+    /** Lo último que escribió el lead es la respuesta automática de un comercio: un seguimiento no se le manda a un contestador (U7). */
+    public const CANCELED_AUTORRESPUESTA = 'autorrespuesta';
+
+    /** El lead salió del embudo de ventas (`leads.fuera_del_embudo_motivo`, p. ej. un cliente con un reclamo de soporte) (U7). */
+    public const CANCELED_FUERA_DEL_EMBUDO = 'fuera_del_embudo';
+
     /**
      * Un paso del embudo venció con una conversación pendiente (una pregunta sin contestar o una sugerencia de Martín sin
      * enviar), se lo pospuso y ya no entra en la ventana de 24 h o en la franja.

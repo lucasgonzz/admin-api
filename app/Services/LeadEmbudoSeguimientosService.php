@@ -72,6 +72,12 @@ class LeadEmbudoSeguimientosService
     /** Minutos que se pospone un paso retenido por una conversación pendiente. */
     public const MINUTOS_DE_ESPERA = 60;
 
+    /**
+     * Seguimiento `conversando_22h` de quien YA contó su dolor (misión simulacion-embudo-perfiles, U7, caso Carlos): en vez de volver a
+     * preguntarle qué es lo que más le complica, retoma lo que contó y ofrece a Juan. Debe coincidir con el conocimiento de Martín.
+     */
+    public const TEXTO_CONVERSANDO_CON_DOLOR = '¿Seguimos con lo que me contaste? Si querés ver cómo lo resolvemos, Juan, del equipo, se comunica con vos para prepararte la demo de la plataforma.';
+
     /** Nombre que se usa en la plantilla cuando no se sabe cómo se llama el lead. */
     private const NOMBRE_GENERICO = 'qué tal';
 
@@ -143,6 +149,24 @@ class LeadEmbudoSeguimientosService
     public static function programar_para_estado(Lead $lead, ?Carbon $ancla = null, bool $reiniciar = true): void
     {
         if (! LeadFlujoEntradaService::en_el_flujo($lead) || $lead->promoted_client_id !== null || trim((string) $lead->phone) === '') {
+            return;
+        }
+
+        /* Ruido (U7): un lead que salió del embudo de ventas o cuyo número es el de un cliente no recibe seguimientos de venta: no se
+           programa ninguno y los pendientes se cancelan. */
+        $motivo_de_ruido = trim((string) $lead->fuera_del_embudo_motivo) !== ''
+            ? LeadScheduledMessage::CANCELED_FUERA_DEL_EMBUDO
+            : ((new ClientPhoneDirectory())->es_lead_de_un_cliente($lead) ? LeadScheduledMessage::CANCELED_ES_CLIENTE : null);
+        if ($motivo_de_ruido !== null) {
+            $pendientes_por_ruido = LeadScheduledMessage::query()
+                ->where('lead_id', (int) $lead->id)
+                ->whereNotNull('paso_embudo')
+                ->where('status', LeadScheduledMessage::STATUS_PENDIENTE)
+                ->get();
+            foreach ($pendientes_por_ruido as $paso_pendiente) {
+                self::cancelar($paso_pendiente, $motivo_de_ruido);
+            }
+
             return;
         }
 
@@ -260,7 +284,7 @@ class LeadEmbudoSeguimientosService
                 continue;
             }
 
-            $contenido = $es_texto ? self::texto_del_paso($paso) : self::cuerpo_de_la_plantilla($plantilla, $lead);
+            $contenido = $es_texto ? self::texto_del_paso($paso, $lead) : self::cuerpo_de_la_plantilla($plantilla, $lead);
 
             if ($existente !== null) {
                 $existente->scheduled_send_at = $cuando;
@@ -528,7 +552,7 @@ class LeadEmbudoSeguimientosService
             return;
         }
 
-        $texto = self::texto_del_paso($clave);
+        $texto = self::texto_del_paso($clave, $lead);
         if ($texto !== '' && (string) $paso->content !== $texto) {
             $paso->content = $texto;
             $paso->save();
@@ -544,12 +568,22 @@ class LeadEmbudoSeguimientosService
      * con el link de la prueba puesto. `nuevo_22h` es `respuesta_1`, las dos formas de arrancar, tal cual. Con la charla prendida,
      * `nuevo_3h`, `nuevo_22h` y `conversando_22h` son los de la charla ({@see TEXTOS_DE_LA_CHARLA}, o `lead_embudo_paso_charla_<paso>`).
      *
-     * @param string $paso Clave del paso.
+     * @param string    $paso Clave del paso.
+     * @param Lead|null $lead Lead al que va (opcional): `conversando_22h` de un lead con `ficha_vendedor.dolor` cargado usa
+     *                        {@see TEXTO_CONVERSANDO_CON_DOLOR} (U7).
      *
      * @return string
      */
-    public static function texto_del_paso(string $paso): string
+    public static function texto_del_paso(string $paso, ?Lead $lead = null): string
     {
+        /* Quien ya contó su dolor no recibe de nuevo la pregunta genérica (solo en la charla, que es donde esa pregunta existe). */
+        if ($paso === 'conversando_22h' && $lead !== null && LeadFlujoEntradaService::charla_activa()) {
+            $ficha = is_array($lead->ficha_vendedor) ? $lead->ficha_vendedor : [];
+            if (trim((string) ($ficha['dolor'] ?? '')) !== '') {
+                return self::TEXTO_CONVERSANDO_CON_DOLOR;
+            }
+        }
+
         /* Charla antes de la demo: los pasos con texto de charla leen primero su clave propia y, si no, el texto de la charla; la clave
            vieja se ignora (en producción puede tener las dos formas de arrancar). Los demás pasos (el link) siguen como siempre. */
         if (LeadFlujoEntradaService::charla_activa() && isset(self::TEXTOS_DE_LA_CHARLA[$paso])) {

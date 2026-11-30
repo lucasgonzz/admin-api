@@ -672,6 +672,8 @@ class LeadScheduledMessageService
     /**
      * Los frenos propios de un paso de seguimiento del embudo (E3), en este orden:
      *  1. el interruptor del flujo de entrada está apagado → se cancela (`flujo_apagado`);
+     *  1b. (U7) el lead salió del embudo, es un cliente o lo último que escribió es una autorrespuesta → se cancela (`fuera_del_embudo`,
+     *      `es_cliente`, `autorrespuesta`), antes de cualquier espera;
      *  2. el lead ya no está en el estado para el que se programó → se cancela (`cambio_de_estado`);
      *  3. hay una conversación a medio contestar (pregunta sin contestar, sugerencia sin enviar o generación de la IA
      *     agendada) → se pospone 60 minutos, y si ya no entra en la ventana de 24 h o en la franja se cancela
@@ -693,6 +695,26 @@ class LeadScheduledMessageService
            suspende. Con el motor apagado no frena nada. */
         if (LeadCompromisoService::suspende_los_seguimientos($lead)) {
             return $this->marcar_cancelado($programado, LeadScheduledMessage::CANCELED_COMPROMISO_VIGENTE);
+        }
+
+        /* Frenos de ruido (simulación del embudo, U7). 🔴 Van ANTES de la espera por conversación pendiente: un lead que escribió algo
+           sin contestar tiene que ver cancelado el paso, no pospuesto 60 minutos para salir después igual.
+           - salió del embudo de ventas (cliente con un reclamo de soporte);
+           - su número es el de un cliente (Soporte lo atiende, no ventas);
+           - lo último que escribió es la autorrespuesta de un comercio. */
+        if (trim((string) $lead->fuera_del_embudo_motivo) !== '') {
+            return $this->marcar_cancelado($programado, LeadScheduledMessage::CANCELED_FUERA_DEL_EMBUDO);
+        }
+        if ((new ClientPhoneDirectory())->es_lead_de_un_cliente($lead)) {
+            return $this->marcar_cancelado($programado, LeadScheduledMessage::CANCELED_ES_CLIENTE);
+        }
+        if (LeadPideBajaDetector::el_ultimo_entrante_es_autorrespuesta($lead)) {
+            return $this->marcar_cancelado($programado, LeadScheduledMessage::CANCELED_AUTORRESPUESTA);
+        }
+        /* Dado de baja (el lead pidió que no le escribamos más, o una persona lo marcó): también antes de la espera, porque la
+           confirmación de la baja queda como «conversación a medio contestar» y pospondría el paso en vez de cancelarlo. */
+        if ($lead->no_recibe_mensajes_at !== null) {
+            return $this->marcar_cancelado($programado, LeadScheduledMessage::CANCELED_LEAD_NO_RECIBE);
         }
 
         if ((string) $lead->status !== (string) $programado->estado_lead_al_programar) {
