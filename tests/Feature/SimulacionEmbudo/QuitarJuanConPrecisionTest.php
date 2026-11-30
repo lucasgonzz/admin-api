@@ -109,4 +109,18 @@ class QuitarJuanConPrecisionTest extends BaseDeLaSimulacionEmbudo
         $this->assertStringNotContainsString('del equipo', $texto);
         $this->assertStringContainsString('¿Seguimos?', $texto);
     }
+
+    /**
+     * El fragmento en minúscula que seguía a la oración quitada se va con ella; si no queda nada, sale la frase de la persona.
+     *
+     * @return void
+     */
+    public function test_el_fragmento_en_minuscula_se_va_con_la_oracion_quitada(): void
+    {
+        $texto = $this->escalado_responde('Eso lo ve Juan en la demo. y te cuenta los precios.');
+        $this->assertSame(LeadAiService::FRASE_PERSONA, trim($texto));
+
+        $texto = $this->escalado_responde('Dale. Eso lo ve Juan en la demo. y te cuenta los precios. Seguimos cuando quieras.');
+        $this->assertSame('Dale. Seguimos cuando quieras.', trim($texto));
+    }
 }
