@@ -110,7 +110,8 @@ class FichaDelLeadEnPruebaTest extends BaseDePruebaGratuita
             ->assertStatus(200)->assertJson(['trial_days' => 365]);
         $this->assertSame(365, (int) $client->fresh()->trial_days);
 
-        $client->update(['trial_days' => 7]);
+        /* `refresh()` antes: el modelo quedó viejo (7) y Eloquent no escribe lo que cree que no cambió. */
+        $client->refresh()->update(['trial_days' => 7]);
         $antes = count($this->pedidos_al_erp_con('admin-sync/prueba/vencimiento'));
 
         foreach (['2026-11-03', '2027-11-04'] as $fuera) {
