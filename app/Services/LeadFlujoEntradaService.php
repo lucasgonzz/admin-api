@@ -109,10 +109,10 @@ class LeadFlujoEntradaService
      * Estados en los que, con la charla prendida, el lead está «en la charla»: todavía no se le ofreció la prueba (los tres de
      * siempre) o ya dijo que sí y espera a Juan (`acepto_probar`). Ahí rigen el bloque de la charla y sus guardas.
      */
-    public const ESTADOS_DE_LA_CHARLA = ['nuevo', 'contactado', 'calificado', 'acepto_probar'];
+    public const ESTADOS_DE_LA_CHARLA = ['nuevo', 'contactado', 'calificado', 'en_pausa', 'acepto_probar'];
 
     /** Estados desde los que el «sí» de la charla (`acepto_probar`) se puede aplicar: los que todavía no pasaron a Juan ni a la prueba. */
-    public const ESTADOS_QUE_PUEDEN_ACEPTAR_PROBAR = ['nuevo', 'contactado', 'calificado'];
+    public const ESTADOS_QUE_PUEDEN_ACEPTAR_PROBAR = ['nuevo', 'contactado', 'calificado', 'en_pausa'];
 
     /** Cuántos mensajes tiene que haber escrito el lead para que un «sí» valga: el primero es el texto precargado del anuncio o del botón. */
     public const MENSAJES_MINIMOS_PARA_ACEPTAR = 2;

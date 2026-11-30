@@ -481,7 +481,8 @@ class LeadCompromisoService
     {
         try {
             $actual = Lead::query()->find((int) $lead->id);
-            if ($actual === null || ! in_array((string) $actual->status, LeadFlujoEntradaService::ESTADOS_QUE_PUEDEN_ACEPTAR_PROBAR, true)) {
+            /* `en_pausa` ya está en la lista (puede volver con un sí), pero no se vuelve a pausar a quien ya lo está. */
+            if ($actual === null || (string) $actual->status === 'en_pausa' || ! in_array((string) $actual->status, LeadFlujoEntradaService::ESTADOS_QUE_PUEDEN_ACEPTAR_PROBAR, true)) {
                 return false;
             }
             if (! \App\Models\LeadPipelineStatus::query()->where('slug', 'en_pausa')->exists()) {

@@ -305,7 +305,7 @@ TXT;
         $limpio = $this->texto_sin_tildes($texto);
 
         /* Dice que ÉL avisa, escribe o llama: es esperar de verdad. */
-        $avisa_el = preg_match('/\b(?:te|les|lo)\s+(?:aviso|avisamos|escribo|escribimos|llamo|llamamos|mando|confirmo|confirmamos|contacto|digo|contesto|respondo)\b|\bme\s+(?:comunico|pongo en contacto|contacto)\b|\bavis(?:o|are|aremos)\b|\b(?:yo|nosotros)\s+(?:les?\s+|te\s+)?(?:aviso|escribo|llamo|mando|confirmo|hablo)\b/u', $limpio) === 1;
+        $avisa_el = preg_match('/\b(?:te|les|lo)\s+(?:aviso|avisamos|escribo|escribimos|llamo|llamamos|mando|confirmo|confirmamos|contacto|digo|contesto|respondo|hablo|hablamos|vuelvo|volvemos|paso|cuento)\b|\b(?:vuelvo|volvemos)\s+a\s+(?:escribirte|escribirles|llamarte|hablarte|contactarte|avisarte)\b|\bte\s+(?:vuelvo|volvemos)\s+a\b|\bme\s+(?:comunico|pongo en contacto|contacto)\b|\bavis(?:o|are|aremos)\b|\b(?:yo|nosotros)\s+(?:les?\s+|te\s+)?(?:aviso|escribo|llamo|mando|confirmo|hablo)\b|\b(?:lo|la)\s+(?:charlo|hablo|consulto|veo|miro|pienso|pensamos|charlamos|hablamos|consultamos)\b.{0,60}\by\s+(?:te|les|despues|luego)\b/u', $limpio) === 1;
         if ($avisa_el) {
             return $accion;
         }
