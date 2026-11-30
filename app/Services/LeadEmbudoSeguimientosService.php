@@ -157,6 +157,10 @@ class LeadEmbudoSeguimientosService
         $motivo_de_ruido = trim((string) $lead->fuera_del_embudo_motivo) !== ''
             ? LeadScheduledMessage::CANCELED_FUERA_DEL_EMBUDO
             : ((new ClientPhoneDirectory())->es_lead_de_un_cliente($lead) ? LeadScheduledMessage::CANCELED_ES_CLIENTE : null);
+        /* Ronda 7: escalado a una persona con motivo (Omar #2486): tampoco se le programan seguimientos de venta. */
+        if ($motivo_de_ruido === null && self::esta_escalado_con_motivo($lead)) {
+            $motivo_de_ruido = LeadScheduledMessage::CANCELED_ESCALADO;
+        }
         if ($motivo_de_ruido !== null) {
             $pendientes_por_ruido = LeadScheduledMessage::query()
                 ->where('lead_id', (int) $lead->id)
@@ -459,6 +463,18 @@ class LeadEmbudoSeguimientosService
         }
 
         return sprintf(self::MARCA_DE_RETENCION, Carbon::instance($paso->scheduled_send_at)->setTimezone(config('app.timezone'))->toIso8601String());
+    }
+
+    /**
+     * ¿El lead está escalado a una persona con un motivo (marca roja)? Mientras lo esté, no se le mandan seguimientos de venta.
+     *
+     * @param Lead $lead
+     *
+     * @return bool
+     */
+    public static function esta_escalado_con_motivo(Lead $lead): bool
+    {
+        return (bool) $lead->requiere_intervencion_humana && trim((string) $lead->intervencion_motivo) !== '';
     }
 
     /**

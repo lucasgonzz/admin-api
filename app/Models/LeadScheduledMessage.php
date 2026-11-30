@@ -124,6 +124,9 @@ class LeadScheduledMessage extends Model
      */
     public const CANCELED_COMPROMISO_VIGENTE = 'compromiso_vigente';
 
+    /** Ronda 7: el lead está escalado a una persona con un motivo; los seguimientos de venta no salen mientras siga así. */
+    public const CANCELED_ESCALADO = 'escalado';
+
     /**
      * Estados de un lead a los que NO se les programa ni se les manda un mensaje comercial.
      *

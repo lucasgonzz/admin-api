@@ -11564,6 +11564,16 @@ BLOQUE_DEL_MANUAL;
                 $body = LeadWhatsAppPasteCleaner::clean_export_paste(LeadAtribucionService::contenido_para_agente($msg));
             }
             $historial .= "[{$fecha}] {$label}: {$body}\n";
+
+            /* Ronda 7 (Seba #2492): el agente tiene que ver que el lead mandó un archivo; sin esto pedía «mandámela» con el Excel ya
+               recibido. Una planilla ya quedó en manos del equipo (tarea para importarla). */
+            if ($sender === 'lead') {
+                foreach ($msg->attachments as $adjunto) {
+                    $nombre = trim((string) ($adjunto->display_filename !== null ? $adjunto->display_filename : 'archivo'));
+                    $es_planilla = preg_match('/\.(?:xlsx?|csv|ods)$/i', $nombre) === 1;
+                    $historial .= "[{$fecha}] NOTA DE SISTEMA: [El lead mandó un archivo: {$nombre}" . ($es_planilla ? ' — ya se le pasó al equipo' : '') . "]\n";
+                }
+            }
         }
 
         return $historial;

@@ -1877,14 +1877,25 @@ class LeadFlujoEntradaService
         foreach (preg_split('/\n---\n/u', $mensaje) as $segmento) {
             $oraciones = preg_split('/(?<=[.!?])\s+/u', trim($segmento));
             $nuevas    = [];
+            $quitada   = false;
             foreach ($oraciones as $oracion) {
                 if ($es_promesa($oracion)) {
                     $hubo_promesa = true;
+                    $quitada      = true;
                     if (! $ya_pregunta) {
                         $nuevas[]    = $pregunta;
                         $ya_pregunta = true;
                     }
                     continue;
+                }
+                /* Ronda 7: el fragmento en minúscula que seguía a la promesa quitada se va; si no seguía a nada, se capitaliza. */
+                if ($oracion !== '' && preg_match('/^\p{Ll}/u', $oracion) === 1) {
+                    if ($quitada) {
+                        continue;
+                    }
+                    $oracion = mb_strtoupper(mb_substr($oracion, 0, 1)) . mb_substr($oracion, 1);
+                } else {
+                    $quitada = false;
                 }
                 if (stripos($oracion, 'juan') !== false && strpos($oracion, '?') !== false) {
                     $ya_pregunta = true;
@@ -1904,6 +1915,43 @@ class LeadFlujoEntradaService
         $parsed['mensaje_sugerido'] = implode("\n---\n", $segmentos);
 
         return self::sumar_nota_al_razonamiento($parsed, 'Charla: se sacó la promesa de que Juan lo llama (el sí no valió); se le pregunta.');
+    }
+
+    /**
+     * Las oraciones de un segmento sin las que cumplen `$quitar`, recompuestas (ronda 7, «Perfecto, Vale. así lo ves con calma…»).
+     *
+     * Una oración que empieza en minúscula justo después de una que se quitó era la continuación de lo quitado: es un fragmento y se va
+     * (con las que le sigan en minúscula). Una que empieza en minúscula sin haber quitado nada antes, se capitaliza.
+     *
+     * @param string   $segmento Segmento (una burbuja) del mensaje.
+     * @param callable $quitar   Recibe la oración y devuelve true si hay que sacarla.
+     *
+     * @return array<int, string> Las oraciones que quedan.
+     */
+    private static function oraciones_sin(string $segmento, callable $quitar): array
+    {
+        $quedan  = [];
+        $quitada = false;
+        foreach (preg_split('/(?<=[.!?])\s+/u', $segmento) as $oracion) {
+            if ($oracion === '') {
+                continue;
+            }
+            if ($quitar($oracion)) {
+                $quitada = true;
+                continue;
+            }
+            if (preg_match('/^\p{Ll}/u', $oracion) === 1) {
+                if ($quitada) {
+                    continue;
+                }
+                $oracion = mb_strtoupper(mb_substr($oracion, 0, 1)) . mb_substr($oracion, 1);
+            } else {
+                $quitada = false;
+            }
+            $quedan[] = $oracion;
+        }
+
+        return $quedan;
     }
 
     /**
@@ -1955,13 +2003,9 @@ class LeadFlujoEntradaService
 
         $segmentos = [];
         foreach (preg_split('/\n---\n/u', $mensaje) as $segmento) {
-            $nuevas = [];
-            foreach (preg_split('/(?<=[.!?])\s+/u', trim($segmento)) as $oracion) {
-                if ($oracion === '' || stripos($oracion, 'prepararte la demo') !== false || self::es_promesa_de_contacto($oracion) || self::pasa_la_coordinacion_al_lead($oracion)) {
-                    continue;
-                }
-                $nuevas[] = $oracion;
-            }
+            $nuevas = self::oraciones_sin(trim($segmento), function (string $oracion): bool {
+                return stripos($oracion, 'prepararte la demo') !== false || self::es_promesa_de_contacto($oracion) || self::pasa_la_coordinacion_al_lead($oracion);
+            });
             $texto = trim(implode(' ', $nuevas));
             if ($texto !== '') {
                 $segmentos[] = $texto;
@@ -2058,20 +2102,19 @@ class LeadFlujoEntradaService
         $ya_avisa  = ! $cancelacion && stripos($mensaje, 'prepararte la demo') !== false;
         $segmentos = [];
         foreach (preg_split('/\n---\n/u', $mensaje) as $segmento) {
-            $nuevas = [];
-            foreach (preg_split('/(?<=[.!?])\s+/u', trim($segmento)) as $oracion) {
-                if ($oracion === '') {
-                    continue;
-                }
+            $nuevas = self::oraciones_sin(trim($segmento), function (string $oracion) use ($confirma_un_turno, &$hubo_turno): bool {
                 if ($confirma_un_turno($oracion)) {
                     $hubo_turno = true;
-                    if (! $ya_avisa) {
-                        $nuevas[] = $aviso;
-                        $ya_avisa = true;
-                    }
-                    continue;
+
+                    return true;
                 }
-                $nuevas[] = $oracion;
+
+                return false;
+            });
+            /* El aviso va en el segmento donde estaba la confirmación (la primera vez). */
+            if ($hubo_turno && ! $ya_avisa) {
+                $nuevas[] = $aviso;
+                $ya_avisa = true;
             }
             $texto = trim(implode(' ', $nuevas));
             if ($texto !== '') {
