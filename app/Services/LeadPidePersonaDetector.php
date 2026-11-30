@@ -107,8 +107,10 @@ class LeadPidePersonaDetector
             $parsed['motivo_intervencion'] = LeadAiService::MOTIVO_PIDE_PERSONA;
         }
 
+        /* Ronda 5 (Omar #2380): «ya la dijo» se mira sin mayúsculas, tildes ni puntuación: el modelo suele escribirla a mitad de
+           mensaje, en minúscula y sin el punto final, y comparar tal cual la duplicaba. */
         $mensaje = trim((string) ($parsed['mensaje_sugerido'] ?? ''));
-        if (strpos($mensaje, LeadAiService::FRASE_PERSONA) === false) {
+        if (strpos(self::normalizar($mensaje), self::normalizar(LeadAiService::FRASE_PERSONA)) === false) {
             $parsed['mensaje_sugerido'] = $mensaje === '' ? LeadAiService::FRASE_PERSONA : $mensaje . "\n---\n" . LeadAiService::FRASE_PERSONA;
         }
 

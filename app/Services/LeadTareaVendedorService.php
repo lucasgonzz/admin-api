@@ -218,6 +218,18 @@ class LeadTareaVendedorService
     }
 
     /**
+     * ¿El lead tiene una tarea de Juan abierta (de las vías del embudo)? Es lo que respalda decirle «Juan se comunica con vos».
+     *
+     * @param Lead $lead
+     *
+     * @return bool
+     */
+    public static function tiene_tarea_abierta_de_juan(Lead $lead): bool
+    {
+        return self::tarea_abierta_de_juan($lead) !== null;
+    }
+
+    /**
      * La tarea de Juan ABIERTA del lead (de las tres vías del embudo), o null.
      *
      * @param Lead $lead

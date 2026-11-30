@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\AdminSetting;
 use App\Models\Lead;
+use App\Models\LeadCompromiso;
 use App\Models\LeadMessage;
 use App\Models\LeadPipelineStatus;
 use App\Services\Prueba\PruebaPoolService;
@@ -1579,6 +1580,9 @@ class LeadFlujoEntradaService
             $parsed = self::exigir_el_si_explicito($lead, $parsed);
         }
 
+        /* Ronda 5: no se le promete a nadie que Juan lo contacta si nada lo respalda. Corre también con el paquete derivado a una persona. */
+        $parsed = self::sin_promesa_sin_respaldo($lead, $parsed);
+
         if ($gate_rechazo || ! empty($parsed['requiere_intervencion_humana'])) {
             return $parsed;
         }
@@ -1793,9 +1797,10 @@ class LeadFlujoEntradaService
         $mensaje = isset($parsed['mensaje_sugerido']) ? trim((string) $parsed['mensaje_sugerido']) : '';
 
         /* 4. Aviso de Juan: sólo al ENTRAR a `acepto_probar` (un lead que ya estaba no lo recibe de nuevo en cada turno). */
-        if ($puede_agregar && $sugerido === 'acepto_probar' && $actual !== 'acepto_probar' && stripos($mensaje, 'prepararte la demo') === false) {
-            $parsed['mensaje_sugerido'] = $mensaje === '' ? self::texto_aviso_juan() : $mensaje . "\n---\n" . self::texto_aviso_juan();
-            $mensaje                    = trim((string) $parsed['mensaje_sugerido']);
+        if ($puede_agregar && $sugerido === 'acepto_probar' && $actual !== 'acepto_probar') {
+            /* Ronda 5: el aviso fijo sale UNA vez y reemplaza lo que el modelo ya haya prometido de Juan (ver con_el_aviso_de_juan()). */
+            $parsed  = self::con_el_aviso_de_juan($parsed);
+            $mensaje = trim((string) $parsed['mensaje_sugerido']);
         }
 
         /* 5. El link de la prueba no se manda solo en la charla: la prueba la ofrece Lucas a mano. El paquete queda retenido.
@@ -1859,14 +1864,8 @@ class LeadFlujoEntradaService
             ? self::CONFIRMACION_DE_JUAN_PARA_LA_IMPLEMENTACION
             : self::CONFIRMACION_DE_JUAN_PARA_LA_DEMO;
 
-        /* Una oración es promesa si nombra a Juan junto a un verbo de contacto o de muestra y NO es una pregunta. */
         $es_promesa = function (string $oracion): bool {
-            if (strpos($oracion, '?') !== false || strpos($oracion, '¿') !== false) {
-                return false;
-            }
-
-            return preg_match('/\bjuan\b/iu', $oracion) === 1
-                && preg_match('/(llam|comunic|contact|escrib|muestr|prepar|coordin|va\s+a\s+ver|se\s+pone|te\s+va\s+a)/iu', $oracion) === 1;
+            return self::es_promesa_de_contacto($oracion);
         };
 
         $ya_pregunta = false;
@@ -1902,6 +1901,113 @@ class LeadFlujoEntradaService
         $parsed['mensaje_sugerido'] = implode("\n---\n", $segmentos);
 
         return self::sumar_nota_al_razonamiento($parsed, 'Charla: se sacó la promesa de que Juan lo llama (el sí no valió); se le pregunta.');
+    }
+
+    /**
+     * ¿La oración promete que Juan va a contactar al lead o a mostrarle algo? Nombra a Juan junto a un verbo de contacto o de muestra y
+     * NO es una pregunta.
+     *
+     * @param string $oracion
+     *
+     * @return bool
+     */
+    private static function es_promesa_de_contacto(string $oracion): bool
+    {
+        if (strpos($oracion, '?') !== false || strpos($oracion, '¿') !== false) {
+            return false;
+        }
+
+        return preg_match('/\bjuan\b/iu', $oracion) === 1
+            && preg_match('/(llam|comunic|contact|escrib|muestr|prepar|coordin|va\s+a\s+ver|se\s+pone|te\s+va\s+a)/iu', $oracion) === 1;
+    }
+
+    /**
+     * ¿La oración le pasa al lead la tarea de coordinar con Juan («cuando te escriba, contale que…», «arreglen el horario entre los
+     * dos»)? Juan se comunica solo: el lead no tiene que organizar nada.
+     *
+     * @param string $oracion
+     *
+     * @return bool
+     */
+    private static function pasa_la_coordinacion_al_lead(string $oracion): bool
+    {
+        $limpio = LeadPidePersonaDetector::normalizar($oracion);
+
+        return preg_match('/\bcuando\s+te\s+(?:escriba|llame|contacte|hable|comunique)\b|\bcontale\s+(?:que|a\s+juan)\b|\bentre\s+los\s+dos\b|\b(?:arregl|coordin|acord|defin|combin)\w*\s+(?:el\s+|la\s+)?(?:horario|hora|dia|momento)\b/u', $limpio) === 1;
+    }
+
+    /**
+     * El mensaje con el aviso fijo de Juan UNA sola vez, como último segmento (ronda 5, #2346, #2347, #2321).
+     *
+     * Si el modelo ya prometió que Juan se comunica (con las palabras que sean, incluso con el aviso mismo) esa oración se saca: el aviso
+     * fijo la reemplaza, no se suma. Y se sacan las oraciones que le pasan la coordinación al lead.
+     *
+     * @param array<string, mixed> $parsed Paquete del agente.
+     *
+     * @return array<string, mixed> El paquete con el aviso una sola vez al final.
+     */
+    private static function con_el_aviso_de_juan(array $parsed): array
+    {
+        $mensaje = isset($parsed['mensaje_sugerido']) ? (string) $parsed['mensaje_sugerido'] : '';
+
+        $segmentos = [];
+        foreach (preg_split('/\n---\n/u', $mensaje) as $segmento) {
+            $nuevas = [];
+            foreach (preg_split('/(?<=[.!?])\s+/u', trim($segmento)) as $oracion) {
+                if ($oracion === '' || stripos($oracion, 'prepararte la demo') !== false || self::es_promesa_de_contacto($oracion) || self::pasa_la_coordinacion_al_lead($oracion)) {
+                    continue;
+                }
+                $nuevas[] = $oracion;
+            }
+            $texto = trim(implode(' ', $nuevas));
+            if ($texto !== '') {
+                $segmentos[] = $texto;
+            }
+        }
+        $segmentos[] = self::texto_aviso_juan();
+
+        $parsed['mensaje_sugerido'] = implode("\n---\n", $segmentos);
+
+        return $parsed;
+    }
+
+    /**
+     * Si el mensaje promete que Juan va a contactar al lead y nada lo respalda, la promesa se reemplaza por la pregunta de confirmación
+     * (ronda 5, Omar #2350: «te lo va a ver Juan con vos cuando te llame» sin que haya aceptado la demo).
+     *
+     * Respaldo es: que el paquete pase al lead a `acepto_probar` o `implementacion_pedida` en este turno, que el lead ya esté más
+     * adelante (Juan o el closer ya lo tienen), que tenga una tarea de Juan abierta o un compromiso de llamarlo vigente. Una alerta de
+     * escalada no es un respaldo: no es una tarea de Juan.
+     *
+     * @param Lead                 $lead   Lead del turno.
+     * @param array<string, mixed> $parsed Paquete del agente.
+     *
+     * @return array<string, mixed> El paquete, sin la promesa si no tenía respaldo.
+     */
+    private static function sin_promesa_sin_respaldo(Lead $lead, array $parsed): array
+    {
+        $mensaje = isset($parsed['mensaje_sugerido']) ? (string) $parsed['mensaje_sugerido'] : '';
+        if ($mensaje === '' || stripos($mensaje, 'juan') === false) {
+            return $parsed;
+        }
+
+        /* Los estados a los que el lead llega pidiendo que Juan lo atienda: el pedido de la demo (`solicita_disponibilidad`,
+           `demo_agendada`) respalda la promesa igual que el sí. */
+        if (in_array(trim((string) ($parsed['estado_sugerido'] ?? '')), ['acepto_probar', 'implementacion_pedida', 'solicita_disponibilidad', 'demo_agendada'], true)) {
+            return $parsed;
+        }
+
+        /* Sólo el lead que todavía no pasó a Juan: del resto (acepto_probar en adelante) Juan o el closer ya se ocupan. */
+        if (! in_array((string) $lead->status, array_merge(self::ESTADOS_QUE_PUEDEN_ACEPTAR_PROBAR, ['en_pausa']), true)) {
+            return $parsed;
+        }
+
+        if (LeadTareaVendedorService::tiene_tarea_abierta_de_juan($lead)
+            || LeadCompromiso::query()->where('lead_id', (int) $lead->id)->where('status', LeadCompromiso::STATUS_VIGENTE)->where('accion', LeadCompromiso::ACCION_LLAMAR)->exists()) {
+            return $parsed;
+        }
+
+        return self::sin_promesa_de_juan($parsed, 'acepto_probar');
     }
 
     /**
