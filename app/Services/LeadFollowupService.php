@@ -6,6 +6,7 @@ use App\Models\FollowupRule;
 use App\Models\FollowupTemplate;
 use App\Models\Lead;
 use App\Models\LeadMessage;
+use App\Models\LeadScheduledMessage;
 use App\Helpers\AppTime;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
@@ -268,7 +269,9 @@ class LeadFollowupService
              */
             // 22/10/2026 (decisión de Lucas): solo retiene el escudo del lead. Estar en el tramo con
             // el escudo apagado a mano ya no retiene el seguimiento.
-            $retener_seguimiento = (bool) $fresh->requiere_verificacion_mensajes;
+            // 29/11/2026 (Lucas: ningún mensaje a un lead espera su confirmación): con el envío sin aprobación prendido el escudo no
+            // retiene el seguimiento; sale por la plantilla.
+            $retener_seguimiento = (bool) $fresh->requiere_verificacion_mensajes && ! LeadEnvioSinAprobacion::activo();
 
             if ($retener_seguimiento) {
                 $this->create_pending_followup_for_verification($fresh, $template, $followup_number);
@@ -372,6 +375,24 @@ class LeadFollowupService
             return null;
         }
 
+        /* Ronda 7: escalado a una persona con motivo no recibe seguimientos de venta (después de los frenos de ruido, que tienen su
+           propio motivo): no se le escribe y los seguimientos programados que tuviera se cancelan con motivo `escalado`. */
+        if (LeadEmbudoSeguimientosService::esta_escalado_con_motivo($lead)) {
+            LeadScheduledMessage::query()
+                ->where('lead_id', (int) $lead->id)
+                ->where('status', LeadScheduledMessage::STATUS_PENDIENTE)
+                /* Sólo los pasos del embudo: lo que programó una persona (sin paso_embudo) no se toca. */
+                ->whereNotNull('paso_embudo')
+                ->get()
+                ->each(function (LeadScheduledMessage $pendiente) {
+                    $pendiente->status          = LeadScheduledMessage::STATUS_CANCELADO;
+                    $pendiente->canceled_reason = LeadScheduledMessage::CANCELED_ESCALADO;
+                    $pendiente->save();
+                });
+
+            return null;
+        }
+
         /*
          * 🔴 El cron se ocupa SOLO de los leads que nunca contestaron (decisión de Lucas,
          * 14/9/2026). Un lead que respondió al menos una vez después del primer saliente sale del
@@ -454,7 +475,9 @@ class LeadFollowupService
             // deliberado, no redundante — ver el comentario del otro call site en este archivo.
             // 22/10/2026 (decisión de Lucas): solo retiene el escudo del lead. Estar en el tramo con
             // el escudo apagado a mano ya no retiene el seguimiento.
-            $retener_seguimiento = (bool) $fresh->requiere_verificacion_mensajes;
+            // 29/11/2026 (Lucas: ningún mensaje a un lead espera su confirmación): con el envío sin aprobación prendido el escudo no
+            // retiene el seguimiento; sale por la plantilla.
+            $retener_seguimiento = (bool) $fresh->requiere_verificacion_mensajes && ! LeadEnvioSinAprobacion::activo();
 
             if ($retener_seguimiento) {
                 // Tramo de agenda (solicita_disponibilidad en adelante) con el interruptor global

@@ -27,7 +27,7 @@ class ContractPreciosService
         'inicial'    => ['nombre' => 'Inicial',    'desde' => 0,   'limite' => 100,  'abono' => 55900,  'usuarios' => 1, 'excedente' => 760],
         'intermedio' => ['nombre' => 'Intermedio', 'desde' => 101, 'limite' => 250,  'abono' => 85400,  'usuarios' => 2, 'excedente' => 570],
         'plus'       => ['nombre' => 'Plus',       'desde' => 251, 'limite' => 500,  'abono' => 199400, 'usuarios' => 2, 'excedente' => 190],
-        'empresa'    => ['nombre' => 'Empresa',    'desde' => 501, 'limite' => 3000, 'abono' => 263000, 'usuarios' => 3, 'excedente' => 76],
+        'empresa'    => ['nombre' => 'Empresa',    'desde' => 501, 'limite' => 3000, 'abono' => 182700, 'usuarios' => 3, 'excedente' => 76],
         'a_medida'   => ['nombre' => 'A medida',   'desde' => 3001, 'limite' => null, 'abono' => null,  'usuarios' => 3, 'excedente' => null],
     ];
 
@@ -43,8 +43,8 @@ class ContractPreciosService
         'pro'      => ['nombre' => 'Pro',      'limite' => 7000, 'abono' => 105600],
     ];
 
-    /** Cada usuario adicional, por mes, en cualquier plan (Contagram $32.000 × 0,95 → $30.400). */
-    const USUARIO_EXTRA = 30400;
+    /** Cada usuario adicional, por mes, en cualquier plan ($19.000 desde el 29/11/2026; antes $30.400). */
+    const USUARIO_EXTRA = 19000;
 
     /** El descuento de bienvenida: 50 % del abono durante los primeros 3 meses (Lucas, 3/11/2026). */
     const DESCUENTO_INICIAL = ['porcentaje' => 50, 'meses' => 3];
@@ -172,10 +172,12 @@ class ContractPreciosService
      * @param float|null $abono_pactado  El abono del contrato si difiere del de lista (editable).
      * @param mixed|null $foto           Foto del plan del contrato: con foto, el rango, el excedente y el abono de
      *                                   lista salen de la foto (`hasta` null = sin tope ni excedente).
+     * @param float|null $precio_usuario_extra Precio del usuario extra pactado en el contrato firmado; null = el de lista
+     *                                   vigente (USUARIO_EXTRA). Cero es válido (usuario bonificado).
      *
      * @return array{plan: string, nombre: string, abono: float, operaciones: int, limite: int|null, excedentes: int, precio_excedente: float, importe_excedentes: float, usuarios_extra: int, precio_usuario_extra: float, importe_usuarios: float, total: float}
      */
-    public static function cuota_mensual(string $plan, int $operaciones, int $usuarios_extra = 0, ?float $abono_pactado = null, $foto = null): array
+    public static function cuota_mensual(string $plan, int $operaciones, int $usuarios_extra = 0, ?float $abono_pactado = null, $foto = null, ?float $precio_usuario_extra = null): array
     {
         if (self::foto_es_valida($foto, $plan)) {
             /* Con foto, manda la foto (se arma con la misma forma que una fila de PLANES_GESTION). */
@@ -195,7 +197,9 @@ class ContractPreciosService
             $excedentes = $operaciones - $datos['limite'];
         }
         $importe_excedentes = round($excedentes * $precio_excedente, 2);
-        $importe_usuarios = round($usuarios_extra * self::USUARIO_EXTRA, 2);
+        // Precio del usuario extra: el del contrato si lo hay; si no, el de lista vigente.
+        $precio_usuario = $precio_usuario_extra !== null ? max(0.0, $precio_usuario_extra) : (float) self::USUARIO_EXTRA;
+        $importe_usuarios = round($usuarios_extra * $precio_usuario, 2);
 
         return [
             'plan'                 => $clave,
@@ -207,7 +211,7 @@ class ContractPreciosService
             'precio_excedente'     => $precio_excedente,
             'importe_excedentes'   => $importe_excedentes,
             'usuarios_extra'       => $usuarios_extra,
-            'precio_usuario_extra' => (float) self::USUARIO_EXTRA,
+            'precio_usuario_extra' => $precio_usuario,
             'importe_usuarios'     => $importe_usuarios,
             'total'                => round($abono + $importe_excedentes + $importe_usuarios, 2),
         ];

@@ -84,6 +84,12 @@ class LeadAiService
      * sin prometer nada concreto y sin dar por sabido nada del sistema. Lo escribe el sistema, no
      * el agente, porque se usa justamente cuando lo que escribió el agente no se puede confiar.
      */
+    /** Frase con la que cierra el mensaje cuando el lead pidió hablar con una persona (Lucas, 29/11/2026). Debe coincidir con el conocimiento de Martín. */
+    const FRASE_PERSONA = 'Ahora le pido a una persona del equipo que revise el chat.';
+
+    /** Motivo de la escalada por pedido de una persona (lo ve Lucas en rojo en la bandeja y en la tarea). */
+    const MOTIVO_PIDE_PERSONA = 'Pidió hablar con una persona';
+
     const MENSAJE_DE_ESPERA_SIN_RESPALDO = 'Dame un momento que lo verifico bien y te contesto.';
 
     /**
@@ -455,7 +461,36 @@ TXT;
             'response' => $text,
         ]);
 
-        $parsed = $this->parse_json_response($text);
+        /* Reintento por JSON inválido o vacío (simulación del embudo, 29/11/2026: un lead quedó sin respuesta porque el modelo devolvió
+         * basura y nadie volvió a pedir). UN solo reintento con el mismo pedido; si vuelve a fallar, la excepción sube como siempre
+         * (el job la deja asentada en el hilo). */
+        /* Ronda 5 (Rubén #2358): «inválido» también es un paquete que se leyó pero no trae mensaje o estado (el modelo respondió en
+         * markdown y sólo se pudo leer un sub-objeto): mismo reintento único, no una excepción más abajo sin reintento. */
+        try {
+            $parsed = $this->parse_json_response($text);
+            $this->exigir_un_paquete_completo($parsed);
+        } catch (\RuntimeException $e) {
+            Log::warning($etiqueta_log . ' - JSON inválido, se reintenta una vez', ['lead_id' => $lead->id, 'error' => $e->getMessage()]);
+            $text   = $this->run_with_tools($system_payload, $user_content, $max_tokens, $http, $model, $respaldo_deepseek, $lead, $recursos_leidos);
+            $parsed = $this->parse_json_response($text);
+
+            /* Ronda 6: si tras el reintento se leyó algo pero sigue sin mensaje o estado, no se tira una excepción (el lead quedaría
+             * sin respuesta ni marca roja): sale el mensaje de espera y se escala, por el camino de siempre del mensaje inutilizable. */
+            try {
+                $this->exigir_un_paquete_completo($parsed);
+            } catch (\RuntimeException $incompleto) {
+                Log::warning($etiqueta_log . ' - paquete incompleto tras el reintento; sale el mensaje de espera y se escala', ['lead_id' => $lead->id]);
+                $gate_rechazo = true;
+
+                return [
+                    'mensaje_sugerido' => '',
+                    'estado_sugerido'  => (string) $lead->status,
+                    'razonamiento'     => 'La IA no devolvió un paquete completo (sin mensaje o estado) ni en el reintento.',
+                    'tipo_respuesta'   => 'conversacional',
+                    'fuentes_kb'       => [],
+                ];
+            }
+        }
 
         $gate_rechazo = false;
         $motivo_gate  = '';
@@ -4534,6 +4569,8 @@ TXT;
          * pidió. */
         Lead::query()->whereKey($lead->id)->update([
             'requiere_intervencion_humana' => true,
+            /* Toda escalada deja su motivo: sin él la bandeja no la pone en rojo y primero. */
+            'intervencion_motivo'          => mb_substr('El horario que el mensaje confirmaba ya no está disponible (' . $motivo . ')', 0, 255),
         ]);
 
         /* Bajar `tiene_sugerencia_pendiente` ahora que el mensaje pasó a `rechazado`: si queda
@@ -4593,14 +4630,44 @@ TXT;
      * No tira nunca: todo el cuerpo está envuelto en try/catch, porque fallar creando una tarea no
      * puede impedir ni el procesamiento del mensaje ni el freno de la aprobación.
      *
-     * @param Lead   $lead                Lead que requiere revisión humana.
-     * @param string $motivo_intervencion Motivo legible; vacío cae a un texto por defecto.
+     * Una sola tarea abierta por lead escalado (29/11/2026): como escalar ya no apaga al agente, el lead sigue generando turnos
+     * escalados. Si el lead ya estaba escalado y tiene una tarea `lead_alert` abierta, NO se crea otra: el motivo nuevo se suma al
+     * contenido de la abierta (si no estaba) y la función devuelve false para que el llamador no repita push ni WhatsApp.
      *
-     * @return void
+     * @param Lead      $lead                Lead que requiere revisión humana.
+     * @param string    $motivo_intervencion Motivo legible; vacío cae a un texto por defecto.
+     * @param bool|null $ya_estaba_escalado  false = el lead NO estaba escalado antes de este turno (la escalada es nueva: siempre
+     *                                       tarea nueva); true o null = estaba escalado o no se sabe (se reutiliza la tarea abierta).
+     *
+     * @return bool false sólo si se reutilizó la tarea abierta (no se avisa de nuevo); true si se creó una nueva o si falló al crearla (se avisa igual).
      */
-    private function crear_tarea_de_intervencion_humana(Lead $lead, string $motivo_intervencion): void
+    private function crear_tarea_de_intervencion_humana(Lead $lead, string $motivo_intervencion, ?bool $ya_estaba_escalado = null): bool
     {
         try {
+            /* La tarea de alerta abierta del lead, si la hay y el lead sigue escalado. */
+            if ($ya_estaba_escalado !== false) {
+                $abierta = \App\Models\AdminTask::query()
+                    ->where('lead_id', (int) $lead->id)
+                    ->where('created_via', 'lead_alert')
+                    ->where('is_done', false)
+                    ->orderByDesc('id')
+                    ->first();
+                if ($abierta !== null) {
+                    $motivo_nuevo = trim($motivo_intervencion);
+                    if ($motivo_nuevo !== '' && mb_strpos((string) $abierta->content, $motivo_nuevo) === false) {
+                        $abierta->content = trim((string) $abierta->content) . "\n— " . $motivo_nuevo;
+                        $abierta->save();
+                    }
+
+                    Log::info('LeadAiService: el lead sigue escalado con su tarea abierta; no se crea otra ni se avisa de nuevo.', [
+                        'lead_id' => $lead->id,
+                        'task_id' => $abierta->id,
+                    ]);
+
+                    return false;
+                }
+            }
+
             /* Obtener el admin con is_default_task_assignee = true para notificarlo (si existe). */
             $default_assignee = \App\Models\Admin::where('is_default_task_assignee', true)->first();
 
@@ -4684,11 +4751,16 @@ TXT;
                 'motivo'             => $task_content,
                 'assigned_admin_ids' => $setter_ids,
             ]);
+
+            return true;
         } catch (\Throwable $e) {
             Log::error('LeadAiService: error al crear tarea de alerta de intervención humana.', [
                 'lead_id' => $lead->id,
                 'error'   => $e->getMessage(),
             ]);
+
+            /* Si falló crear la tarea, el aviso sale igual (como antes de esta regla): sin tarea, el push es lo único que le llega a una persona. */
+            return true;
         }
     }
 
@@ -6102,15 +6174,31 @@ TXT;
          * llamada, el fallback de la segunda y la segunda misma). Si el mensaje es un marcador de lugar o está vacío,
          * se retiene para una persona con el mensaje de espera, antes de cualquier política de envío o de agenda. */
         $mensaje_inutilizable = false;
+
+        /* Autorrespuesta de un comercio (simulación del embudo, U7, caso Lubricentro): no se le contesta. Queda un evento de estado en el
+         * hilo, el entrante marcado y atendido, y ninguna otra acción del paquete se aplica. Sólo en respuestas, no en seguimientos. */
+        if (! $is_followup && ! empty($parsed['es_autorrespuesta'])) {
+            return LeadPideBajaDetector::registrar_autorrespuesta($lead);
+        }
+
         $parsed               = $this->retener_el_mensaje_inutilizable($parsed, $mensaje_inutilizable);
+
+        /* Pedido de hablar con una persona (Lucas, 29/11/2026): escala al lead y el mensaje cierra con FRASE_PERSONA. Sólo en respuestas, no en seguimientos. */
+        if (! $is_followup) {
+            $parsed = LeadPidePersonaDetector::aplicar_al_paquete($lead, $parsed);
+            /* Ruido del embudo (U7): la baja se confirma y se marca; el cliente con un reclamo de soporte sale del embudo de ventas. */
+            $parsed = LeadPideBajaDetector::aplicar_baja_al_paquete($lead, $parsed);
+            $parsed = LeadPideBajaDetector::aplicar_cliente_al_paquete($lead, $parsed);
+        }
 
         if ($mensaje_inutilizable) {
             /* 🔴 El lead queda marcado para intervención humana YA (no recién al aprobar): es lo que le dice al respaldo
              * automático (LeadAiSuggestionAutoSendScheduler) que este mensaje de espera NO se auto-envía nunca, y la tarea
              * le avisa a una persona con el motivo. Update acotado y sin tocar claude_auto_reply, igual que
              * frenar_por_horario_no_disponible(): apagar el agente deja al lead mudo y no se revierte desde el panel. */
-            Lead::query()->whereKey($lead->id)->update(['requiere_intervencion_humana' => true]);
+            Lead::query()->whereKey($lead->id)->update(['requiere_intervencion_humana' => true, 'intervencion_motivo' => mb_substr((string) $parsed['motivo_intervencion'], 0, 255)]);
             $lead->requiere_intervencion_humana = true;
+            $lead->intervencion_motivo          = mb_substr((string) $parsed['motivo_intervencion'], 0, 255);
 
             $this->crear_tarea_de_intervencion_humana($lead, (string) $parsed['motivo_intervencion']);
 
@@ -6135,9 +6223,20 @@ TXT;
             }
             $decision = app(AgendaDemoAutomaticaPolicy::class)->evaluar($lead->fresh() ?: $lead, $parsed, null, 'generacion');
             $parsed['decision_agenda'] = $decision;
-            // También el camino automático difiere los efectos hasta el servicio de envío:
-            // disponibilidad y permisos se releen bajo los locks existentes, sin promesas huérfanas.
-            return $this->create_pending_agendamiento_message($lead, $parsed, $is_followup, $calendar_snapshot, ! $decision['permitido']);
+
+            /* 🔴 Ronda 5 (30/11/2026, simulación con la configuración de PRODUCCIÓN: la clave vale '1'): con el envío sin aprobación
+             * prendido la política NUNCA retiene el mensaje. Si no permite la agenda, se descarta la ACCIÓN (agendar_demo/cancelar_demo:
+             * no se reserva nada, y el texto no confirma un horario) y el paquete sigue por el camino común de abajo, que aplica sus
+             * acciones en el momento (escalada, tarea, estado) y deja salir el mensaje solo. Con la política permitiendo, o con el
+             * interruptor apagado (camino de vuelta), todo sigue como estaba. */
+            if (! $decision['permitido'] && LeadEnvioSinAprobacion::activo()) {
+                LeadEnvioSinAprobacion::avisar_a_juan_de_la_agenda($lead, $parsed);
+                $parsed = LeadEnvioSinAprobacion::sin_la_accion_de_agenda($parsed, (string) $lead->status);
+            } else {
+                // También el camino automático difiere los efectos hasta el servicio de envío:
+                // disponibilidad y permisos se releen bajo los locks existentes, sin promesas huérfanas.
+                return $this->create_pending_agendamiento_message($lead, $parsed, $is_followup, $calendar_snapshot, ! $decision['permitido']);
+            }
         }
         /*
          * GENERALIZACIÓN (prompt 319, 9/7/2026): hasta acá solo el tramo de agenda difería sus
@@ -6218,6 +6317,12 @@ TXT;
      */
     protected function requires_agendamiento_verification_gate(Lead $lead, array $parsed): bool
     {
+        /* 🔴 29/11/2026 (Lucas: «ningún mensaje a un lead debe requerir mi confirmación»): con el envío sin aprobación prendido,
+         * ni el tramo de agenda retiene. Con el interruptor apagado (camino de vuelta) todo sigue como estaba. */
+        if (LeadEnvioSinAprobacion::activo()) {
+            return false;
+        }
+
         /*
          * INTERRUPTOR GLOBAL (1/9/2026, decisión explícita de Lucas, viendo la consecuencia). Este
          * gate era, hasta hoy, independiente de cualquier flag: retenía el paquete por el solo
@@ -6305,6 +6410,14 @@ TXT;
      */
     protected function el_paquete_queda_retenido(Lead $lead, array $parsed): bool
     {
+        /* 🔴 29/11/2026 (Lucas: «ningún mensaje a un lead debe requerir mi confirmación»): ni el escudo del lead, ni las guardas de
+         * integridad, ni la derivación retienen el mensaje: sale solo. Las guardas siguen reescribiendo el texto a uno neutro y
+         * la derivación sigue avisando y creando la tarea; lo que ya no hacen es dejar al lead esperando. Con el interruptor
+         * apagado (camino de vuelta) todo sigue como estaba. */
+        if (LeadEnvioSinAprobacion::activo()) {
+            return false;
+        }
+
         return (bool) $lead->requiere_verificacion_mensajes
             || ! empty($parsed['requiere_verificacion'])
             || (! empty($parsed['requiere_intervencion_humana']) && ! empty($parsed['requiere_verificacion_pedida_por_claude']));
@@ -6484,7 +6597,10 @@ TXT;
         /* Embudo nuevo (E2 de embudo-whatsapp-precios): `implementacion_pedida` es la otra transición inmediata. El lead
          * quiere que se lo carguemos nosotros: pasa YA a ese estado, aunque el mensaje quede esperando aprobación, y se
          * crea la tarea del vendedor (una sola por lead). Sólo mueve desde los estados del embudo; no toca la demo. */
+        LeadTareaVendedorService::guardar_ficha($lead, $parsed);
         LeadFlujoEntradaService::aplicar_implementacion_pedida($lead, $estado);
+        /* Charla antes de la demo: el «sí» (`acepto_probar`) es la otra transición inmediata; el servidor la valida. */
+        LeadFlujoEntradaService::aplicar_acepto_probar($lead, $estado);
 
         $lead->save();
 
@@ -6638,7 +6754,11 @@ TXT;
             $lead = $lead->fresh() ?: $lead;
             $decision = app(AgendaDemoAutomaticaPolicy::class)->evaluar($lead, $parsed_efectivo, $message->fresh() ?: $message, 'aplicacion');
             if (! $decision['permitido']) {
-                throw new \InvalidArgumentException('Agenda retenida: ' . $decision['motivo']);
+                /* Ronda 5: sin aprobación la política no frena el mensaje. Lo único que no se aplica solo es la acción de agenda. */
+                if (! LeadEnvioSinAprobacion::activo()) {
+                    throw new \InvalidArgumentException('Agenda retenida: ' . $decision['motivo']);
+                }
+                unset($parsed_efectivo['agendar_demo'], $parsed_efectivo['cancelar_demo']);
             }
             unset($parsed_efectivo['forzar_slot'], $parsed_efectivo['correo_corregido_manualmente']);
             $parsed_efectivo['origen_agenda_automatico'] = true;
@@ -7100,6 +7220,9 @@ TXT;
             $pipeline_status       = LeadPipelineStatus::ensure_exists($estado);
             $suggested_lead_status = $estado !== $previous_status ? $estado : null;
         }
+        LeadTareaVendedorService::guardar_ficha($lead, $parsed); /* Ficha para Juan (U5): antes de crear la tarea, que la lleva. */
+        LeadFlujoEntradaService::aplicar_acepto_probar($lead, $estado); /* Charla: el «sí» pasa ya a `acepto_probar` (idempotente; camino sin retención). */
+        LeadFlujoEntradaService::aplicar_implementacion_pedida($lead, $estado); /* Idem para `implementacion_pedida` (camino sin retención; el sí ya lo validó el paquete). */
 
         /*
          * Flag para detectar si el agendar_demo que sigue es un reagendado (el lead ya tenía demo
@@ -8501,10 +8624,24 @@ TXT;
         $motivo_intervencion   = isset($parsed['motivo_intervencion']) ? trim((string) $parsed['motivo_intervencion']) : '';
 
         if ($requiere_intervencion) {
+            /* ¿Ya estaba escalado antes de este turno? Se lee ANTES de prender la marca: sin esto el aviso se repetiría en cada turno
+             * escalado (el agente ya no se apaga al escalar, 29/11/2026). */
+            /* Con motivo: la marca vieja (sin motivo, de hace meses) no cuenta como «ya escalado» (misma regla que la bandeja). */
+            $ya_estaba_escalado = (bool) $lead->requiere_intervencion_humana && $lead->intervencion_motivo !== null;
+            $motivo_anterior    = trim((string) $lead->intervencion_motivo);
+
             // Persistir la flag de intervención humana y desactivar respuesta automática de Claude.
             // Ambos campos se salvan en el único $lead->save() de más abajo.
             $lead->requiere_intervencion_humana = true;
-            $lead->claude_auto_reply            = false;
+            /* 🔴 29/11/2026 (Lucas, caso Omar): escalar un tema NO apaga al agente: sigue contestando el resto de la charla. Antes acá se
+             * ponía claude_auto_reply = false y el lead quedaba mudo (6 mensajes sin respuesta). El motivo queda en el lead para la
+             * bandeja (rojo y primero) y para el prompt del turno siguiente. */
+            /* Un turno escalado sin motivo no pisa el motivo que el lead ya tenía. */
+            $lead->intervencion_motivo          = mb_substr(
+                $motivo_intervencion !== '' ? $motivo_intervencion : ($ya_estaba_escalado && $motivo_anterior !== '' ? $motivo_anterior : 'Claude detectó que esta conversación requiere revisión humana.'),
+                0,
+                255
+            );
 
             /* 🔴 Misión martin-mensaje-puntos, ronda 3: el paquete retenido por no tener un mensaje utilizable ya creó su
              * tarea y avisó a las personas (notificaciones de la tarea) al GENERARSE, en
@@ -8518,21 +8655,24 @@ TXT;
                  * freno por horario ya no disponible (frenar_por_horario_no_disponible()): ese camino
                  * marca el lead igual que este, y sin tarea el único aviso sería un toast en el
                  * navegador del admin que apretó aprobar. Extraído sin cambiarle el comportamiento. */
-                $this->crear_tarea_de_intervencion_humana($lead, $motivo_intervencion);
+                $se_creo_la_tarea = $this->crear_tarea_de_intervencion_humana($lead, $motivo_intervencion, $ya_estaba_escalado);
 
                 /* Notificar por WhatsApp a los admins suscritos a escalaciones de lead.
                  * Se ejecuta en bloque separado para que un fallo en WhatsApp no afecte
-                 * el AdminTask ya creado ni el flujo principal del mensaje. */
+                 * el AdminTask ya creado ni el flujo principal del mensaje.
+                 * 🔴 Sólo si la tarea es NUEVA: un lead que sigue escalado con su tarea abierta no vuelve a mandar push ni WhatsApp
+                 * (el motivo nuevo ya se sumó a la tarea abierta). */
                 try {
                     /* Web Push primero: llega al teléfono con el admin cerrado y no gasta plantilla.
                      * El WhatsApp queda como red de seguridad, solo para los admins que no tienen
                      * ningún device registrado. Ver EscalationPushNotificationService. */
-                    $reparto_escalado = app(\App\Services\EscalationPushNotificationService::class)
-                        ->notificar_lead($lead, $motivo_intervencion);
+                    $reparto_escalado = $se_creo_la_tarea
+                        ? app(\App\Services\EscalationPushNotificationService::class)->notificar_lead($lead, $motivo_intervencion)
+                        : ['sin_device' => []];
 
-                    $escalation_service = new \App\Services\LeadEscalationWhatsappService(
-                        new \App\Services\WhatsappSendService()
-                    );
+                    /* Por el contenedor (resuelve el WhatsappSendService igual que el `new` de antes) para que los tests puedan espiar el envío. */
+                    $escalation_service = app(\App\Services\LeadEscalationWhatsappService::class);
+                    /* Lista vacía = nadie a quien avisar (notify() devuelve [] sin consultar): es el caso de la escalada repetida. */
                     $escalation_notified = $escalation_service->notify($lead, $motivo_intervencion, $reparto_escalado['sin_device']);
                     if (! empty($escalation_notified)) {
                         $admin_notifications_log[] = ['evento' => 'Escalación a humano requerida', 'admins' => $escalation_notified];
@@ -9109,6 +9249,7 @@ TXT;
                     . implode(', ', $faltantes_reenvio) . '.';
                 $lead->update([
                     'requiere_intervencion_humana' => true,
+                    'intervencion_motivo'          => mb_substr((string) $parsed['motivo_intervencion'], 0, 255),
                     'claude_auto_reply'            => false,
                 ]);
             }
@@ -11449,6 +11590,16 @@ BLOQUE_DEL_MANUAL;
                 $body = LeadWhatsAppPasteCleaner::clean_export_paste(LeadAtribucionService::contenido_para_agente($msg));
             }
             $historial .= "[{$fecha}] {$label}: {$body}\n";
+
+            /* Ronda 7 (Seba #2492): el agente tiene que ver que el lead mandó un archivo; sin esto pedía «mandámela» con el Excel ya
+               recibido. Una planilla ya quedó en manos del equipo (tarea para importarla). */
+            if ($sender === 'lead') {
+                foreach ($msg->attachments as $adjunto) {
+                    $nombre = trim((string) ($adjunto->display_filename !== null ? $adjunto->display_filename : 'archivo'));
+                    $es_planilla = preg_match('/\.(?:xlsx?|csv|ods)$/i', $nombre) === 1;
+                    $historial .= "[{$fecha}] NOTA DE SISTEMA: [El lead mandó un archivo: {$nombre}" . ($es_planilla ? ' — ya se le pasó al equipo' : '') . "]\n";
+                }
+            }
         }
 
         /* Los turnos de otros canales posteriores a todo el hilo del lead. */
@@ -11709,6 +11860,16 @@ TXT;
         $bloque_del_flujo = LeadFlujoEntradaService::bloque_para_el_agente($lead);
         $txt .= $bloque_del_flujo !== '' ? $bloque_del_flujo : LeadOfertaDePruebaService::bloque_para_el_agente($lead);
 
+        /* Tema ya derivado a una persona (U3): el agente no lo repite ni promete plazos, y sigue con el resto. */
+        /* Sólo con motivo: la marca vieja (de hace meses, sin motivo) no lleva el bloque; toda escalada nueva guarda su intervencion_motivo. */
+        if ((bool) $lead->requiere_intervencion_humana && $lead->intervencion_motivo !== null) {
+            $motivo_derivado = trim((string) $lead->intervencion_motivo) !== '' ? trim((string) $lead->intervencion_motivo) : 'revisión humana de la conversación';
+            $txt .= "\nTEMA DERIVADO A UNA PERSONA: " . $motivo_derivado . ". Ya le dijiste que lo consulta una persona del equipo; no lo repitas ni prometas plazos. Seguí contestando todo lo demás.\n";
+        }
+
+        /* Cliente que escribe a ventas (U7): no se le vende, se lo manda a Soporte. */
+        $txt .= LeadPideBajaDetector::bloque_de_cliente_para_el_agente($lead);
+
         $txt .= "\n¿Qué respuesta sugerís y en qué estado debería quedar el lead?";
 
         return $txt;
@@ -11761,6 +11922,13 @@ TXT;
             $pos = $start + 1;
         }
 
+        /* Ronda 5 (Rubén #2358): respuestas en markdown (```json … ```) o prosa con el objeto adentro y saltos de línea LITERALES
+         * dentro de las cadenas. `json_decode` las rechaza y el barrido de arriba sólo veía sub-objetos (la ficha para Juan), que
+         * tomaba por el paquete. Se suman los objetos balanceados del texto, ya reparados. */
+        foreach ($this->objetos_json_del_texto($raw) as $objeto) {
+            $candidates[] = $objeto;
+        }
+
         if (empty($candidates)) {
             throw new \RuntimeException('Claude no devolvió JSON válido: '.$raw);
         }
@@ -11782,6 +11950,178 @@ TXT;
         $elegido = $this->reparar_el_mensaje_marcador_de_lugar($elegido, $raw);
 
         return $this->separar_la_verificacion_pedida_por_claude($elegido);
+    }
+
+    /**
+     * Falla si el paquete leído no se puede usar: sin estado, o sin mensaje cuando no hay otra razón para que esté vacío.
+     *
+     * El mensaje vacío es legítimo con un pedido de disponibilidad (el sistema hace la segunda llamada), con una derivación a una
+     * persona y con una autorrespuesta de un comercio (no se contesta). Todo lo demás sin mensaje o sin estado es una respuesta
+     * inválida: el llamador la trata igual que a un JSON ilegible (un reintento).
+     *
+     * @param array<string, mixed> $parsed Paquete ya leído.
+     *
+     * @throws \RuntimeException Si falta el mensaje o el estado.
+     *
+     * @return void
+     */
+    protected function exigir_un_paquete_completo(array $parsed): void
+    {
+        if (! empty($parsed['es_autorrespuesta'])) {
+            return;
+        }
+
+        $mensaje = isset($parsed['mensaje_sugerido']) && is_string($parsed['mensaje_sugerido']) ? trim($parsed['mensaje_sugerido']) : '';
+        $estado  = isset($parsed['estado_sugerido']) && is_string($parsed['estado_sugerido']) ? trim($parsed['estado_sugerido']) : '';
+
+        $vacio_a_proposito = ! empty($parsed['solicita_disponibilidad']) || ! empty($parsed['requiere_intervencion_humana']);
+        if ($estado === '' || ($mensaje === '' && ! $vacio_a_proposito)) {
+            throw new \RuntimeException('Respuesta de Claude incompleta (mensaje o estado vacío).');
+        }
+    }
+
+    /**
+     * Los objetos JSON que hay en un texto (bloque ```json```, prosa con el objeto adentro), decodificados.
+     *
+     * Recorre el texto buscando cada `{` y su `}` balanceado (sin contar llaves dentro de cadenas). Si el fragmento no decodifica tal
+     * cual se le repara lo que suelen romper los modelos al escribir en markdown: saltos de línea o tabulaciones LITERALES dentro de
+     * una cadena y comas antes de `}` o `]`. Un fragmento que ni así decodifica se ignora (y se mira lo que tiene adentro).
+     *
+     * @param string $raw Texto crudo devuelto por la API.
+     *
+     * @return array<int, array<string, mixed>> Objetos hallados, en el orden del texto.
+     */
+    protected function objetos_json_del_texto(string $raw): array
+    {
+        $objetos = [];
+        $largo   = strlen($raw);
+        $i       = 0;
+
+        while ($i < $largo) {
+            if ($raw[$i] !== '{') {
+                $i++;
+                continue;
+            }
+
+            $fin = $this->cierre_del_objeto_json($raw, $i);
+            if ($fin === null) {
+                $i++;
+                continue;
+            }
+
+            $fragmento    = substr($raw, $i, $fin - $i + 1);
+            $decodificado = json_decode($fragmento, true);
+            if (! is_array($decodificado)) {
+                $decodificado = json_decode($this->reparar_json_de_markdown($fragmento), true);
+            }
+
+            if (is_array($decodificado)) {
+                $objetos[] = $decodificado;
+                $i         = $fin + 1;
+                continue;
+            }
+
+            $i++;
+        }
+
+        return $objetos;
+    }
+
+    /**
+     * Posición de la llave que cierra el objeto abierto en `$inicio`, sin contar las llaves que están dentro de cadenas.
+     *
+     * @param string $texto  Texto completo.
+     * @param int    $inicio Posición de la `{` que abre el objeto.
+     *
+     * @return int|null Posición de la `}` o null si el objeto no cierra.
+     */
+    private function cierre_del_objeto_json(string $texto, int $inicio): ?int
+    {
+        $largo     = strlen($texto);
+        $nivel     = 0;
+        $en_cadena = false;
+        $escapado  = false;
+
+        for ($i = $inicio; $i < $largo; $i++) {
+            $caracter = $texto[$i];
+
+            if ($en_cadena) {
+                if ($escapado) {
+                    $escapado = false;
+                } elseif ($caracter === '\\') {
+                    $escapado = true;
+                } elseif ($caracter === '"') {
+                    $en_cadena = false;
+                }
+                continue;
+            }
+
+            if ($caracter === '"') {
+                $en_cadena = true;
+            } elseif ($caracter === '{') {
+                $nivel++;
+            } elseif ($caracter === '}') {
+                $nivel--;
+                if ($nivel === 0) {
+                    return $i;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Repara el JSON escrito a mano por un modelo: escapa los saltos de línea y tabulaciones literales dentro de cadenas y saca las
+     * comas que quedan antes de `}` o `]`.
+     *
+     * @param string $json Fragmento que `json_decode` rechazó.
+     *
+     * @return string El fragmento reparado (puede seguir sin ser JSON válido).
+     */
+    private function reparar_json_de_markdown(string $json): string
+    {
+        $largo     = strlen($json);
+        $salida    = '';
+        $en_cadena = false;
+        $escapado  = false;
+
+        for ($i = 0; $i < $largo; $i++) {
+            $caracter = $json[$i];
+
+            if ($en_cadena) {
+                if ($escapado) {
+                    $escapado = false;
+                    $salida  .= $caracter;
+                } elseif ($caracter === '\\') {
+                    $escapado = true;
+                    $salida  .= $caracter;
+                } elseif ($caracter === '"') {
+                    $en_cadena = false;
+                    $salida   .= $caracter;
+                } elseif ($caracter === "\n") {
+                    $salida .= '\\n';
+                } elseif ($caracter === "\r") {
+                    $salida .= '\\r';
+                } elseif ($caracter === "\t") {
+                    $salida .= '\\t';
+                } else {
+                    $salida .= $caracter;
+                }
+                continue;
+            }
+
+            if ($caracter === '"') {
+                $en_cadena = true;
+            } elseif ($caracter === ',' && preg_match('/\G\s*[}\]]/', $json, $coincidencia, 0, $i + 1) === 1) {
+                /* Coma antes de un cierre: se la saca. */
+                continue;
+            }
+
+            $salida .= $caracter;
+        }
+
+        return $salida;
     }
 
     /**

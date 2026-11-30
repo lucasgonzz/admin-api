@@ -137,6 +137,8 @@ class Client extends Model
         'implementacion_articulos_ok_at'     => 'datetime',
         'prueba_pausada_at'                  => 'datetime',
         'prueba_reanudada_at'                => 'datetime',
+        /* Cuándo la prueba gastó su Excel de artículos gratis (misión simulacion-embudo-perfiles, U8b). */
+        'prueba_excel_gratis_at'             => 'datetime',
     ];
 
     /**

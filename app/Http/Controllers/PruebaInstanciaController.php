@@ -149,13 +149,53 @@ class PruebaInstanciaController extends Controller
         return $this->cambiar_dias($request, $client, $ciclo, $lead);
     }
 
+    /**
+     * Cambia la duración de la prueba de un cliente (panel y API de Claude comparten este método: no hay dos formas de cambiarla).
+     *
+     * El pedido trae `trial_days` (1..máx) o, desde la misión simulacion-embudo-perfiles (U10), `vence_el` (AAAA-MM-DD, hora de
+     * Argentina): los días son los que hay desde el DÍA del alta del cliente hasta esa fecha. Con las dos claves a la vez es un 422
+     * (no se adivina cuál manda). Después sigue el mismo camino de siempre ({@see PruebaCicloService::cambiar_dias()}: escribe
+     * `trial_days`/`trial_ends_at`, reactiva una prueba vencida con fecha futura, despierta la instancia y avisa al ERP por C3).
+     *
+     * @param Request            $request Cuerpo con `trial_days` o `vence_el`.
+     * @param Client             $client  Cliente en prueba.
+     * @param PruebaCicloService $ciclo   Servicio del ciclo de la prueba.
+     * @param Lead|null          $lead    Lead desde el que se pidió (para el JSON de vuelta).
+     *
+     * @return JsonResponse La prueba con `c3` (200) o el error de validación (422).
+     */
     private function cambiar_dias(Request $request, Client $client, PruebaCicloService $ciclo, ?Lead $lead = null): JsonResponse
     {
         $dias = $request->input('trial_days');
+
+        /* `vence_el`: la fecha de fin como día calendario (Argentina). Se convierte en los días que hay desde el alta. */
+        $vence_el = $request->input('vence_el');
+        if ($vence_el !== null && $vence_el !== '') {
+            if ($dias !== null && $dias !== '') {
+                return response()->json([
+                    'message' => 'Mandá trial_days o vence_el, no los dos.',
+                    'errors'  => ['vence_el' => ['Mandá trial_days o vence_el, no los dos.']],
+                ], 422);
+            }
+
+            $fecha_de_fin = is_string($vence_el) && preg_match('/^\d{4}-\d{2}-\d{2}$/', trim($vence_el)) === 1
+                ? \Carbon\Carbon::createFromFormat('!Y-m-d', trim($vence_el), 'America/Argentina/Buenos_Aires')
+                : false;
+            if ($fecha_de_fin === false || $fecha_de_fin->format('Y-m-d') !== trim((string) $vence_el)) {
+                return response()->json([
+                    'message' => 'vence_el tiene que ser una fecha AAAA-MM-DD.',
+                    'errors'  => ['vence_el' => ['vence_el tiene que ser una fecha AAAA-MM-DD.']],
+                ], 422);
+            }
+
+            $dia_del_alta = ($client->created_at ? $client->created_at->copy() : \Carbon\Carbon::now())->setTimezone('America/Argentina/Buenos_Aires')->startOfDay();
+            $dias         = $dia_del_alta->diffInDays($fecha_de_fin, false);
+        }
+
         if (! is_numeric($dias) || (int) $dias < 1 || (int) $dias > PruebaSettings::MAX_DIAS) {
             return response()->json([
                 'message' => 'Los días de prueba van de 1 a ' . PruebaSettings::MAX_DIAS . '.',
-                'errors'  => ['trial_days' => ['Los días de prueba van de 1 a ' . PruebaSettings::MAX_DIAS . '.']],
+                'errors'  => [($vence_el !== null && $vence_el !== '' ? 'vence_el' : 'trial_days') => ['Los días de prueba van de 1 a ' . PruebaSettings::MAX_DIAS . '.']],
             ], 422);
         }
 

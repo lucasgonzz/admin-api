@@ -41,16 +41,16 @@ class CuotaMensualPorOperacionesTest extends BaseDeCobranzas
         $this->assertEqualsWithDelta(22800.0, $cuota['importe_excedentes'], 0.001);
         $this->assertEqualsWithDelta(78700.0, $cuota['total'], 0.001);
 
-        // Intermedio con 300 operaciones y un usuario extra: 85.400 + 50 × 570 + 30.400.
+        // Intermedio con 300 operaciones y un usuario extra: 85.400 + 50 × 570 + 19.000.
         $cuota = ContractPreciosService::cuota_mensual('intermedio', 300, 1);
         $this->assertSame(50, $cuota['excedentes']);
         $this->assertEqualsWithDelta(28500.0, $cuota['importe_excedentes'], 0.001);
-        $this->assertEqualsWithDelta(30400.0, $cuota['importe_usuarios'], 0.001);
-        $this->assertEqualsWithDelta(144300.0, $cuota['total'], 0.001);
+        $this->assertEqualsWithDelta(19000.0, $cuota['importe_usuarios'], 0.001);
+        $this->assertEqualsWithDelta(132900.0, $cuota['total'], 0.001);
 
         // Empresa pasado de 3.000: 500 × 76.
         $cuota = ContractPreciosService::cuota_mensual('empresa', 3500);
-        $this->assertEqualsWithDelta(301000.0, $cuota['total'], 0.001);
+        $this->assertEqualsWithDelta(220700.0, $cuota['total'], 0.001);
 
         // A medida: importe pactado, sin excedentes aunque haya muchas operaciones.
         $cuota = ContractPreciosService::cuota_mensual('a_medida', 5000, 0, 400000.0);
@@ -70,7 +70,7 @@ class CuotaMensualPorOperacionesTest extends BaseDeCobranzas
             $this->assertSame($plan, ContractPreciosService::plan_por_operaciones($operaciones), "Con $operaciones operaciones");
         }
         $this->assertEqualsWithDelta(27950.0, ContractPreciosService::abono_con_descuento_inicial(55900), 0.001);
-        $this->assertEqualsWithDelta(131500.0, ContractPreciosService::abono_con_descuento_inicial(263000), 0.001);
+        $this->assertEqualsWithDelta(91350.0, ContractPreciosService::abono_con_descuento_inicial(182700), 0.001);
     }
 
     public function test_traer_del_cliente_devuelve_las_operaciones_y_la_cuota_del_plan_del_contrato_sin_guardar_nada(): void
@@ -99,11 +99,49 @@ class CuotaMensualPorOperacionesTest extends BaseDeCobranzas
         $this->assertSame('intermedio', $response->json('cuota_sugerida.plan'));
         $this->assertTrue($response->json('cuota_sugerida.plan_del_contrato'));
         $this->assertSame(50, $response->json('cuota_sugerida.excedentes'));
-        $this->assertEqualsWithDelta(144300.0, $response->json('cuota_sugerida.total'), 0.001);
+        $this->assertEqualsWithDelta(132900.0, $response->json('cuota_sugerida.total'), 0.001);
 
         $client->refresh();
         $this->assertEqualsWithDelta(12000.0, (float) $client->total_mensualidad, 0.001, 'La cuota sugerida no se guarda.');
         $this->assertSame(2, (int) $client->cantidad_empleados, 'Traer no persiste: lo confirma Lucas con Guardar.');
+    }
+
+    /**
+     * Hallazgo del revisor (ronda 2, 29/11/2026): la cuota sugerida de un contrato firmado usa el
+     * precio de usuario extra DEL CONTRATO, no la constante vigente; sin precio en el contrato, la constante.
+     */
+    public function test_la_cuota_sugerida_usa_el_precio_de_usuario_extra_del_contrato_y_sin_precio_cae_a_la_lista(): void
+    {
+        $this->admin_logueado();
+        $respuesta_http = [
+            '*/api/admin-sync/mensualidad-info*' => Http::response([
+                'conteos'         => ['empleados' => 3, 'ecommerce' => 0, 'mercado_libre' => 0, 'tienda_nube' => 0],
+                'operaciones_mes' => ['mes' => '2026-09', 'ventas' => 100, 'compras' => 0, 'gastos' => 0, 'total' => 100],
+            ], 200),
+        ];
+
+        // Contrato firmado con usuario extra a 30.400: no baja a la lista de 19.000.
+        $con_precio = $this->cliente_con_api([
+            'contract_plan_gestion'          => 'intermedio',
+            'contract_usuarios_extra'        => 1,
+            'contract_precio_usuario_extra'  => '30400',
+        ]);
+        $this->fakear_http($respuesta_http);
+        $response = $this->postJson('/api/admin/client/' . $con_precio->id . '/mensualidad/traer-del-cliente');
+        $response->assertStatus(200);
+        $this->assertEqualsWithDelta(30400.0, $response->json('cuota_sugerida.importe_usuarios'), 0.001);
+        $this->assertEqualsWithDelta(30400.0, $response->json('cuota_sugerida.precio_usuario_extra'), 0.001);
+
+        // Contrato sin precio de usuario extra: cae a la lista vigente.
+        $sin_precio = $this->cliente_con_api([
+            'contract_plan_gestion'         => 'intermedio',
+            'contract_usuarios_extra'       => 1,
+            'contract_precio_usuario_extra' => null,
+        ]);
+        $this->fakear_http($respuesta_http);
+        $response = $this->postJson('/api/admin/client/' . $sin_precio->id . '/mensualidad/traer-del-cliente');
+        $response->assertStatus(200);
+        $this->assertEqualsWithDelta(19000.0, $response->json('cuota_sugerida.importe_usuarios'), 0.001);
     }
 
     public function test_sin_operaciones_mes_el_boton_sigue_andando_y_la_cuota_es_null(): void

@@ -60,22 +60,22 @@ class PreciosVigentesSettingsTest extends TestCase
                 'planes' => [
                     ['clave' => 'inicial', 'nombre' => 'Inicial', 'desde' => 0, 'hasta' => 200, 'usuarios' => 1, 'abono' => 55900, 'excedente' => 760],
                     ['clave' => 'intermedio', 'nombre' => 'Intermedio', 'desde' => 201, 'hasta' => 600, 'usuarios' => 2, 'abono' => 85400, 'excedente' => 570],
-                    ['clave' => 'empresa', 'nombre' => 'Empresa', 'desde' => 601, 'hasta' => null, 'usuarios' => 3, 'abono' => 263000, 'excedente' => null],
+                    ['clave' => 'empresa', 'nombre' => 'Empresa', 'desde' => 601, 'hasta' => null, 'usuarios' => 3, 'abono' => 182700, 'excedente' => null],
                 ],
-                'usuario_extra'        => 30400,
+                'usuario_extra'        => 19000,
                 'descuento_bienvenida' => ['porcentaje' => 50, 'meses' => 3],
             ],
-            'tienda'  => ['mensualidad' => 44900],
+            'tienda'  => ['mensualidad' => 24900],
             'agentes' => [
                 'incluye'                  => 'Agente de WhatsApp con la migración o configuración inicial del número',
                 'uso_de_tokens'            => 'Hacerle preguntas y pedirle cosas a los agentes, y generar imágenes para el negocio',
                 'cotizacion_usd'           => ['valor' => 1675, 'referencia' => 'Dólar blue, venta', 'fecha' => '2026-11-20'],
-                'ganancia_por_paquete'     => 30000,
+                'ganancia_porcentaje'      => 20,
                 'aviso_consumo_porcentaje' => 80,
                 'paquetes'                 => [
-                    ['clave' => 'inicial', 'nombre' => 'Inicial', 'tokens_usd' => 10, 'mensualidad' => 46750],
-                    ['clave' => 'pro', 'nombre' => 'Pro', 'tokens_usd' => 30, 'mensualidad' => 80250],
-                    ['clave' => 'max', 'nombre' => 'Max', 'tokens_usd' => 70, 'mensualidad' => 147250],
+                    ['clave' => 'inicial', 'nombre' => 'Inicial', 'tokens_usd' => 10, 'mensualidad' => 20100],
+                    ['clave' => 'pro', 'nombre' => 'Pro', 'tokens_usd' => 30, 'mensualidad' => 60300],
+                    ['clave' => 'max', 'nombre' => 'Max', 'tokens_usd' => 70, 'mensualidad' => 140700],
                 ],
             ],
             'implementaciones' => [
@@ -163,13 +163,13 @@ class PreciosVigentesSettingsTest extends TestCase
         $this->assertSame(760, $planes[0]['excedente']);
         $this->assertNull($planes[2]['hasta'], 'Empresa es ilimitado: su `hasta` es null.');
         $this->assertNull($planes[2]['excedente'], 'Empresa no tiene excedente.');
-        $this->assertSame(30400, $contrato['gestion']['usuario_extra']);
+        $this->assertSame(19000, $contrato['gestion']['usuario_extra']);
         $this->assertSame(['porcentaje' => 50, 'meses' => 3], $contrato['gestion']['descuento_bienvenida']);
-        $this->assertSame(44900, $contrato['tienda']['mensualidad']);
+        $this->assertSame(24900, $contrato['tienda']['mensualidad']);
         $this->assertSame(2, $contrato['version']);
         $this->assertArrayNotHasKey('lite', $contrato['agentes']);
         $this->assertArrayNotHasKey('full', $contrato['agentes']);
-        $this->assertSame(46750, $contrato['agentes']['paquetes'][0]['mensualidad']);
+        $this->assertSame(20100, $contrato['agentes']['paquetes'][0]['mensualidad']);
         $this->assertCount(3, $contrato['implementaciones']['items']);
         $this->assertCount(4, $contrato['costos_meta']['tarifas']);
         $this->assertSame(1000, $contrato['costos_meta']['mensajes_libres_gratis_por_mes']);

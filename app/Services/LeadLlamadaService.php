@@ -166,7 +166,7 @@ class LeadLlamadaService
                 }
             }
 
-            $this->cerrar_las_tareas_del_embudo($lead, $hecha_por);
+            $this->cerrar_las_tareas_del_embudo($lead, $hecha_por, $llamada->created_at);
 
             /* Compromisos (misión leads-referidos-compromisos, E2): la fecha de la llamada pasa a ser el próximo contacto acordado. */
             $this->actualizar_el_compromiso($lead->fresh(), $llamada, $limpios, $hecha_por);
@@ -619,7 +619,23 @@ class LeadLlamadaService
                 return $this->colocar($tarjeta, TableroDeJuanService::ETAPA_VOLVER_A_LLAMAR, $datos['proxima_llamada_at'], 'Volver a llamar', [], $hecha_por);
 
             case LeadLlamada::RESULTADO_SIGUE_SOLO:
-                return $this->colocar($tarjeta, TableroDeJuanService::ETAPA_EN_PRUEBA_SOLA, $this->dia_cinco_de_la_prueba($lead, $ahora), 'Llamada 2 (día 5)', [], $hecha_por);
+                /* Simulación del embudo, U9 (caso Diego): la fecha que cargó Juan manda sobre el «día 5» de la prueba. */
+                $fecha_de_juan = $datos['proxima_llamada_at'] !== null && $datos['proxima_llamada_at']->gt($ahora) ? $datos['proxima_llamada_at'] : null;
+
+                /* «En prueba por su cuenta» es sólo para quien TIENE una prueba. Sin ella (el lead dijo que la prueba solo pero todavía
+                   no la creó) la tarjeta vuelve a «Volver a llamar» con la etiqueta que lo dice. */
+                if (! $this->tiene_prueba_en_curso($lead)) {
+                    return $this->colocar($tarjeta, TableroDeJuanService::ETAPA_VOLVER_A_LLAMAR, $fecha_de_juan !== null ? $fecha_de_juan : $this->dia_cinco_de_la_prueba($lead, $ahora), 'Sigue solo: todavía no creó su prueba', [], $hecha_por);
+                }
+
+                return $this->colocar(
+                    $tarjeta,
+                    TableroDeJuanService::ETAPA_EN_PRUEBA_SOLA,
+                    $fecha_de_juan !== null ? $fecha_de_juan : $this->dia_cinco_de_la_prueba($lead, $ahora),
+                    $fecha_de_juan !== null ? 'Llamada 2' : 'Llamada 2 (día 5)',
+                    [],
+                    $hecha_por
+                );
 
             case LeadLlamada::RESULTADO_IMPLEMENTACION_ACORDADA:
                 $fecha = $datos['proxima_llamada_at'] !== null ? $datos['proxima_llamada_at'] : $ahora->copy()->addDays(2)->setTime(10, 0, 0);
@@ -691,6 +707,25 @@ class LeadLlamadaService
         $resultado = $this->oportunidades->mover($tarjeta, array_merge($proxima, $extra, ['stage_id' => (int) $etapa->id]), $admin_id);
 
         return $resultado[0];
+    }
+
+    /**
+     * ¿El lead tiene una prueba en curso? Su cliente existe y está en `prueba` o `prueba_vencida`. Es lo que decide si «sigue solo» lo
+     * deja en «En prueba por su cuenta» (U9).
+     *
+     * @param Lead $lead
+     *
+     * @return bool
+     */
+    private function tiene_prueba_en_curso(Lead $lead): bool
+    {
+        if ($lead->promoted_client_id === null) {
+            return false;
+        }
+
+        $cliente = \App\Models\Client::query()->find((int) $lead->promoted_client_id);
+
+        return $cliente !== null && in_array((string) $cliente->estado, \App\Services\Prueba\PruebaCicloService::ESTADOS_EN_PRUEBA, true);
     }
 
     /**
@@ -802,17 +837,31 @@ class LeadLlamadaService
     /**
      * Cierra las tareas abiertas del embudo del lead (`created_via` que empieza con `embudo_`). No toca ninguna otra tarea.
      *
-     * @param Lead $lead
-     * @param int  $admin_id Quién las cierra (el que hizo la llamada).
+     * @param Lead   $lead
+     * @param int    $admin_id Quién las cierra (el que hizo la llamada).
+     * @param mixed  $desde    Momento en que se creó el registro de ESTA llamada: sólo se adoptan las tareas cerradas solas desde entonces
+     *                         (por su cambio de estado, en el mismo registro), no una «Cerrada sola» vieja de otro momento.
      *
      * @return void
      */
-    private function cerrar_las_tareas_del_embudo(Lead $lead, int $admin_id)
+    private function cerrar_las_tareas_del_embudo(Lead $lead, int $admin_id, $desde)
     {
         AdminTask::query()
             ->where('lead_id', (int) $lead->id)
             ->where('created_via', 'like', 'embudo\\_%')
-            ->where('is_done', false)
+            ->where(function ($pendiente) use ($desde) {
+                /* Abiertas, o cerradas SOLAS un instante antes por el cambio de estado del mismo registro de la llamada (U5 de
+                   simulacion-embudo-perfiles): la llamada se queda con el crédito de haberlas cerrado. */
+                $pendiente->where('is_done', false)
+                    ->orWhere(function ($cerrada_sola) use ($desde) {
+                        $cerrada_sola->where('is_done', true)
+                            ->where('done_at', '>=', $desde)
+                            ->where(function ($sin_autor) {
+                                $sin_autor->whereNull('done_by_admin_id')->orWhere('done_by_admin_id', 0);
+                            })
+                            ->where('content', 'like', '%Cerrada sola: el lead pasó a%');
+                    });
+            })
             ->update(['is_done' => true, 'done_at' => AppTime::now(), 'done_by_admin_id' => $admin_id]);
     }
 

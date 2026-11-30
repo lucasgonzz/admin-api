@@ -309,12 +309,20 @@ class ClientMensualidadSyncService
             $abono_pactado = ClientContratoService::monto_desde_texto($pactado);
         }
 
+        // Precio del usuario extra del contrato firmado; vacío/null = el de lista vigente.
+        $precio_usuario_extra = null;
+        $texto_precio_extra = $client->contract_precio_usuario_extra;
+        if ($texto_precio_extra !== null && trim((string) $texto_precio_extra) !== '') {
+            $precio_usuario_extra = ClientContratoService::monto_desde_texto($texto_precio_extra);
+        }
+
         $cuota = ContractPreciosService::cuota_mensual(
             $plan,
             (int) $operaciones_mes['total'],
             (int) ($client->contract_usuarios_extra ?? 0),
             $abono_pactado,
-            $con_foto ? $foto : null
+            $con_foto ? $foto : null,
+            $precio_usuario_extra
         );
         $cuota['plan_del_contrato'] = $plan_del_contrato;
         $cuota['mes'] = $operaciones_mes['mes'];

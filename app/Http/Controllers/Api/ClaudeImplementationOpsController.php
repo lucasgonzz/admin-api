@@ -165,11 +165,30 @@ class ClaudeImplementationOpsController extends Controller
     const INCLUDES_DEL_ESTADO = ['contacto', 'formulario', 'logs'];
 
     /**
+     * Hitos de mail que NO aplican en el modo acompañamiento: anuncian una instalación que acá no existe.
+     *
+     * @var array<int, string>
+     */
+    const HITOS_QUE_NO_APLICAN_EN_ACOMPANAMIENTO = ['instalando', 'instalado'];
+
+    /**
      * Lista blanca del alta (`POST claude/implementations`). Cualquier otra clave es 422 y no se
      * escribe nada: un parámetro que el endpoint no entiende (un `force`, un `automation_mode`, un
-     * `phone`) suele ser alguien esperando que haga algo que no hace.
+     * `phone`) suele ser alguien esperando que haga algo que no hace. Los parámetros del modo acompañamiento viven en
+     * `PARAMETROS_DEL_ALTA_EN_ACOMPANAMIENTO` y se suman a esta lista al validar (ver `store_json`).
+     *
+     * @var array<int, string>
      */
     const PARAMETROS_DEL_ALTA = ['lead_id', 'client_id', 'subdominio', 'dry_run', 'confirm_nombre'];
+
+    /**
+     * Parámetros del alta que sólo aplican al modo acompañamiento (misión acompanamiento-impl-sistema-vivo). Van aparte de
+     * `PARAMETROS_DEL_ALTA` para no cambiar la lista que el catálogo y el 422 de "parámetro desconocido" ya publican; la lista
+     * blanca real del alta es la suma de las dos.
+     *
+     * @var array<int, string>
+     */
+    const PARAMETROS_DEL_ALTA_EN_ACOMPANAMIENTO = ['modo', 'confirm_acompanamiento'];
 
     /**
      * El subdominio de las URLs de un cliente nuevo: de 1 a 20 caracteres de `[a-z0-9-]`, empezando por
@@ -581,6 +600,8 @@ class ClaudeImplementationOpsController extends Controller
             'current_stage'          => (int) $implementation->current_stage,
             'status'                 => (string) $implementation->status,
             'automation_mode'        => (string) $implementation->automation_mode,
+            // Modo de la implementación (aditivo): `acompanamiento` (sobre un sistema vivo, sin etapa 2) o `estandar`.
+            'modo'                   => $implementation->es_acompanamiento() ? Implementation::MODO_ACOMPANAMIENTO : 'estandar',
             'started_at'             => $this->instante($implementation->started_at),
             'completed_at'           => $this->instante($implementation->completed_at),
             'form_submitted_at'      => $this->instante($implementation->form_submitted_at),
@@ -720,7 +741,7 @@ class ClaudeImplementationOpsController extends Controller
                 ];
             }
 
-            $bloque[] = [
+            $fila_de_la_etapa = [
                 'numero'       => $numero,
                 'nombre'       => $nombres[$numero],
                 'estado'       => $etapa === null ? 'pending' : (string) $etapa->status,
@@ -728,6 +749,13 @@ class ClaudeImplementationOpsController extends Controller
                 'completed_at' => $etapa === null ? null : $this->instante($etapa->completed_at),
                 'acciones'     => $acciones,
             ];
+
+            // Aditivo: sólo la etapa omitida por el modo acompañamiento trae `omitida_por`.
+            if ($implementation->etapa_omitida($numero)) {
+                $fila_de_la_etapa['omitida_por'] = Implementation::MODO_ACOMPANAMIENTO;
+            }
+
+            $bloque[] = $fila_de_la_etapa;
         }
 
         return $bloque;
@@ -1186,7 +1214,12 @@ class ClaudeImplementationOpsController extends Controller
     public function store_json(Request $request)
     {
         /* --- Freno 1: lista blanca. --- */
-        $rechazo = $this->rechazar_parametros_de_mas($request, self::PARAMETROS_DEL_ALTA, 'POST claude/implementations');
+        // La lista blanca real es la del alta más los dos parámetros del modo acompañamiento; si sobra alguna otra clave, el 422 sigue
+        // publicando la lista de siempre (`PARAMETROS_DEL_ALTA`), la misma que declara el catálogo.
+        $claves_de_mas = array_diff(array_keys($request->all()), self::PARAMETROS_DEL_ALTA, self::PARAMETROS_DEL_ALTA_EN_ACOMPANAMIENTO);
+        $rechazo       = count($claves_de_mas) > 0
+            ? $this->rechazar_parametros_de_mas($request, self::PARAMETROS_DEL_ALTA, 'POST claude/implementations')
+            : null;
         if ($rechazo !== null) {
             return $rechazo;
         }
@@ -1198,10 +1231,16 @@ class ClaudeImplementationOpsController extends Controller
             'subdominio'     => 'nullable|string|regex:' . self::PATRON_DE_SUBDOMINIO,
             'dry_run'        => 'nullable|boolean',
             'confirm_nombre' => 'required_if:dry_run,false|nullable|string|max:190',
+            // Modo del alta: ausente o `estandar` = el alta de siempre; `acompanamiento` = sobre un sistema vivo.
+            'modo'                   => 'nullable|in:estandar,acompanamiento',
+            'confirm_acompanamiento' => 'nullable|boolean',
         ]);
         if ($invalido !== null) {
             return $invalido;
         }
+
+        // true = el alta pedida es en modo ACOMPAÑAMIENTO (sobre un sistema que ya está vivo, sin instalar).
+        $acompanamiento = (string) $request->input('modo') === Implementation::MODO_ACOMPANAMIENTO;
 
         $lead_id   = $this->entero_o_null($request->input('lead_id'));
         $client_id = $this->entero_o_null($request->input('client_id'));
@@ -1264,7 +1303,13 @@ class ClaudeImplementationOpsController extends Controller
         $subdominio = ['pedido' => $subdominio_pedido, 'sugerido' => null, 'valido' => null, 'motivo' => 'No aplica: el cliente ya existe y sus URLs ya están definidas.'];
         $efectivo   = null;
 
-        if ($promover) {
+        if ($promover && $acompanamiento) {
+            /* 🔴 El acompañamiento no promueve: promover un lead implica instalar el sistema, que es justo lo que el
+               modo no hace. Se promueve por el alta estándar y recién después, si hiciera falta, se acompaña. */
+            $bloqueos[] = 'El modo acompañamiento no promueve leads: el lead no está promovido a ningún cliente y promover implica '
+                . 'instalar un sistema nuevo. Promové el lead con el alta estándar (sin `modo`) o mandá el client_id de un cliente que '
+                . 'ya tenga su sistema andando.';
+        } elseif ($promover) {
             $creador = $this->resolver_creador();
             if ($creador === null) {
                 $bloqueos[] = 'No hay ningún admin que figure como creador de las tareas de la promoción '
@@ -1294,16 +1339,27 @@ class ClaudeImplementationOpsController extends Controller
                configurar y cerrar etapas sobre datos de producción. Vale para `client_id` y para un lead ya
                promovido a ese cliente. */
             $vivo = $this->sistema_vivo($client);
-            if ($vivo['vivo']) {
+            if ($acompanamiento) {
+                /* 🔴 El modo EXIGE un sistema vivo (lo inverso del alta estándar): así no sirve de atajo para saltear la
+                   instalación de un cliente nuevo. El sistema vivo pasa a ser el MOTIVO del modo y se cita en un aviso. */
+                if ($vivo['vivo']) {
+                    $avisos[] = 'Se acompaña un sistema que ya opera (' . implode(' ', $vivo['motivos']) . '): la etapa 2 (instalación y '
+                        . 'user setup) se omite y install / user-setup quedan bloqueados.';
+                } else {
+                    $bloqueos[] = 'El cliente no tiene un sistema vivo: no hay sistema que acompañar. Usá el alta estándar (sin `modo`) '
+                        . 'para instalarlo.';
+                }
+            } elseif ($vivo['vivo']) {
                 $bloqueos[] = 'El cliente ya tiene un sistema en producción (' . implode(' ', $vivo['motivos']) . '): no se arranca una implementación '
-                    . 'sobre un negocio que opera.';
+                    . 'sobre un negocio que opera. Si lo que se busca es acompañarlo sin reinstalar, pedí el alta con `modo: "acompanamiento"` '
+                    . '(y `confirm_acompanamiento: true` en el real).';
             }
 
             if (trim((string) $client->telefono_personal()) === '') {
                 $avisos[] = 'El cliente no tiene teléfono cargado: no se le va a poder escribir por WhatsApp.';
             }
 
-            if (! ClientApi::where('client_id', $client->id)->exists()) {
+            if (! $acompanamiento && ! ClientApi::where('client_id', $client->id)->exists()) {
                 $avisos[] = 'El cliente no tiene ninguna ClientApi: la instalación no va a poder correr hasta que tenga las dos '
                     . '(<sub> y <sub>2).';
             }
@@ -1321,13 +1377,18 @@ class ClaudeImplementationOpsController extends Controller
         }
 
         $version = Version::where('status', 'published')->orderByDesc('id')->first();
-        if ($version === null) {
+        if ($version === null && ! $acompanamiento) {
             $avisos[] = 'No hay ninguna versión publicada: el alta puede hacerse pero la instalación no va a poder correr.';
         }
 
         /* --- Freno 6: simulación por defecto. --- */
         if ($dry_run) {
-            return response()->json([
+            return response()->json(array_merge($acompanamiento ? [
+                // Lo propio del modo acompañamiento (aditivo: el alta estándar no trae estas claves).
+                'modo'             => Implementation::MODO_ACOMPANAMIENTO,
+                'etapas_omitidas'  => Implementation::ETAPAS_OMITIDAS_EN_ACOMPANAMIENTO,
+                'nunca_se_ejecuta' => ['install', 'user-setup (migrate:fresh)'],
+            ] : [], [
                 'dry_run'              => true,
                 'accion'               => $promover ? 'promover_y_empezar' : 'empezar',
                 'listo'                => count($bloqueos) === 0,
@@ -1358,8 +1419,10 @@ class ClaudeImplementationOpsController extends Controller
                 'form_url_configurada' => $url_del_formulario !== '',
                 'bloqueos'             => $bloqueos,
                 'avisos'               => $avisos,
-                'nota'                 => 'Simulacro: no se creó nada. Repetí con dry_run=false y confirm_nombre (el nombre del negocio) para dar el alta.',
-            ], 200);
+                'nota'                 => $acompanamiento
+                    ? 'Simulacro: no se creó nada. Repetí con dry_run=false, confirm_nombre (el nombre del negocio) y confirm_acompanamiento=true para dar el alta en acompañamiento.'
+                    : 'Simulacro: no se creó nada. Repetí con dry_run=false y confirm_nombre (el nombre del negocio) para dar el alta.',
+            ]), 200);
         }
 
         /* --- Freno 7: confirmación por nombre. --- */
@@ -1372,6 +1435,15 @@ class ClaudeImplementationOpsController extends Controller
             return $rechazo;
         }
 
+        /* --- Freno 8: el acompañamiento se confirma aparte (sólo en el real). --- */
+        if ($acompanamiento && $this->booleano_o_null($request, 'confirm_acompanamiento') !== true) {
+            return $this->error_422(
+                'El alta en modo acompañamiento exige confirm_acompanamiento=true: confirma que se acompaña un sistema que ya opera, '
+                    . 'sin instalarlo ni aplicar el user setup. No se creó nada.',
+                ['ayuda' => 'Repetí el pedido con confirm_acompanamiento=true.']
+            );
+        }
+
         if (count($bloqueos) > 0) {
             return $this->error_422(
                 'No se puede dar el alta: ' . implode(' | ', $bloqueos) . ' No se creó nada.',
@@ -1379,7 +1451,7 @@ class ClaudeImplementationOpsController extends Controller
             );
         }
 
-        $resultado = $this->ejecutar_el_alta($lead, $client, $promover, $efectivo, $creador);
+        $resultado = $this->ejecutar_el_alta($lead, $client, $promover, $efectivo, $creador, $acompanamiento);
 
         if ($resultado === 'lock') {
             return $this->error_422(
@@ -1421,6 +1493,7 @@ class ClaudeImplementationOpsController extends Controller
                 'current_stage' => (int) $implementation->current_stage,
                 'status'        => (string) $implementation->status,
                 'form_link'     => $implementation->form_link,
+                'modo'          => $implementation->es_acompanamiento() ? Implementation::MODO_ACOMPANAMIENTO : 'estandar',
             ],
             'cliente'        => [
                 'id'                   => (int) $client->id,
@@ -1454,6 +1527,7 @@ class ClaudeImplementationOpsController extends Controller
      * @param bool        $promover   true = promover el lead.
      * @param string|null $subdominio El subdominio confirmado (solo si se promueve).
      * @param Admin|null  $creador    Admin creador de las tareas de la promoción.
+     * @param bool        $acompanamiento true = alta en modo acompañamiento (`start_en_acompanamiento`: etapa 2 omitida).
      *
      * @return array<string, mixed>|string `lock` si no se pudo tomar el lock global; si no, un array
      *                                     con `client`, `implementation` y `promovido`, con `client` y
@@ -1461,7 +1535,7 @@ class ClaudeImplementationOpsController extends Controller
      *                                     `subdominio_ocupado` (el motivo) si con el lock tomado el
      *                                     subdominio ya no servía.
      */
-    protected function ejecutar_el_alta($lead, $client, $promover, $subdominio, $creador)
+    protected function ejecutar_el_alta($lead, $client, $promover, $subdominio, $creador, $acompanamiento = false)
     {
         $lock = null;
 
@@ -1489,7 +1563,7 @@ class ClaudeImplementationOpsController extends Controller
                 }
             }
 
-            return DB::transaction(function () use ($lead, $client, $promover, $subdominio, $creador) {
+            return DB::transaction(function () use ($lead, $client, $promover, $subdominio, $creador, $acompanamiento) {
                 $promovido = false;
 
                 if ($promover) {
@@ -1513,9 +1587,11 @@ class ClaudeImplementationOpsController extends Controller
                     return ['client' => $cliente, 'conflicto' => $existente];
                 }
 
+                $servicio_de_inicio = app(ImplementationStartService::class);
+
                 return [
                     'client'         => $cliente,
-                    'implementation' => app(ImplementationStartService::class)->start($cliente, true),
+                    'implementation' => $acompanamiento ? $servicio_de_inicio->start_en_acompanamiento($cliente) : $servicio_de_inicio->start($cliente, true),
                     'promovido'      => $promovido,
                 ];
             });
@@ -1524,6 +1600,24 @@ class ClaudeImplementationOpsController extends Controller
                 $lock->release();
             }
         }
+    }
+
+    /**
+     * El 422 de "esta etapa se omite en el modo acompañamiento" (`etapa_omitida`), común a `actions` y `whatsapp`.
+     *
+     * @param Implementation $implementation La implementación.
+     * @param int            $etapa          La etapa pedida.
+     * @param string         $cierre         Frase final que aclara que no se hizo nada.
+     *
+     * @return \Illuminate\Http\JsonResponse
+     */
+    protected function error_etapa_omitida(Implementation $implementation, $etapa, $cierre)
+    {
+        return $this->error_422(
+            'La etapa ' . (int) $etapa . ' se omite en el modo acompañamiento (etapa_omitida): la implementación acompaña un sistema que ya opera '
+                . 'y la instalación y el user setup no aplican. ' . $cierre,
+            ['motivo' => 'etapa_omitida', 'implementation_id' => (int) $implementation->id, 'etapa' => (int) $etapa]
+        );
     }
 
     /**
@@ -1965,7 +2059,7 @@ class ClaudeImplementationOpsController extends Controller
                 'implementation_id'        => (int) $implementation->id,
                 'de'                       => ['numero' => $etapa_pedida, 'nombre' => $nombres[$etapa_pedida]],
                 'marca_la_etapa_como'      => $saltar ? 'skipped' : 'completed',
-                'a'                        => $cierra ? null : ['numero' => $etapa_pedida + 1, 'nombre' => $nombres[$etapa_pedida + 1]],
+                'a'                        => $cierra ? null : ['numero' => $implementation->siguiente_etapa_aplicable($etapa_pedida), 'nombre' => $nombres[$implementation->siguiente_etapa_aplicable($etapa_pedida)]],
                 'cierra_la_implementacion' => $cierra,
                 'guarda_nota'              => $nota !== null,
                 'avisos'                   => $avisos,
@@ -2106,6 +2200,12 @@ class ClaudeImplementationOpsController extends Controller
             $avisos[] = 'La etapa ' . (int) $etapa . ' queda marcada como skipped (no aplica) y no como completed.';
         }
 
+        /* Modo acompañamiento: se avisa que la etapa omitida no se pisa y a cuál se pasa. */
+        if ($implementation->es_acompanamiento() && $implementation->etapa_omitida($etapa + 1)) {
+            $avisos[] = 'Modo acompañamiento: la etapa ' . ($etapa + 1) . ' (instalación y user setup) se omite; se pasa a la etapa '
+                . $implementation->siguiente_etapa_aplicable((int) $etapa) . '.';
+        }
+
         if ($etapa >= Implementation::ULTIMA_ETAPA) {
             $avisos[] = 'Es la etapa ' . (int) $etapa . ' (la última): avanzar CIERRA la implementación (status completed, current_stage queda en '
                 . (int) $etapa . '). Desde ese momento lo que el '
@@ -2175,11 +2275,14 @@ class ClaudeImplementationOpsController extends Controller
             return ['implementation' => $implementation, 'cerrada' => true, 'siguiente' => null];
         }
 
-        $implementation->current_stage = $etapa + 1;
+        // La etapa que sigue: `$etapa + 1`, salvo en acompañamiento, donde salta las omitidas (de la 1 se pasa a la 3).
+        $numero_siguiente = $implementation->siguiente_etapa_aplicable((int) $etapa);
+
+        $implementation->current_stage = $numero_siguiente;
         $implementation->save();
 
         $siguiente = ImplementationStage::where('implementation_id', $implementation->id)
-            ->where('stage_number', $etapa + 1)
+            ->where('stage_number', $numero_siguiente)
             ->lockForUpdate()
             ->first();
 
@@ -2260,6 +2363,11 @@ class ClaudeImplementationOpsController extends Controller
         $texto  = $this->texto_o_null($request->input('texto'));
         $etapa  = $this->entero_o_null($request->input('etapa'));
         $etapa  = $etapa === null ? (int) $implementation->current_stage : $etapa;
+
+        /* 🔴 Una etapa omitida por el modo acompañamiento no recibe acciones: no hay nada que registrar en ella. */
+        if ($implementation->etapa_omitida($etapa)) {
+            return $this->error_etapa_omitida($implementation, $etapa, 'No se registró nada.');
+        }
 
         /* El teléfono del mensaje, resuelto ANTES de abrir la transacción: sin teléfono no hay forma de
            que el hilo muestre a quién se le mandó, y es mejor decirlo ahora que escribir la mitad. */
@@ -2892,6 +3000,17 @@ class ClaudeImplementationOpsController extends Controller
                     . '. Cargalas en el panel (Instalaciones) o en la plantilla de variables.'
         );
 
+        /* 10. 🔴 Modo ACOMPAÑAMIENTO (sólo aparece en ese caso: la lista estándar sigue con sus nueve chequeos). Esa implementación acompaña un
+           sistema que ya opera: instalar le pisaría el .env y la base. Es un chequeo en false, así que `impedimento_de_la_instalacion`
+           corta con 422 (dry-run `listo:false`) antes de crear o encolar nada, aun con `marcar_colgadas`. */
+        if ($implementation->es_acompanamiento()) {
+            $chequeos[] = $this->chequeo(
+                UserSetupCandadoService::CHEQUEO_MODO_ACOMPANAMIENTO,
+                false,
+                'La implementación está en modo acompañamiento: acompaña un sistema que ya opera y la instalación no se ejecuta nunca (le pisaría el .env y la base).'
+            );
+        }
+
         return [
             'chequeos'            => $chequeos,
             'estado_previo'       => $estado_previo,
@@ -3137,7 +3256,17 @@ class ClaudeImplementationOpsController extends Controller
         }
 
         /* La señal de la API del cliente: solo en el dry-run, y solo informa (no entra en `listo`). */
-        $senal  = $this->senal_de_la_version_activa($client);
+        $senal  = $implementation->es_acompanamiento()
+            ? [
+                'consultado'           => false,
+                'url'                  => null,
+                'status'               => null,
+                'default_version'      => null,
+                'responde_con_version' => false,
+                // En acompañamiento el sistema ya está vivo (es el motivo del modo): no se le pega al sistema del cliente para preguntarlo.
+                'nota'                 => 'Modo acompañamiento: el sistema ya está vivo, no se consultó su API.',
+            ]
+            : $this->senal_de_la_version_activa($client);
         $avisos = [];
 
         if ($senal['responde_con_version']) {
@@ -4064,6 +4193,16 @@ class ClaudeImplementationOpsController extends Controller
         }
 
         $hito     = (string) $request->input('hito');
+
+        /* 🔴 `instalando` e `instalado` anuncian una instalación que en el modo acompañamiento no existe (el sistema ya está vivo). */
+        if ($implementation->es_acompanamiento() && in_array($hito, self::HITOS_QUE_NO_APLICAN_EN_ACOMPANAMIENTO, true)) {
+            return $this->error_422(
+                'El hito "' . $hito . '" no aplica en una implementación en modo acompañamiento (hito_no_aplica_en_acompanamiento): anuncia una '
+                    . 'instalación que no existe porque el sistema ya está vivo. No se mandó ni se registró nada.',
+                ['motivo' => 'hito_no_aplica_en_acompanamiento', 'hito' => $hito, 'implementation_id' => (int) $implementation->id]
+            );
+        }
+
         $datos    = is_array($request->input('datos')) ? $request->input('datos') : [];
         $email    = $this->texto_o_null($request->input('email'));
         $reenviar = $this->booleano_o_null($request, 'reenviar') === true;
@@ -4246,6 +4385,15 @@ class ClaudeImplementationOpsController extends Controller
             return $rechazo;
         }
 
+        /* 🔴 La etapa omitida por el modo acompañamiento se rechaza ANTES de la validación del resto del pedido: el motivo real
+           (`etapa_omitida`) no tiene que quedar tapado por un faltante de `operation_id` o de otro campo. */
+        $etapa_pedida_en_crudo = $this->entero_o_null($request->input('etapa'));
+        $implementacion_previa = $etapa_pedida_en_crudo === null ? null : Implementation::find((int) $id);
+
+        if ($implementacion_previa !== null && $implementacion_previa->etapa_omitida($etapa_pedida_en_crudo)) {
+            return $this->error_etapa_omitida($implementacion_previa, $etapa_pedida_en_crudo, 'No se mandó nada.');
+        }
+
         $invalido = $this->validar_o_422($request, [
             'texto'               => 'required|string|max:4000',
             'accion'              => 'required|string|in:' . implode(',', self::ACCIONES_DEL_WHATSAPP),
@@ -4287,6 +4435,10 @@ class ClaudeImplementationOpsController extends Controller
         $dry_run      = $this->resolver_dry_run($request);
         $etapa        = $this->entero_o_null($request->input('etapa'));
         $etapa        = $etapa === null ? (int) $implementation->current_stage : $etapa;
+
+        if ($implementation->etapa_omitida($etapa)) {
+            return $this->error_etapa_omitida($implementation, $etapa, 'No se mandó nada.');
+        }
 
         $tiene_la_etapa = ImplementationStage::where('implementation_id', $implementation->id)->where('stage_number', $etapa)->exists();
         if (! $tiene_la_etapa) {

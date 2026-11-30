@@ -58,7 +58,12 @@ class LeadWhatsappOnboardingSettingsController extends Controller
              * anuncios. OPCIONALES por la misma razón: un SPA que no los manda no puede apagar el flujo (`persist_from_request`
              * los escribe sólo si vinieron). */
             'flujo_entrada_activo'          => 'sometimes|nullable|boolean',
+            /* Ningún mensaje a un lead espera aprobación (misión simulacion-embudo-perfiles, U2): OPCIONAL, un SPA viejo no lo manda. */
+            'mensajes_sin_aprobacion'       => 'sometimes|nullable|boolean',
             'flujo_textos_precargados'      => 'sometimes|nullable|string|max:8000',
+            /* Charla antes de la demo (misión leads-charla-antes-de-la-demo): su interruptor. OPCIONAL por la misma razón: un SPA que no lo
+             * manda no puede prenderla ni apagarla. */
+            'charla_antes_de_la_demo_activa' => 'sometimes|nullable|boolean',
             /* Motor de compromisos y leads de otros medios (misión leads-referidos-compromisos, E2): tres interruptores y dos nombres de
              * plantilla de Meta. OPCIONALES por la misma razón: un SPA que no los manda no puede apagar el motor. */
             'compromisos_activo'            => 'sometimes|nullable|boolean',

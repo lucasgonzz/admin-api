@@ -401,6 +401,12 @@ Route::middleware('claude.task.key')
         /* La foto de las pruebas gratuitas para el informe diario (misión cruzada prueba-e2e-campana-imperio,
            11/11/2026): solo lectura. */
         Route::get('prueba/resumen', 'Api\ClaudePruebaController@resumen');
+        /* La fecha de fin de la prueba (misión simulacion-embudo-perfiles, U10; pedido de Lucas del 29/11/2026): se cambia también desde
+           Claude Code u OpenClaw. DELEGAN en los métodos del panel (PUT client|lead/{id}/prueba): mismos efectos, C3 incluido. */
+        Route::get('clients/{id}/prueba', 'Api\ClaudePruebaFinController@cliente_show')->whereNumber('id');
+        Route::put('clients/{id}/prueba', 'Api\ClaudePruebaFinController@cliente_update')->whereNumber('id');
+        Route::get('leads/{id}/prueba', 'Api\ClaudePruebaFinController@lead_show')->whereNumber('id');
+        Route::put('leads/{id}/prueba', 'Api\ClaudePruebaFinController@lead_update')->whereNumber('id');
 
         // Atención desde la suscripción de Codex: endpoints aditivos, nunca un modelo genérico.
         Route::get('support-codex/settings', 'Api\ClaudeSupportCodexController@settings');

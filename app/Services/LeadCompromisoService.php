@@ -206,6 +206,8 @@ class LeadCompromisoService
             'resumen'              => $compromiso->resumen,
             'cita_del_lead'        => $compromiso->cita_del_lead,
             'momento'              => $compromiso->momento,
+            'hora_desde'           => $compromiso->hora_desde,
+            'hora_hasta'           => $compromiso->hora_hasta,
             'status'               => (string) $compromiso->status,
             'resultado'            => $compromiso->resultado,
             'admin_task_id'        => $compromiso->admin_task_id,
@@ -281,11 +283,11 @@ class LeadCompromisoService
      * panel, los endpoints de Claude, «Registrar llamada», la detección con IA y la re-evaluación.
      *
      * @param array<string, mixed> $datos           `vence_at` (texto `AAAA-MM-DD HH:MM`, `AAAA-MM-DD` o un Carbon), `accion`,
-     *                                              `resumen`, `cita_del_lead`.
+     *                                              `resumen`, `cita_del_lead`, `momento` y la franja opcional `hora_desde` / `hora_hasta`.
      * @param string|null          $accion_vigente  La acción que ya tiene el compromiso que se está editando (sirve para la
      *                                              hora por defecto cuando el pedido no trae `accion`).
      *
-     * @return array{vence_at: Carbon, accion: string, resumen: string, cita_del_lead: string|null, momento: string|null}
+     * @return array{vence_at: Carbon, accion: string, resumen: string, cita_del_lead: string|null, momento: string|null, hora_desde: string|null, hora_hasta: string|null}
      *
      * @throws PipelineRuleException 422 con `errors.vence_at` y/o `errors.accion`.
      */
@@ -308,13 +310,33 @@ class LeadCompromisoService
         $cita    = isset($datos['cita_del_lead']) ? trim((string) $datos['cita_del_lead']) : '';
         $momento = isset($datos['momento']) ? trim((string) preg_replace('/\s+/u', ' ', (string) $datos['momento'])) : '';
 
+        /* La franja que pidió el lead (HH:MM): lo que no es una hora bien formada se descarta. */
+        $hora_desde = $this->hora_de_la_franja(isset($datos['hora_desde']) ? $datos['hora_desde'] : null);
+        $hora_hasta = $this->hora_de_la_franja(isset($datos['hora_hasta']) ? $datos['hora_hasta'] : null);
+
         return [
             'vence_at'      => $vence_at,
             'accion'        => $accion,
             'resumen'       => mb_substr($resumen, 0, self::MAX_RESUMEN),
             'cita_del_lead' => $cita !== '' ? mb_substr($cita, 0, self::MAX_CITA) : null,
             'momento'       => $momento !== '' ? mb_substr($momento, 0, self::MAX_MOMENTO) : null,
+            'hora_desde'    => $hora_desde,
+            'hora_hasta'    => $hora_hasta,
         ];
+    }
+
+    /**
+     * Una hora de la franja (`HH:MM`, 24 horas) o null si no viene o está mal formada.
+     *
+     * @param mixed $valor Lo que llegó (texto o null).
+     *
+     * @return string|null `HH:MM` con cero a la izquierda.
+     */
+    private function hora_de_la_franja($valor)
+    {
+        $texto = is_string($valor) ? trim($valor) : '';
+
+        return preg_match('/^([01]?\d|2[0-3]):[0-5]\d$/', $texto) === 1 ? str_pad($texto, 5, '0', STR_PAD_LEFT) : null;
     }
 
     /**
@@ -413,6 +435,8 @@ class LeadCompromisoService
                 'resumen'             => $limpios['resumen'],
                 'cita_del_lead'       => $limpios['cita_del_lead'],
                 'momento'             => $limpios['momento'],
+                'hora_desde'          => $limpios['hora_desde'],
+                'hora_hasta'          => $limpios['hora_hasta'],
                 'status'              => LeadCompromiso::STATUS_VIGENTE,
                 'created_by_admin_id' => $admin_id !== null ? (int) $admin_id : null,
                 'sin_envio_automatico' => $sin_envio_automatico,
@@ -433,7 +457,210 @@ class LeadCompromisoService
             $this->fijar_la_tarjeta($lead, $nuevo, $admin_id);
         }
 
+        /* Ronda 5 (Graciela): el lead que aplazó la decisión después de una oferta («todavía no, lo hablo y te aviso») queda en pausa. */
+        /* Ronda 9: `esperar` y `escribir` pasan por LA MISMA regla (aplazar la decisión); nada pausa sin ella. */
+        if ($origen === LeadCompromiso::ORIGEN_IA_MENSAJE
+            && in_array((string) $limpios['accion'], [LeadCompromiso::ACCION_ESPERAR, LeadCompromiso::ACCION_ESCRIBIR], true)
+            && $this->aplazo_en_sus_ultimos_mensajes($lead)) {
+            $this->pausar_si_aplazo_despues_de_una_oferta($lead);
+        }
+
         return $nuevo->fresh();
+    }
+
+    /**
+     * Si el mensaje de Martín PROMETE escribirle al lead en un momento concreto («Te escribo a la tarde», «te escribo mañana», «el lunes»,
+     * «a las 5») y no hay un compromiso abierto, crea un compromiso `escribir` para ese momento (ronda 9, Hugo #2620). No lo crea con una
+     * pregunta («¿te escribo el lunes?»), no pausa al lead (origen `agente`) y la fecha cae dentro de la franja de 9 a 21.
+     *
+     * @param Lead   $lead
+     * @param string $mensaje Mensaje saliente de Martín.
+     *
+     * @return LeadCompromiso|null El compromiso creado, o null si no había promesa o ya había uno abierto.
+     */
+    public function crear_desde_la_promesa_de_escribir(Lead $lead, string $mensaje)
+    {
+        if (! self::activo() || self::suspende_los_seguimientos($lead)) {
+            return null;
+        }
+
+        foreach (preg_split('/(?<=[.!?])\s+|\n/u', $mensaje) as $oracion) {
+            if ($oracion === '' || strpos($oracion, '?') !== false) {
+                continue;
+            }
+            $vence = $this->momento_de_la_promesa(strtr(mb_strtolower($oracion), ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ñ' => 'n']));
+            if ($vence === null) {
+                continue;
+            }
+
+            try {
+                return $this->crear($lead, [
+                    'vence_at'      => $vence->format('Y-m-d H:i'),
+                    'accion'        => LeadCompromiso::ACCION_ESCRIBIR,
+                    'resumen'       => 'Martín le prometió escribirle: «' . mb_substr(trim($oracion), 0, 200) . '»',
+                    'cita_del_lead' => null,
+                    'origen'        => LeadCompromiso::ORIGEN_AGENTE,
+                ], null);
+            } catch (\Throwable $e) {
+                Log::channel('daily')->warning('LeadCompromisoService: no se pudo crear el compromiso de la promesa de escribir.', ['lead_id' => $lead->id, 'error' => $e->getMessage()]);
+
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * El momento de «te escribo …» en una oración (minúsculas, sin tildes), o null si no promete uno concreto.
+     *
+     * @param string $oracion
+     *
+     * @return Carbon|null
+     */
+    private function momento_de_la_promesa(string $oracion)
+    {
+        if (preg_match('/\bte\s+escribo\b(.*)$/u', $oracion, $m) !== 1) {
+            return null;
+        }
+        $resto = $m[1];
+        $ahora = AppTime::now();
+        $hoy   = $ahora->copy()->startOfDay();
+
+        $dias = ['lunes' => Carbon::MONDAY, 'martes' => Carbon::TUESDAY, 'miercoles' => Carbon::WEDNESDAY, 'jueves' => Carbon::THURSDAY, 'viernes' => Carbon::FRIDAY, 'sabado' => Carbon::SATURDAY, 'domingo' => Carbon::SUNDAY];
+        foreach ($dias as $nombre => $numero) {
+            if (preg_match('/\bel\s+' . $nombre . '\b/u', $resto) === 1) {
+                return $hoy->copy()->next($numero)->setTime(10, 30);
+            }
+        }
+        if (preg_match('/\bmanana\b/u', $resto) === 1 && preg_match('/\ba\s+la\s+manana\b/u', $resto) !== 1 || preg_match('/\bmanana\s+a\s+la\s+(?:tarde|noche|manana)\b/u', $resto) === 1) {
+            $hora = preg_match('/\ba\s+la\s+tarde\b/u', $resto) === 1 ? 15 : (preg_match('/\ba\s+la\s+noche\b/u', $resto) === 1 ? 20 : 10);
+
+            return $hoy->copy()->addDay()->setTime($hora, $hora === 10 ? 30 : 0);
+        }
+        if (preg_match('/\ba\s+las\s+(\d{1,2})(?::(\d{2}))?\b/u', $resto, $h) === 1) {
+            $hora = (int) $h[1];
+            $hora = ($hora >= 1 && $hora <= 7) ? $hora + 12 : $hora;
+            if ($hora < 9 || $hora > 20) {
+                return null;
+            }
+            $momento = $hoy->copy()->setTime($hora, isset($h[2]) ? (int) $h[2] : 0);
+
+            return $momento->gt($ahora) ? $momento : $momento->addDay();
+        }
+        foreach ([['tarde', 15], ['noche', 20], ['manana', 10]] as $franja) {
+            if (preg_match('/\ba\s+la\s+' . $franja[0] . '\b/u', $resto) === 1) {
+                $momento = $hoy->copy()->setTime($franja[1], $franja[0] === 'manana' ? 30 : 0);
+
+                return $momento->gt($ahora) ? $momento : $momento->addDay();
+            }
+        }
+        if (preg_match('/\bmas\s+tarde\b/u', $resto) === 1) {
+            $momento = $ahora->copy()->addHours(2);
+
+            return $momento->hour >= 9 && $momento->hour <= 20 ? $momento : $hoy->copy()->addDay()->setTime(10, 30);
+        }
+
+        return null;
+    }
+
+    /**
+     * ¿El lead aplazó la decisión en alguno de sus últimos mensajes («todavía no», «lo hablo con mi marido», «más adelante»)?
+     *
+     * Ronda 7 (Graciela): el compromiso que salió de «dale escribime el lunes» era `escribir`, no `esperar`; el aplazamiento estaba en el
+     * mensaje anterior. Sin esto, quien pide que le escriban sin haber aplazado nada (quiere seguir) quedaría pausado.
+     *
+     * @param Lead $lead
+     *
+     * @return bool
+     */
+    private function aplazo_en_sus_ultimos_mensajes(Lead $lead): bool
+    {
+        $mensajes = LeadMessage::query()->where('lead_id', (int) $lead->id)->where('sender', 'lead')->where('is_status_event', false)
+            ->orderByDesc('id')->limit(4)->pluck('content');
+
+        $normalizar = function ($contenido): string {
+            return strtr(mb_strtolower((string) $contenido), ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ñ' => 'n']);
+        };
+
+        /* Ronda 8: si lo último que pidió es que le escriban a otra HORA («a la tarde», «mañana», «a las 5») no aplazó la decisión. */
+        $ultimo = $mensajes->isEmpty() ? '' : $normalizar($mensajes->first());
+        if (preg_match('/\bescribi(?:me|nos)\b.{0,15}\b(?:a\s+la\s+(?:tarde|noche|manana)|manana|hoy|mas\s+tarde|a\s+las\s+\d)/u', $ultimo) === 1) {
+            return false;
+        }
+
+        /* Aplazar la DECISIÓN: «todavía no», «por ahora no», «lo tengo que pensar», «lo pienso y te aviso», «lo hablo con mi marido y te…»,
+           «más adelante lo vemos». Ni «ahora no puedo» ni «lo veo re bien»: eso es la hora o el interés, no la decisión. */
+        $patron = '/\btodavia\s+no\s*(?:[,.;!]|$|\b(?:lo\s+decido|me\s+decido|es\s+el\s+momento))|\bpor\s+ahora\s+no\s+(?:lo\s+voy\s+a|me\s+interesa|lo\s+decido)\b|\blo\s+tengo\s+que\s+pensar\b|\blo\s+(?:pienso|pensamos|voy\s+a\s+pensar)\s+y\s+te\b|\blo\s+(?:hablo|charlo|consulto|hablamos|charlamos|consultamos)\s+con\b.{0,40}\by\s+(?:te|les|despues)\b|\bmas\s+adelante\s+(?:lo\s+vemos|lo\s+retomamos|retomamos|lo\s+retomo)\b/u';
+        foreach ($mensajes as $contenido) {
+            if (preg_match($patron, $normalizar($contenido)) === 1) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Pasa a `en_pausa` al lead que aplazó la decisión después de una oferta (ronda 5, caso Graciela: quedaba `contactado` con
+     * seguimientos de venta que no correspondían).
+     *
+     * Vale sólo desde los estados previos a Juan (`nuevo`, `contactado`, `calificado`): quien ya pasó a Juan, a la prueba o más
+     * adelante no vuelve atrás por esto. Y sólo si el estado `en_pausa` existe en el catálogo del embudo: si no, no se fuerza. «Después
+     * de una oferta» es que Martín ya le habló de la demo, la prueba, la implementación o un precio.
+     *
+     * @param Lead $lead Lead del compromiso.
+     *
+     * @return bool true si el lead pasó a `en_pausa`.
+     */
+    private function pausar_si_aplazo_despues_de_una_oferta(Lead $lead): bool
+    {
+        try {
+            $actual = Lead::query()->find((int) $lead->id);
+            /* `en_pausa` ya está en la lista (puede volver con un sí), pero no se vuelve a pausar a quien ya lo está. */
+            if ($actual === null || (string) $actual->status === 'en_pausa' || ! in_array((string) $actual->status, LeadFlujoEntradaService::ESTADOS_QUE_PUEDEN_ACEPTAR_PROBAR, true)) {
+                return false;
+            }
+            if (! \App\Models\LeadPipelineStatus::query()->where('slug', 'en_pausa')->exists()) {
+                return false;
+            }
+
+            $hubo_oferta = LeadMessage::query()
+                ->where('lead_id', (int) $actual->id)
+                ->where('sender', 'sistema')
+                ->where('is_status_event', false)
+                ->where('status', 'enviado')
+                ->where(function ($consulta) {
+                    $consulta->where('content', 'like', '%demo%')->orWhere('content', 'like', '%prueba%')
+                        ->orWhere('content', 'like', '%implementaci%')->orWhere('content', 'like', '%precio%')
+                        ->orWhere('content', 'like', '%plan %')->orWhere('content', 'like', '%$%');
+                })
+                ->exists();
+            if (! $hubo_oferta) {
+                return false;
+            }
+
+            $anterior = (string) $actual->status;
+            $actual->status = 'en_pausa';
+            $actual->save();
+
+            LeadMessage::create([
+                'lead_id'               => (int) $actual->id,
+                'sender'                => 'sistema',
+                'content'               => 'Estado cambiado de "' . \App\Models\LeadPipelineStatus::label_for($anterior) . '" a "' . \App\Models\LeadPipelineStatus::label_for('en_pausa')
+                    . '": el lead aplazó la decisión y quedó en avisar.',
+                'status'                => 'enviado',
+                'is_followup'           => false,
+                'is_status_event'       => true,
+                'requiere_verificacion' => false,
+            ]);
+
+            return true;
+        } catch (\Throwable $e) {
+            Log::channel('daily')->warning('LeadCompromisoService: no se pudo pasar a en_pausa al lead que aplazó.', ['lead_id' => $lead->id, 'error' => $e->getMessage()]);
+
+            return false;
+        }
     }
 
     /**
@@ -776,6 +1003,13 @@ class LeadCompromisoService
     /** Cuántos compromisos vencidos toma cada corrida del comando. */
     const LOTE_POR_CORRIDA = 20;
 
+    /**
+     * Cuántos minutos ANTES de su hora se ejecuta un compromiso `llamar` (misión simulacion-embudo-perfiles, U6): la tarea para
+     * Juan tiene que existir antes de la hora acordada, no a la hora. `escribir` y `esperar` siguen saliendo a su hora: un mensaje
+     * al lead no se adelanta.
+     */
+    const ANTICIPACION_DE_LLAMAR_MINUTOS = 60;
+
     /** Minutos que un compromiso puede estar «procesando» antes de darlo por colgado (la corrida murió). */
     const MINUTOS_PARA_DAR_POR_COLGADO = 15;
 
@@ -797,9 +1031,17 @@ class LeadCompromisoService
 
         $estadisticas['recuperados'] = $this->recuperar_los_colgados();
 
+        /* Los vencidos, más los `llamar` que vencen dentro de la hora de anticipación (la tarea de Juan nace antes de la hora). */
+        $ahora       = AppTime::now();
+        $con_aviso   = $ahora->copy()->addMinutes(self::ANTICIPACION_DE_LLAMAR_MINUTOS);
         $vencidos = LeadCompromiso::query()
             ->where('status', LeadCompromiso::STATUS_VIGENTE)
-            ->where('vence_at', '<=', AppTime::now())
+            ->where(function ($query) use ($ahora, $con_aviso) {
+                $query->where('vence_at', '<=', $ahora)
+                    ->orWhere(function ($llamar) use ($con_aviso) {
+                        $llamar->where('accion', LeadCompromiso::ACCION_LLAMAR)->where('vence_at', '<=', $con_aviso);
+                    });
+            })
             ->orderBy('vence_at')
             ->limit(self::LOTE_POR_CORRIDA)
             ->pluck('id');
@@ -1004,10 +1246,50 @@ class LeadCompromisoService
     private function dejar_la_tarea_de_llamar(LeadCompromiso $compromiso, Lead $lead): void
     {
         if ($compromiso->admin_task_id === null) {
-            $this->crear_la_tarea($compromiso, $lead, 'Llamar a ' . $this->nombre_para_el_titulo($lead) . ': quedaron para hoy', $this->contenido_de_la_tarea($compromiso, $lead));
+            /* Ronda 5 (Alina #35/#39, Seba #34/#42): una sola tarea de Juan por llamada. Si el lead ya tiene la del embudo abierta se la
+               actualiza con el día y la hora pactados en lugar de crear otra. */
+            $del_embudo = LeadTareaVendedorService::tarea_abierta_de_juan($lead);
+            if ($del_embudo !== null) {
+                $titulo  = $this->titulo_de_la_tarea_de_llamar($compromiso, $lead);
+                $cita    = trim((string) $compromiso->cita_del_lead);
+                LeadTareaVendedorService::fijar_la_llamada_pactada($del_embudo, $titulo, $titulo . ($cita !== '' ? '. Lo que dijo el lead: «' . $cita . '»' : ''));
+                LeadCompromiso::query()->where('id', (int) $compromiso->id)->update(['admin_task_id' => (int) $del_embudo->id]);
+            } else {
+                $this->crear_la_tarea($compromiso, $lead, $this->titulo_de_la_tarea_de_llamar($compromiso, $lead), $this->contenido_de_la_tarea($compromiso, $lead));
+            }
         }
 
         $this->cerrar($compromiso->fresh(), LeadCompromiso::STATUS_EJECUTADO, 'Tarea para llamar creada.');
+    }
+
+    /**
+     * El título de la tarea de llamar. Si la tarea nace ANTES de la hora acordada (anticipación de {@see self::ANTICIPACION_DE_LLAMAR_MINUTOS})
+     * o el lead pidió una franja, el título dice la hora y la franja: «Llamar a Seba hoy a las 16:00 (pidió después de las 16:00)».
+     * Si ya es la hora y no hay franja queda el de siempre («…: quedaron para hoy»).
+     *
+     * @param LeadCompromiso $compromiso
+     * @param Lead           $lead
+     *
+     * @return string
+     */
+    private function titulo_de_la_tarea_de_llamar(LeadCompromiso $compromiso, Lead $lead): string
+    {
+        $nombre   = $this->nombre_para_el_titulo($lead);
+        $adelanta = $compromiso->vence_at->gt(AppTime::now());
+        $franja   = '';
+        if ((string) $compromiso->hora_desde !== '') {
+            $franja = 'pidió después de las ' . $compromiso->hora_desde;
+        } elseif ((string) $compromiso->hora_hasta !== '') {
+            $franja = 'pidió hasta las ' . $compromiso->hora_hasta;
+        }
+
+        if (! $adelanta && $franja === '') {
+            return 'Llamar a ' . $nombre . ': quedaron para hoy';
+        }
+
+        $dia = $compromiso->vence_at->isSameDay(AppTime::now()) ? 'hoy' : $compromiso->vence_at->format('d/m');
+
+        return 'Llamar a ' . $nombre . ' ' . $dia . ' a las ' . $compromiso->vence_at->format('H:i') . ($franja !== '' ? ' (' . $franja . ')' : '');
     }
 
     /**
@@ -1126,6 +1408,14 @@ class LeadCompromisoService
             return;
         }
 
+        /* Un borrador con la ventana cerrada no se puede mandar como texto libre: queda para una persona. */
+        $solo_borrador = $ventana_cerrada && $plantilla === null;
+
+        /* 🔴 29/11/2026 (Lucas: ningún mensaje a un lead espera su confirmación; el caso Graciela quedó sin mensaje porque este envío
+           estaba apagado): con el envío sin aprobación prendido el mensaje del compromiso sale solo. Quedan para una persona sólo
+           el borrador con la ventana cerrada y el compromiso que ALGUIEN marcó a propósito `sin_envio_automatico`. */
+        $sale_solo = LeadEnvioSinAprobacion::activo() && ! $solo_borrador && ! (bool) $compromiso->sin_envio_automatico;
+
         $mensaje = LeadMessage::create([
             'lead_id'               => (int) $lead->id,
             'sender'                => 'sistema',
@@ -1133,7 +1423,7 @@ class LeadCompromisoService
             'status'                => 'sugerido',
             'is_followup'           => $plantilla !== null,
             'followup_template_id'  => $plantilla !== null ? (int) $plantilla->id : null,
-            'requiere_verificacion' => true,
+            'requiere_verificacion' => ! $sale_solo,
             'system_message_kind'   => self::KIND_DEL_MENSAJE,
             'ai_reasoning'          => 'Compromiso #' . $compromiso->id . ': ' . ($compromiso->resumen !== null && trim((string) $compromiso->resumen) !== '' ? trim((string) $compromiso->resumen) : 'retomar el contacto acordado')
                 . ($ventana_cerrada && $plantilla === null ? ' (la ventana de 24 h está cerrada: hay que retomarlo con una plantilla)' : ''),
@@ -1145,7 +1435,6 @@ class LeadCompromisoService
         $lead->fresh()->sync_suggestion_flags();
         \App\Services\LeadBroadcastService::emit_conversation_updated((int) $lead->id, (int) $mensaje->id);
 
-        $solo_borrador = $ventana_cerrada && $plantilla === null;
         /* Un borrador con la ventana cerrada no se puede mandar como texto: además de la sugerencia, Juan recibe su tarea (nadie
            queda sin contacto). */
         if ($solo_borrador) {
@@ -1153,7 +1442,7 @@ class LeadCompromisoService
         }
 
         $resultado = 'Mensaje sugerido para aprobar.';
-        if (self::envio_automatico_activo() && ! $solo_borrador && ! (bool) $compromiso->sin_envio_automatico) {
+        if ((self::envio_automatico_activo() || LeadEnvioSinAprobacion::activo()) && ! $solo_borrador && ! (bool) $compromiso->sin_envio_automatico) {
             $enviado   = app(LeadSuggestionSendService::class)->send_suggestion($mensaje, null, null, true);
             $resultado = (string) $enviado->status === 'enviado' ? 'Mensaje enviado.' : 'Mensaje creado; quedó para aprobar.';
         }

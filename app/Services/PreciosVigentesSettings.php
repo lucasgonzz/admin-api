@@ -43,7 +43,7 @@ class PreciosVigentesSettings
     public const MAX_MESES_DESCUENTO = 24;
 
     /** Fecha de los valores por defecto (los del pedido de Lucas), para el encabezado del bloque de Martín. */
-    private const FECHA_DE_LOS_DEFAULTS = '21/11/2026';
+    private const FECHA_DE_LOS_DEFAULTS = '29/11/2026';
 
     /**
      * Valores del pedido de Lucas (21/11/2026). Es el contrato de §2.6 sin los sellos `actualizado_*`.
@@ -58,25 +58,26 @@ class PreciosVigentesSettings
             'planes' => [
                 ['clave' => 'inicial', 'nombre' => 'Inicial', 'desde' => 0, 'hasta' => 200, 'usuarios' => 1, 'abono' => 55900, 'excedente' => 760],
                 ['clave' => 'intermedio', 'nombre' => 'Intermedio', 'desde' => 201, 'hasta' => 600, 'usuarios' => 2, 'abono' => 85400, 'excedente' => 570],
-                ['clave' => 'empresa', 'nombre' => 'Empresa', 'desde' => 601, 'hasta' => null, 'usuarios' => 3, 'abono' => 263000, 'excedente' => null],
+                ['clave' => 'empresa', 'nombre' => 'Empresa', 'desde' => 601, 'hasta' => null, 'usuarios' => 3, 'abono' => 182700, 'excedente' => null],
             ],
-            'usuario_extra'        => 30400,
+            'usuario_extra'        => 19000,
             'descuento_bienvenida' => ['porcentaje' => 50, 'meses' => 3],
         ],
-        'tienda'  => ['mensualidad' => 44900],
+        'tienda'  => ['mensualidad' => 24900],
         /* Agentes: UN solo paquete (incluye el agente de WhatsApp). La mensualidad depende del paquete de tokens:
-           ganancia fija + los USD de tokens cotizados al dólar blue de venta. 🔴 `mensualidad` es de SÓLO LECTURA:
+           los USD de tokens cotizados al dólar blue de venta más un porcentaje de ganancia
+           (`ganancia_porcentaje`, desde el 29/11/2026; antes era una ganancia fija en pesos). 🔴 `mensualidad` es de SÓLO LECTURA:
            la calcula la API en `recalcular()`; lo que valga acá es sólo el punto de partida. */
         'agentes' => [
             'incluye'                  => 'Agente de WhatsApp con la migración o configuración inicial del número',
             'uso_de_tokens'            => 'Hacerle preguntas y pedirle cosas a los agentes, y generar imágenes para el negocio',
             'cotizacion_usd'           => ['valor' => 1675, 'referencia' => 'Dólar blue, venta', 'fecha' => '2026-11-20'],
-            'ganancia_por_paquete'     => 30000,
+            'ganancia_porcentaje'      => 20,
             'aviso_consumo_porcentaje' => 80,
             'paquetes'                 => [
-                ['clave' => 'inicial', 'nombre' => 'Inicial', 'tokens_usd' => 10, 'mensualidad' => 46750],
-                ['clave' => 'pro', 'nombre' => 'Pro', 'tokens_usd' => 30, 'mensualidad' => 80250],
-                ['clave' => 'max', 'nombre' => 'Max', 'tokens_usd' => 70, 'mensualidad' => 147250],
+                ['clave' => 'inicial', 'nombre' => 'Inicial', 'tokens_usd' => 10, 'mensualidad' => 20100],
+                ['clave' => 'pro', 'nombre' => 'Pro', 'tokens_usd' => 30, 'mensualidad' => 60300],
+                ['clave' => 'max', 'nombre' => 'Max', 'tokens_usd' => 70, 'mensualidad' => 140700],
             ],
         ],
         /* Implementación: tres productos al mismo precio; los tres juntos con descuento. No hay combos de dos.
@@ -479,6 +480,41 @@ class PreciosVigentesSettings
         $lineas[] = '  - La implementación asistida es OPCIONAL: el lead puede arrancar por su cuenta gratis con la prueba (crea su prueba y sube su'
             . ' Excel con un video que lo guía). Quien paga la implementación recibe la carga de productos, precios, fotos y descripciones hecha'
             . ' por ComercioCity y desarrollos a medida de por vida.' . $frase_anticipo;
+
+        /* Condiciones de la implementación (simulación del embudo, 29/11/2026): la otra parte del pago y el plazo de entrega. Sólo
+           con anticipo parcial hay «otra parte»; el plazo se dice siempre. */
+        if ($hay_anticipo_parcial) {
+            $lineas[] = '  - La otra parte de la implementación se paga junto con la mensualidad siguiente a la entrega, no antes.';
+        }
+        $lineas[] = '  - La entrega suele llevar 5 días hábiles desde que el negocio nos pasa su información (depende de cuánto tarde en pasarla).';
+
+        /* Integraciones (Lucas, 29/11/2026): Mercado Libre cuesta lo mismo que la implementación del sistema de gestión (la cifra sale
+           de la fuente, nunca escrita a mano); WooCommerce, Shopify u otra web se prometen y Juan las cotiza: Martín no da número. */
+        $precio_mercado_libre = null;
+        foreach ($implementaciones['items'] as $item) {
+            if ($item['clave'] === 'gestion') {
+                $precio_mercado_libre = (float) $item['precio'];
+            }
+        }
+        if ($precio_mercado_libre !== null) {
+            $lineas[] = '- Integración con Mercado Libre: se puede contratar; pago único igual a la implementación de un producto: '
+                . self::formato_pesos($precio_mercado_libre) . '.';
+        }
+        $lineas[] = '- Integración con WooCommerce, Shopify o cualquier otra web: se puede hacer; se cotiza aparte. No des un número:'
+            . ' decí que Juan, del equipo, se la cotiza.';
+
+        /* IVA: ComercioCity sólo emite factura C. */
+        $lineas[] = '- IVA: ComercioCity factura con factura C. Los precios son finales: no se suma IVA y la factura no lo discrimina'
+            . ' (un responsable inscripto no lo computa como crédito fiscal).';
+
+        /* Descuento de bienvenida: la cifra con descuento nunca se dice sola; se dice con lo que queda después (par del primer plan). */
+        if ($hay_promo && ! empty($gestion['planes'])) {
+            $primer_plan = $gestion['planes'][0];
+            $lineas[] = '- Al decir un plan, la cifra con descuento es el precio de BIENVENIDA de los primeros ' . (int) $promo['meses']
+                . ' meses: decilo así y, en la misma frase, cuánto queda después (ej.: «'
+                . self::formato_pesos(self::abono_con_descuento((float) $primer_plan['abono'])) . ' por mes los primeros ' . (int) $promo['meses']
+                . ' meses y después ' . self::formato_pesos((float) $primer_plan['abono']) . '»). Nunca la presentes sola como si fuera el precio.';
+        }
 
         $meta = $contrato['costos_meta'];
         $desde = \DateTime::createFromFormat('Y-m-d', (string) $meta['vigente_desde']);
@@ -906,7 +942,7 @@ class PreciosVigentesSettings
         $contrato['tienda']['mensualidad'] = $numero($contrato['tienda']['mensualidad']);
 
         $contrato['agentes']['cotizacion_usd']['valor']  = $numero($contrato['agentes']['cotizacion_usd']['valor']);
-        $contrato['agentes']['ganancia_por_paquete']     = $numero($contrato['agentes']['ganancia_por_paquete']);
+        $contrato['agentes']['ganancia_porcentaje']      = $numero($contrato['agentes']['ganancia_porcentaje']);
         $contrato['agentes']['aviso_consumo_porcentaje'] = $numero($contrato['agentes']['aviso_consumo_porcentaje']);
 
         foreach ($contrato['agentes']['paquetes'] as $i => $paquete) {
@@ -939,7 +975,7 @@ class PreciosVigentesSettings
      * Calcula lo que la API decide (y las puntas sólo muestran): la mensualidad de cada paquete de Agentes y el
      * precio de los tres juntos. A pesos enteros.
      *
-     *  - `paquete.mensualidad = round(ganancia_por_paquete + tokens_usd * cotizacion_usd.valor)`
+     *  - `paquete.mensualidad = round(tokens_usd * cotizacion_usd.valor * (1 + ganancia_porcentaje / 100))`
      *  - `tres_juntos.precio_lista = suma de los precios de los tres items` (a 2 decimales, sin redondear a enteros)
      *  - `tres_juntos.precio = round(precio_lista * (100 - descuento_porcentaje) / 100)`
      *
@@ -953,10 +989,10 @@ class PreciosVigentesSettings
     private static function recalcular(array $contrato): array
     {
         $cotizacion = (float) $contrato['agentes']['cotizacion_usd']['valor'];
-        $ganancia   = (float) $contrato['agentes']['ganancia_por_paquete'];
+        $ganancia   = (float) $contrato['agentes']['ganancia_porcentaje'];
 
         foreach ($contrato['agentes']['paquetes'] as $i => $paquete) {
-            $contrato['agentes']['paquetes'][$i]['mensualidad'] = (int) round($ganancia + (float) $paquete['tokens_usd'] * $cotizacion);
+            $contrato['agentes']['paquetes'][$i]['mensualidad'] = (int) round((float) $paquete['tokens_usd'] * $cotizacion * (1 + $ganancia / 100));
         }
 
         $lista = 0.0;
@@ -1096,7 +1132,7 @@ class PreciosVigentesSettings
             $errores['agentes.cotizacion_usd.fecha'] = 'La fecha de la cotización tiene que tener el formato AAAA-MM-DD.';
         }
 
-        self::validar_monto($errores, 'agentes.ganancia_por_paquete', $agentes['ganancia_por_paquete'], 'La ganancia por paquete');
+        self::validar_numero($errores, 'agentes.ganancia_porcentaje', $agentes['ganancia_porcentaje'], 0, 1000, 2, 'El porcentaje de ganancia de los paquetes de Agentes');
         self::validar_entero($errores, 'agentes.aviso_consumo_porcentaje', $agentes['aviso_consumo_porcentaje'], 1, 100, 'El porcentaje de consumo que dispara el aviso');
 
         foreach ($agentes['paquetes'] as $paquete) {

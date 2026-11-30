@@ -98,6 +98,70 @@ class ImplementacionContratadaService
     }
 
     /**
+     * ¿La prueba todavía tiene su Excel de artículos gratis? (misión simulacion-embudo-perfiles, U8b: Martín lo promete a toda prueba,
+     * también sin implementación contratada). Sólo cuenta para `no` (con `mitad`/`completa` los artículos ya los importa Lucas) y
+     * mientras la prueba no gastó el suyo (`prueba_excel_gratis_at` nulo).
+     *
+     * @param Client|null $client
+     *
+     * @return bool
+     */
+    public function excel_gratis_disponible($client): bool
+    {
+        return $client !== null
+            && (string) $client->implementacion_contratada === 'no'
+            && $client->prueba_excel_gratis_at === null;
+    }
+
+    /**
+     * ¿El cliente está EN PRUEBA y todavía tiene su Excel gratis? Es {@see excel_gratis_disponible()} más la condición de estar en
+     * prueba: lo que Soporte necesita saber para ofrecerlo (un cliente activo con `no` no tiene prueba que ofrecer).
+     *
+     * @param Client|null $client
+     *
+     * @return bool
+     */
+    public function excel_gratis_en_la_prueba($client): bool
+    {
+        return $client !== null && \App\Services\Prueba\PruebaCicloService::esta_en_prueba($client) && $this->excel_gratis_disponible($client);
+    }
+
+    /**
+     * ¿Este mismo adjunto ya fue recibido como el Excel gratis de la prueba? Sirve para que reenviar el MISMO archivo (un reintento) no
+     * se confunda con un segundo Excel: la tarea de Lucas ya existe y se devuelve.
+     *
+     * @param Client|null $client
+     * @param int         $attachment_id Id del adjunto del ticket.
+     *
+     * @return bool
+     */
+    public function excel_gratis_ya_recibido_el_adjunto($client, int $attachment_id): bool
+    {
+        if ($client === null || $client->prueba_excel_gratis_at === null) {
+            return false;
+        }
+
+        $marca = '[cliente:' . (int) $client->id . '] [adjunto:#' . $attachment_id . ' ';
+
+        return AdminTask::query()->where('created_via', 'impl_articulos')->where('content', 'like', '%' . $this->escapar_like($marca) . '%')->exists();
+    }
+
+    /**
+     * Deja asentado que la prueba gastó su Excel gratis (una sola vez: la fecha original no se pisa).
+     *
+     * @param Client $client
+     *
+     * @return void
+     */
+    public function marcar_excel_gratis_usado(Client $client): void
+    {
+        if ($client->prueba_excel_gratis_at === null) {
+            $client->prueba_excel_gratis_at = AppTime::now();
+            $client->save();
+        }
+    }
+
+    /**
      * ¿La prueba está pausada? (`prueba_pausada_at` y sin reanudar).
      *
      * @param Client|null $client
@@ -126,6 +190,9 @@ class ImplementacionContratadaService
             'estado'                      => (string) $client->implementacion_contratada,
             'paquetes'                    => array_values((array) $client->implementacion_paquetes),
             'importa_soporte'             => $this->importa_soporte($client),
+            /* Clave NUEVA y opcional (contrato con soporte.py): el cliente está en prueba, sin implementación y todavía no gastó su Excel
+               gratis. No toca `importa_soporte`, que sigue igual por compatibilidad. */
+            'excel_gratis_disponible'     => $this->excel_gratis_en_la_prueba($client),
             'articulos_los_importa_lucas' => $this->articulos_los_importa_lucas($client),
             'mitad_pagada_at'             => $this->fecha($client->implementacion_mitad_pagada_at),
             'articulos_recibidos_at'      => $this->fecha($client->implementacion_articulos_recibidos_at),

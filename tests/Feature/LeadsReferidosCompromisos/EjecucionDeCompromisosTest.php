@@ -48,6 +48,9 @@ class EjecucionDeCompromisosTest extends BaseDeReferidosYCompromisos
     {
         parent::setUp();
 
+        /* Misión simulacion-embudo-perfiles (U2, regla 3a/3f del plan): este test prueba el modo CON aprobación de Lucas; el default nuevo es sin aprobación. */
+        \App\Models\AdminSetting::set('lead_mensajes_sin_aprobacion', '0');
+
         $this->ir_a('2026-11-24 12:00:00');
         $this->prender_el_motor();
     }
@@ -138,8 +141,9 @@ class EjecucionDeCompromisosTest extends BaseDeReferidosYCompromisos
         $salientes = $this->cantidad_de_salientes($lead);
         $this->fakear_la_ia_de_compromisos([]);
 
-        /* Antes de la hora: nada. */
-        $this->llegar_la_hora('2026-11-27 09:59:30');
+        /* Antes de la hora: nada (más de una hora antes: desde la misión simulacion-embudo-perfiles, U6, la tarea de llamar nace
+           ANTICIPACION_DE_LLAMAR_MINUTOS antes de la hora acordada). */
+        $this->llegar_la_hora('2026-11-27 08:59:30');
         $this->assertCount(0, $this->tareas_del_motor($lead), 'Antes de la hora no se hace nada.');
         $this->assertSame('vigente', $this->compromiso((int) $fila->id)->status);
 

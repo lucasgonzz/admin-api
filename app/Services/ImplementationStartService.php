@@ -129,4 +129,42 @@ class ImplementationStartService
 
         return $implementation;
     }
+
+    /**
+     * Inicia la implementación en modo ACOMPAÑAMIENTO sobre un cliente con el sistema ya vivo: reutiliza
+     * `start()` (siempre manual y sin plantilla) y marca `automation_mode = 'acompanamiento'` y la etapa 2
+     * (instalación + user setup) como `skipped`. No crea instalación ni llama a nadie.
+     *
+     * @param Client $client Cliente destino (el llamador ya verificó sistema vivo y que no tiene implementación).
+     *
+     * @return Implementation La implementación creada, ya marcada.
+     */
+    public function start_en_acompanamiento(Client $client): Implementation
+    {
+        $implementation = $this->start($client, true);
+
+        DB::transaction(function () use ($implementation) {
+            $implementation->automation_mode = Implementation::MODO_ACOMPANAMIENTO;
+            $implementation->save();
+
+            // Cada etapa omitida queda `skipped` con la marca que explica por qué.
+            foreach (Implementation::ETAPAS_OMITIDAS_EN_ACOMPANAMIENTO as $numero_de_etapa) {
+                ImplementationStage::where('implementation_id', $implementation->id)
+                    ->where('stage_number', $numero_de_etapa)
+                    ->update([
+                        'status' => 'skipped',
+                        'data'   => json_encode([
+                            'acompanamiento' => [
+                                'omitida' => true,
+                                'motivo'  => 'sistema_vivo',
+                                'at'      => now()->toISOString(),
+                                'origen'  => 'claude',
+                            ],
+                        ]),
+                    ]);
+            }
+        });
+
+        return $implementation->refresh();
+    }
 }
