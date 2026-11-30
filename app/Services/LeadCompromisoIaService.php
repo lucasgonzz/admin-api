@@ -73,7 +73,8 @@ Reglas:
 1. Sólo cuenta lo que el lead dice del próximo contacto entre él y nosotros. «El martes voy al médico» NO es un compromiso. Una pregunta, un agradecimiento o una duda tampoco.
 2. Calculá la fecha con FECHA Y HORA ACTUAL: «el martes» es el próximo martes que viene (nunca hoy ni un día pasado), «mañana» es el día siguiente al de hoy.
 3. Si no se puede saber qué día, no inventes: contestá que no hay compromiso.
-4. `accion` es `esperar` si el lead dijo que ÉL va a escribir o avisar; `llamar` si pidió que lo llamen; `escribir` si pidió que le escriban.
+4. `accion` es `llamar` si pidió que lo llamen o contacten, o si ACEPTÓ probar o ver la plataforma y puso un día o una franja («sí quiero probarlo, pero recién el viernes después de las 16»: Juan lo llama ese día); `escribir` si pidió que le escriban; `esperar` SÓLO si el LEAD dijo que ÉL va a avisar o escribir («lo hablo con mi socio y te aviso»).
+4b. Si el lead dio una hora o franja SIN día («llamame después de las 5»), poné `fecha` de hoy si esa hora todavía no pasó y la de mañana si ya pasó.
 5. `hora` sólo si el lead la dijo como hora exacta (formato HH:MM, 24 horas). Si no la dijo, no la pongas.
 5b. Si el lead pidió una FRANJA, no una hora exacta: `desde` («después de las 16» → "16:00") y/o `hasta` («hasta la 1» → "13:00"; las horas de la tarde van en 24 horas). Sólo lo que el lead dijo; si no pidió franja, no los pongas.
 6. `cita` es lo que dijo el lead, textual y corto.
@@ -216,21 +217,39 @@ TXT;
                 return array_merge($vacio, ['motivo' => 'json_invalido']);
             }
 
+            /* Texto del lead que se analiza: de acá salen la corrección de la acción y el pedido explícito de llamada (ronda 5). */
+            $texto_del_lead = (string) $mensaje->content;
+
             if (empty($json['hay_compromiso'])) {
-                return array_merge($vacio, ['ok' => true]);
+                /* Ronda 5 (Valeria): «llamame después de las 5» es un pedido explícito aunque la IA no lo haya visto. */
+                $json = $this->compromiso_del_pedido_de_llamada($texto_del_lead);
+                if ($json === null) {
+                    return array_merge($vacio, ['ok' => true]);
+                }
             }
 
             $fecha = isset($json['fecha']) ? trim((string) $json['fecha']) : '';
             $hora  = isset($json['hora']) ? trim((string) $json['hora']) : '';
-            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $fecha) !== 1) {
-                return array_merge($vacio, ['motivo' => 'sin_fecha']);
-            }
-            $vence_at = preg_match('/^([01]?\d|2[0-3]):[0-5]\d$/', $hora) === 1 ? $fecha . ' ' . str_pad($hora, 5, '0', STR_PAD_LEFT) : $fecha;
 
             /* La franja que pidió el lead («después de las 16», «hasta la 1»): sin hora exacta, ella marca cuándo vence. */
             $hora_desde = $this->hora_valida(isset($json['desde']) ? (string) $json['desde'] : '');
             $hora_hasta = $this->hora_valida(isset($json['hasta']) ? (string) $json['hasta'] : '');
+            $hora_exacta = $this->hora_valida($hora);
+
+            /* Ronda 5 (Seba): quien acepta o pide que lo llamen es `llamar` aunque la IA haya dicho `esperar`. Va ANTES de calcular el
+               vencimiento: la franja de un `llamar` vence a la hora pedida y la de un `esperar`, con margen. */
             $accion = isset($json['accion']) ? trim((string) $json['accion']) : '';
+            $accion = $this->corregir_la_accion($accion, $texto_del_lead);
+
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $fecha) !== 1) {
+                /* Ronda 5 (Valeria): una hora o franja SIN día para un `llamar` es para hoy, o para mañana si esa hora ya pasó. */
+                $referencia = $hora_exacta !== null ? $hora_exacta : ($hora_desde !== null ? $hora_desde : $hora_hasta);
+                if ($accion !== LeadCompromiso::ACCION_LLAMAR || $referencia === null) {
+                    return array_merge($vacio, ['motivo' => 'sin_fecha']);
+                }
+                $fecha = $this->fecha_de_la_hora_sin_dia($referencia);
+            }
+            $vence_at = $hora_exacta !== null ? $fecha . ' ' . $hora_exacta : $fecha;
             if (strlen($vence_at) === 10) {
                 $vence_at = $this->vence_con_la_franja($fecha, $hora_desde, $hora_hasta, $accion);
             }
@@ -262,6 +281,108 @@ TXT;
 
             return array_merge($vacio, ['motivo' => 'error_inesperado']);
         }
+    }
+
+    /**
+     * La acción del compromiso corregida con lo que dijo el lead (ronda 5, caso Seba: «sí quiero probarlo pero recién el viernes,
+     * después de las 16» salió `esperar` y el viernes nadie lo llamó).
+     *
+     * `esperar` es sólo cuando el LEAD dice que él va a avisar o escribir. Si la IA devuelve `esperar` y el lead pide que lo llamen o
+     * contacten, o acepta probar o ver la plataforma, y NO dice que él avisa, es `llamar`: Juan lo llama ese día en la franja. Las
+     * demás acciones no se tocan.
+     *
+     * @param string $accion Acción que devolvió la IA.
+     * @param string $texto  Lo que escribió el lead.
+     *
+     * @return string La acción, corregida si hacía falta.
+     */
+    public function corregir_la_accion(string $accion, string $texto): string
+    {
+        if ($accion !== LeadCompromiso::ACCION_ESPERAR) {
+            return $accion;
+        }
+
+        $limpio = $this->texto_sin_tildes($texto);
+
+        /* Dice que ÉL avisa, escribe o llama: es esperar de verdad. */
+        $avisa_el = preg_match('/\b(?:te|les|lo)\s+(?:aviso|avisamos|escribo|escribimos|llamo|llamamos|mando|confirmo|confirmamos|contacto|digo|contesto|respondo)\b|\bme\s+(?:comunico|pongo en contacto|contacto)\b|\bavis(?:o|are|aremos)\b|\b(?:yo|nosotros)\s+(?:les?\s+|te\s+)?(?:aviso|escribo|llamo|mando|confirmo|hablo)\b/u', $limpio) === 1;
+        if ($avisa_el) {
+            return $accion;
+        }
+
+        $pide_contacto = preg_match('/\b(?:llamame|llamenme|llamen|llamarme|llamarnos|llamanos|contactame|contactenme|contactarme|me\s+(?:llamen|llamas|llames|llamar|pueden\s+llamar|podes\s+llamar|comuniquen)|que\s+me\s+(?:llamen|llames|contacten))\b/u', $limpio) === 1;
+        $acepta        = preg_match('/\b(?:quiero|queremos|me\s+gustaria|dale|vamos)\b.{0,40}\b(?:probar|probarlo|probarla|ver|verlo|verla|demo|plataforma|empezar|arrancar)\b/u', $limpio) === 1;
+
+        return ($pide_contacto || $acepta) ? LeadCompromiso::ACCION_LLAMAR : $accion;
+    }
+
+    /**
+     * Un compromiso `llamar` armado desde el texto del lead cuando la IA no vio ninguno (ronda 5, caso Valeria).
+     *
+     * Sólo con un pedido EXPLÍCITO de que lo llamen más una hora o franja y sin ninguna palabra de día o fecha (si el lead nombró un
+     * día, la fecha la tiene que calcular la IA: acá no se inventa). Las horas de la 1 a las 7 se toman de la tarde («las 5» = 17:00).
+     *
+     * @param string $texto Lo que escribió el lead.
+     *
+     * @return array<string, mixed>|null El mismo contrato que devuelve la IA (sin `fecha`), o null si no es un pedido explícito.
+     */
+    private function compromiso_del_pedido_de_llamada(string $texto): ?array
+    {
+        $limpio = $this->texto_sin_tildes($texto);
+
+        if (preg_match('/\b(?:llamame|llamenme|llamen|llamarme|me\s+(?:llamen|llamas|llames|llamar|pueden\s+llamar|podes\s+llamar))\b/u', $limpio) !== 1) {
+            return null;
+        }
+        if (preg_match('/\b(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo|manana|semana|mes|finde)\b|\b\d{1,2}\/\d{1,2}\b/u', $limpio) === 1) {
+            return null;
+        }
+
+        $a_24_horas = function (string $hora, string $minutos): string {
+            $h = (int) $hora;
+            $h = ($h >= 1 && $h <= 7) ? $h + 12 : $h;
+
+            return str_pad((string) $h, 2, '0', STR_PAD_LEFT) . ':' . ($minutos !== '' ? $minutos : '00');
+        };
+
+        $json = ['hay_compromiso' => true, 'accion' => LeadCompromiso::ACCION_LLAMAR, 'cita' => trim($texto)];
+        if (preg_match('/\b(?:despues|luego)\s+de\s+la[s]?\s+(\d{1,2})(?::(\d{2}))?/u', $limpio, $m) === 1) {
+            $json['desde'] = $a_24_horas($m[1], isset($m[2]) ? $m[2] : '');
+        } elseif (preg_match('/\b(?:hasta|antes\s+de)\s+la[s]?\s+(\d{1,2})(?::(\d{2}))?/u', $limpio, $m) === 1) {
+            $json['hasta'] = $a_24_horas($m[1], isset($m[2]) ? $m[2] : '');
+        } elseif (preg_match('/\ba\s+la[s]?\s+(\d{1,2})(?::(\d{2}))?/u', $limpio, $m) === 1) {
+            $json['hora'] = $a_24_horas($m[1], isset($m[2]) ? $m[2] : '');
+        } else {
+            return null;
+        }
+
+        return $json;
+    }
+
+    /**
+     * La fecha de un pedido con hora pero sin día: hoy si esa hora todavía no pasó, mañana si ya pasó.
+     *
+     * @param string $hora `HH:MM` (24 horas) de referencia.
+     *
+     * @return string `AAAA-MM-DD`.
+     */
+    private function fecha_de_la_hora_sin_dia(string $hora): string
+    {
+        $ahora = AppTime::now();
+        $hoy   = Carbon::createFromFormat('Y-m-d H:i', $ahora->format('Y-m-d') . ' ' . $hora, $ahora->getTimezone());
+
+        return ($hoy === false || $hoy->gt($ahora)) ? $ahora->format('Y-m-d') : $ahora->copy()->addDay()->format('Y-m-d');
+    }
+
+    /**
+     * Minúsculas y sin tildes, para las expresiones que leen lo que escribió el lead.
+     *
+     * @param string $texto
+     *
+     * @return string
+     */
+    private function texto_sin_tildes(string $texto): string
+    {
+        return strtr(mb_strtolower($texto), ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n']);
     }
 
     /**
