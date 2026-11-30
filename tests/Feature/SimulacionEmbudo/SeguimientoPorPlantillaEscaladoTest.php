@@ -94,4 +94,24 @@ class SeguimientoPorPlantillaEscaladoTest extends BaseDeLaSimulacionEmbudo
         $this->assertCount(0, $this->envios->plantillas, 'Un lead escalado no recibe el seguimiento por plantilla.');
         $this->assertSame([], $this->envios->textos);
     }
+
+    /**
+     * Ronda 8: la cancelación por escalado alcanza sólo a los pasos del embudo; un mensaje que programó una persona (sin `paso_embudo`)
+     * no se cancela.
+     *
+     * @return void
+     */
+    public function test_un_mensaje_programado_por_una_persona_no_se_cancela(): void
+    {
+        $lead = $this->lead_listo(true);
+        $manual = \App\Models\LeadScheduledMessage::create([
+            'lead_id' => (int) $lead->id, 'scheduled_send_at' => \Carbon\Carbon::now()->addDays(2),
+            'mode' => \App\Models\LeadScheduledMessage::MODE_TEXTO_LIBRE, 'content' => 'Te escribo como quedamos.', 'cancel_if_lead_replies' => false,
+            'status' => \App\Models\LeadScheduledMessage::STATUS_PENDIENTE, 'created_by_admin_id' => (int) $this->admin->id,
+        ]);
+
+        app(LeadFollowupService::class)->process_all_active_leads();
+
+        $this->assertSame(\App\Models\LeadScheduledMessage::STATUS_PENDIENTE, (string) $manual->fresh()->status, 'Lo programó una persona: sigue pendiente.');
+    }
 }

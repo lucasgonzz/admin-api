@@ -194,4 +194,44 @@ class CompromisosDeLaTerceraSimulacionTest extends BaseDeReferidosYCompromisos
             $this->assertFalse(DetectarCompromisoEnMensajeJob::el_texto_sugiere_un_compromiso($texto), $texto);
         }
     }
+
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public function mensajes_que_no_son_un_aplazamiento(): array
+    {
+        return [
+            'ahora no puedo'          => ['ahora no puedo, estoy manejando. escribime a la tarde'],
+            'lo veo re bien'          => ['lo veo re bien, escribime mañana y arrancamos'],
+            'ahora no tengo sistema'  => ['me interesa! ahora no tengo sistema, escribime mañana'],
+            'ahora no estoy en local' => ['ahora no estoy en el local, escribime a las 5 y lo vemos'],
+        ];
+    }
+
+    /**
+     * Ronda 8. CONTROLES NEGATIVOS: pedir que le escriban a otra hora, con interés o sin poder atender ahora NO es aplazar la decisión: el
+     * lead queda como estaba (en_pausa lo sacaría del tablero y cerraría sus tareas).
+     *
+     * @dataProvider mensajes_que_no_son_un_aplazamiento
+     *
+     * @param string $texto
+     *
+     * @return void
+     */
+    public function test_pedir_otra_hora_no_pausa(string $texto): void
+    {
+        $this->ir_a('2026-11-26 12:00:00');
+        $lead = $this->lead_de_ro(['phone' => self::TELEFONO_DE_GRACIELA, 'contact_name' => 'Ana']);
+        $this->saliente_a_las($lead, 'El plan Intermedio son $42.700 por mes. ¿Querés que Juan, del equipo, te muestre la plataforma?', '2026-11-26 09:00:00');
+        $this->fakear_la_ia_de_compromisos([['hay_compromiso' => true, 'fecha' => '2026-11-27', 'accion' => 'escribir', 'cita' => $texto]]);
+
+        $this->postear_kapso(self::TELEFONO_DE_GRACIELA, $texto)->assertStatus(200);
+        $jobs = $this->jobs_encolados(DetectarCompromisoEnMensajeJob::class);
+        $this->assertCount(1, $jobs, 'Precondición: el webhook despachó la detección.');
+        $this->correr_job($jobs->last());
+
+        $lead = $lead->fresh();
+        $this->assertCount(1, $this->compromisos_de($lead, 'vigente'), 'Precondición: el compromiso se creó.');
+        $this->assertSame('contactado', (string) $lead->status, $texto);
+    }
 }
