@@ -2192,6 +2192,12 @@ class WhatsappWebhookController extends Controller
             ->with('attachments')
             ->find($inbound_lead_message->id);
 
+        /* Una planilla (xls, xlsx, csv, ods) que llega por el chat de ventas deja una tarea para Lucas (simulación del embudo, U8a):
+           Martín promete importar un Excel gratis y esa promesa la cumple una persona. Nunca tira la recepción del mensaje. */
+        if (! empty($parsed['inbound_media'])) {
+            \App\Services\LeadExcelRecibidoService::avisar_si_es_planilla($lead, $inbound_lead_message);
+        }
+
         // El original queda en BD; el onboarding recibe el CTA sin su código acreditado.
         $content = \App\Services\LeadAtribucionService::contenido_para_agente($inbound_lead_message);
         LeadBroadcastService::emit_conversation_updated((int) $lead->id, (int) $inbound_lead_message->id);
