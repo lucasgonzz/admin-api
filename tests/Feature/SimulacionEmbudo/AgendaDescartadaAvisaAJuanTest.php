@@ -182,4 +182,26 @@ class AgendaDescartadaAvisaAJuanTest extends BaseDeLaSimulacionEmbudo
         $tareas = AdminTask::query()->where('lead_id', (int) $lead->id)->where('content', 'like', '%' . $pedido . '%')->get();
         $this->assertCount(1, $tareas, 'Juan recibe el pedido de agendar.');
     }
+
+    /**
+     * Si la tarea `embudo_pedido_agenda` anterior está CERRADA y no hay otra abierta, un pedido posterior crea una tarea nueva (no se pierde).
+     *
+     * @return void
+     */
+    public function test_con_la_tarea_anterior_cerrada_el_pedido_nuevo_crea_otra(): void
+    {
+        $lead = $this->lead_con_demo_reservada('mejor lo dejamos para otro día');
+        $this->generar_con_cancelar($lead, 'Listo, ya cancelé la demo.');
+        $primera = AdminTask::query()->where('lead_id', (int) $lead->id)->where('created_via', 'embudo_pedido_agenda')->first();
+        $this->assertNotNull($primera, 'Precondición: nació la primera tarea.');
+        $primera->is_done = true;
+        $primera->save();
+
+        $this->avanzar(60);
+        $this->mensaje_del_lead($lead, 'che, cancelame igual esa demo');
+        $this->generar_con_cancelar($lead, 'Listo, ya cancelé la demo.');
+
+        $abiertas = AdminTask::query()->where('lead_id', (int) $lead->id)->where('is_done', false)->where('content', 'like', '%cancelame igual esa demo%')->count();
+        $this->assertSame(1, $abiertas, 'El pedido nuevo quedó en una tarea abierta.');
+    }
 }
