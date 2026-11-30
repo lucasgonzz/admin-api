@@ -275,4 +275,87 @@ class CompromisosDeLaTerceraSimulacionTest extends BaseDeReferidosYCompromisos
 
         $this->assertSame('2026-12-01 18:00:00', $this->fecha_ar($this->compromisos_de($lead->fresh(), 'vigente')->first()->vence_at));
     }
+
+    /**
+     * @return array<string, array{0: string, 1: string, 2: string, 3: string, 4: string, 5: string}> hoy, texto del lead, acción de la IA, fecha de la IA, vencimiento esperado
+     */
+    public function tabla_del_finde(): array
+    {
+        return [
+            'lunes, el miércoles'           => ['2026-11-30 12:00:00', 'escribime el miércoles', 'escribir', '2026-12-02', '2026-12-02 10:00:00', ''],
+            'martes, el jueves'             => ['2026-12-01 12:00:00', 'escribime el jueves', 'escribir', '2026-12-03', '2026-12-03 10:00:00', ''],
+            'lunes, mañana'                 => ['2026-11-30 12:00:00', 'escribime mañana', 'escribir', '2026-12-01', '2026-12-01 10:00:00', ''],
+            'finde + miércoles'             => ['2026-11-30 12:00:00', 'el finde no puedo, escribime el miércoles', 'escribir', '2026-12-02', '2026-12-02 10:00:00', ''],
+            'finde + mañana'                => ['2026-11-30 12:00:00', 'el finde lo charlo pero escribime mañana', 'escribir', '2026-12-01', '2026-12-01 10:00:00', ''],
+            'finde en pasado'               => ['2026-11-30 12:00:00', 'el finde estuve afuera, escribime el jueves', 'escribir', '2026-12-03', '2026-12-03 10:00:00', ''],
+            'sábado, el finde que viene'    => ['2026-11-28 12:00:00', 'el finde que viene lo hablo con mi marido y te aviso', 'esperar', '2026-12-01', '2026-12-07 10:30:00', ''],
+        ];
+    }
+
+    /**
+     * Ronda 9, punto 3. La tabla de la revisión: «el finde» sólo corrige un fin de semana FUTURO sin otro día ni momento nombrado; con otro
+     * día, otro momento o en tiempo pasado se respeta la fecha de la IA; «el finde que viene» dicho un sábado es el lunes posterior a ESE
+     * fin de semana (el siguiente).
+     *
+     * @dataProvider tabla_del_finde
+     *
+     * @param string $hoy
+     * @param string $texto
+     * @param string $accion
+     * @param string $fecha_ia
+     * @param string $esperado
+     *
+     * @return void
+     */
+    public function test_la_tabla_del_finde(string $hoy, string $texto, string $accion, string $fecha_ia, string $esperado): void
+    {
+        $this->ir_a($hoy);
+        $lead = $this->lead_de_ro(['phone' => self::TELEFONO_DE_GRACIELA, 'contact_name' => 'Graciela']);
+        $this->saliente_a_las($lead, 'El plan Intermedio son $42.700 por mes. ¿Querés que Juan te muestre la plataforma?', \Carbon\Carbon::now()->subHours(3)->format('Y-m-d H:i:s'));
+        $this->fakear_la_ia_de_compromisos([['hay_compromiso' => true, 'fecha' => $fecha_ia, 'accion' => $accion, 'cita' => $texto]]);
+
+        $this->postear_kapso(self::TELEFONO_DE_GRACIELA, $texto)->assertStatus(200);
+        $this->correr_job($this->jobs_encolados(DetectarCompromisoEnMensajeJob::class)->last());
+
+        $compromiso = $this->compromisos_de($lead->fresh(), 'vigente')->first();
+        $this->assertNotNull($compromiso, 'Se creó el compromiso.');
+        $this->assertSame($esperado, $this->fecha_ar($compromiso->vence_at), $texto);
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: string}>
+     */
+    public function aplazamientos_de_la_hora_con_esperar(): array
+    {
+        return [
+            'atendiendo'         => ['me encanta! ahora estoy atendiendo, a la tarde te escribo yo', 'esperar'],
+            'mañana a la mañana' => ['buenísimo, mañana a la mañana te escribo y arrancamos', 'esperar'],
+            'por ahora no puedo' => ['por ahora no puedo hablar, escribime el lunes', 'escribir'],
+        ];
+    }
+
+    /**
+     * Ronda 9, punto 4. CONTROLES NEGATIVOS: `esperar` pasa por la MISMA regla de aplazamiento de la decisión que `escribir`; el aplazamiento
+     * de la HORA («estoy atendiendo», «mañana a la mañana te escribo», «por ahora no puedo hablar») no pausa.
+     *
+     * @dataProvider aplazamientos_de_la_hora_con_esperar
+     *
+     * @param string $texto
+     * @param string $accion
+     *
+     * @return void
+     */
+    public function test_aplazar_la_hora_no_pausa_tampoco_con_esperar(string $texto, string $accion): void
+    {
+        $this->ir_a('2026-11-26 12:00:00');
+        $lead = $this->lead_de_ro(['phone' => self::TELEFONO_DE_GRACIELA, 'contact_name' => 'Ana']);
+        $this->saliente_a_las($lead, 'El plan Intermedio son $42.700 por mes. ¿Querés que Juan, del equipo, te muestre la plataforma?', '2026-11-26 09:00:00');
+        $this->fakear_la_ia_de_compromisos([['hay_compromiso' => true, 'fecha' => '2026-11-27', 'accion' => $accion, 'cita' => $texto]]);
+
+        $this->postear_kapso(self::TELEFONO_DE_GRACIELA, $texto)->assertStatus(200);
+        $this->correr_job($this->jobs_encolados(DetectarCompromisoEnMensajeJob::class)->last());
+
+        $this->assertCount(1, $this->compromisos_de($lead->fresh(), 'vigente'), 'Precondición: el compromiso se creó.');
+        $this->assertSame('contactado', (string) $lead->fresh()->status, $texto);
+    }
 }

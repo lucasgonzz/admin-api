@@ -194,4 +194,52 @@ class AdjuntoEscaladoYFragmentosTest extends BaseDeLaSimulacionEmbudo
         $mensaje = $this->turno($con_planilla->fresh(), $this->paquete_ia('Gracias por la planilla. Mientras tanto creá tu prueba: ' . $link, 'contactado'));
         $this->assertSame(1, substr_count((string) $mensaje->content, $link), 'Ya traía el link: no se repite.');
     }
+
+    /**
+     * Ronda 9, punto 2: el link por planilla sale UNA sola vez por lead; tres turnos seguidos lo llevan una vez.
+     *
+     * @return void
+     */
+    public function test_el_link_por_planilla_sale_una_sola_vez(): void
+    {
+        $lead = $this->lead_en_charla('contactado', 2);
+        $this->avanzar(60);
+        $this->mandar_planilla($lead);
+        $link = \App\Services\LeadOfertaDePruebaService::link();
+
+        $total = 0;
+        foreach (['Gracias por la planilla. ¿Cuántos proveedores tenés?', 'Dale, anotado. ¿Y cuántos productos?', 'Perfecto. ¿Usás balanza?'] as $texto) {
+            $this->avanzar(60);
+            $this->mensaje_del_lead($lead, 'seguimos');
+            $total += substr_count((string) $this->turno($lead->fresh(), $this->paquete_ia($texto, 'contactado'))->content, $link);
+        }
+
+        $this->assertSame(1, $total, 'El link salió una vez en tres turnos.');
+    }
+
+    /**
+     * Ronda 9, punto 2. CONTROLES NEGATIVOS: un cliente con reclamo de soporte (fuera del embudo) o un lead escalado con motivo no
+     * reciben el link de la prueba por mandar una planilla.
+     *
+     * @return void
+     */
+    public function test_el_link_por_planilla_no_va_a_clientes_ni_a_escalados(): void
+    {
+        $link = \App\Services\LeadOfertaDePruebaService::link();
+
+        $cliente = $this->lead_en_charla('contactado', 2);
+        $this->avanzar(60);
+        $this->mandar_planilla($cliente);
+        $cliente->fuera_del_embudo_motivo = 'cliente_soporte';
+        $cliente->save();
+        $this->assertStringNotContainsString($link, (string) $this->turno($cliente->fresh(), $this->paquete_ia('Gracias, lo ve Soporte.', 'contactado'))->content);
+
+        $escalado = $this->lead_en_charla('contactado', 2);
+        $this->avanzar(60);
+        $this->mandar_planilla($escalado);
+        $escalado->requiere_intervencion_humana = true;
+        $escalado->intervencion_motivo          = 'Pidió hablar con una persona';
+        $escalado->save();
+        $this->assertStringNotContainsString($link, (string) $this->turno($escalado->fresh(), $this->paquete_ia('Gracias por la planilla.', 'contactado'))->content);
+    }
 }
