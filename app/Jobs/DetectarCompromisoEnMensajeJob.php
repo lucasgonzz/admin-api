@@ -173,6 +173,8 @@ class DetectarCompromisoEnMensajeJob implements ShouldQueue
             '/\bte (?:escribo|aviso|llamo|confirmo|contesto|hablo|digo|mando|paso|respondo)\b/',
             '/\bme (?:comunico|pongo en contacto|contacto)\b/',
             '/\b(?:llamame|llamenme|llamen|escribime|escribanme|avisame|avisenme|hablame|contactame)\b/',
+            /* Tercera persona (ronda 7, «que me llame después de las 5»): «que me llame/contacte/escriba», «me pueden llamar», «me llaman». */
+            '/\bque\s+me\s+(?:llame|llamen|contacte|contacten|escriba|escriban|hable|hablen|avise|avisen)\b|\bme\s+(?:pueden|podes|podrian|podrias|puede)\s+(?:llamar|escribir|contactar|avisar)\b|\bme\s+(?:llaman|llamas|escriben|contactan|avisan)\b/',
             /* Momentos del día. */
             '/\b(?:a|por) la (?:tarde|noche|manana|mananita)\b/',
         ];

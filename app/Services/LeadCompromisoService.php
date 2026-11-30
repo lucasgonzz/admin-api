@@ -458,11 +458,38 @@ class LeadCompromisoService
         }
 
         /* Ronda 5 (Graciela): el lead que aplazó la decisión después de una oferta («todavía no, lo hablo y te aviso») queda en pausa. */
-        if ($origen === LeadCompromiso::ORIGEN_IA_MENSAJE && (string) $limpios['accion'] === LeadCompromiso::ACCION_ESPERAR) {
+        if ($origen === LeadCompromiso::ORIGEN_IA_MENSAJE
+            && ((string) $limpios['accion'] === LeadCompromiso::ACCION_ESPERAR
+                || ((string) $limpios['accion'] === LeadCompromiso::ACCION_ESCRIBIR && $this->aplazo_en_sus_ultimos_mensajes($lead)))) {
             $this->pausar_si_aplazo_despues_de_una_oferta($lead);
         }
 
         return $nuevo->fresh();
+    }
+
+    /**
+     * ¿El lead aplazó la decisión en alguno de sus últimos mensajes («todavía no», «lo hablo con mi marido», «más adelante»)?
+     *
+     * Ronda 7 (Graciela): el compromiso que salió de «dale escribime el lunes» era `escribir`, no `esperar`; el aplazamiento estaba en el
+     * mensaje anterior. Sin esto, quien pide que le escriban sin haber aplazado nada (quiere seguir) quedaría pausado.
+     *
+     * @param Lead $lead
+     *
+     * @return bool
+     */
+    private function aplazo_en_sus_ultimos_mensajes(Lead $lead): bool
+    {
+        $mensajes = LeadMessage::query()->where('lead_id', (int) $lead->id)->where('sender', 'lead')->where('is_status_event', false)
+            ->orderByDesc('id')->limit(4)->pluck('content');
+
+        foreach ($mensajes as $contenido) {
+            $limpio = strtr(mb_strtolower((string) $contenido), ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ñ' => 'n']);
+            if (preg_match('/\b(?:todavia\s+no|por\s+ahora\s+no|ahora\s+no|mas\s+adelante|no\s+es\s+el\s+momento|lo\s+(?:hablo|charlo|consulto|pienso|veo|pensamos|hablamos|charlamos|consultamos)\b)/u', $limpio) === 1) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
