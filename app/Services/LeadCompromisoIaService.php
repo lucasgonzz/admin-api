@@ -392,8 +392,12 @@ TXT;
     }
 
     /**
-     * Si el lead dijo «el finde» / «el fin de semana», el compromiso no puede vencer antes del lunes siguiente al fin de semana: ese
-     * lunes a las 10:30 (media mañana, dentro de la franja de 9 a 21). Si la IA ya puso una fecha posterior, se respeta.
+     * Si el lead habla de un fin de semana FUTURO («lo hablo el finde y te aviso») y no nombra otro día ni momento, el compromiso vence el
+     * lunes siguiente a ese fin de semana a las 10:30 (dentro de la franja de 9 a 21), diga lo que diga la IA.
+     *
+     * No corrige: el tiempo pasado («el finde estuve afuera»), ni cuando el lead nombra otro día o momento («mañana», «el miércoles», «la
+     * semana que viene», una fecha, «a la tarde»): ahí manda la fecha de la IA. «El finde que viene» dicho un sábado o domingo es el fin
+     * de semana siguiente: el lunes posterior a ESE.
      *
      * @param string $vence_at `AAAA-MM-DD` o `AAAA-MM-DD HH:MM` que calculó la IA.
      * @param string $texto    Lo que dijo el lead (y la cita).
@@ -402,30 +406,32 @@ TXT;
      */
     private function despues_del_fin_de_semana(string $vence_at, string $texto): string
     {
-        if (preg_match('/\b(?:el\s+)?(?:finde|fin\s+de\s+semana)\b/u', $this->texto_sin_tildes($texto)) !== 1) {
+        $limpio = $this->texto_sin_tildes($texto);
+        if (preg_match('/\b(?:finde|fin\s+de\s+semana)\b/u', $limpio) !== 1) {
+            return $vence_at;
+        }
+
+        /* Tiempo pasado: ese fin de semana ya fue. */
+        if (preg_match('/\b(?:finde|fin\s+de\s+semana)\s+(?:estuve|estuvimos|charle|charlamos|hable|hablamos|pude|no\s+pude|pase|pasamos|fui|fuimos|salimos|viaje|trabaje|pasado)\b/u', $limpio) === 1) {
+            return $vence_at;
+        }
+
+        /* Otro día o momento nombrado: manda la fecha de la IA. */
+        if (preg_match('/\b(?:manana|hoy|lunes|martes|miercoles|jueves|viernes|semana\s+(?:que\s+viene|proxima)|proxima\s+semana|mes\s+que\s+viene)\b|\b\d{1,2}\/\d{1,2}\b|\ba\s+la\s+(?:tarde|noche)\b/u', $limpio) === 1) {
             return $vence_at;
         }
 
         $ahora = AppTime::now();
-        /* Lunes siguiente: desde el sábado o domingo, el que viene; desde lunes a viernes, el del fin de semana que viene. */
-        $lunes = $ahora->copy()->startOfDay()->next(Carbon::MONDAY)->setTime(10, 30);
-        if ($ahora->dayOfWeek === Carbon::MONDAY) {
-            $lunes = $ahora->copy()->startOfDay()->addWeek()->setTime(10, 30);
+        $lunes = $ahora->dayOfWeek === Carbon::MONDAY
+            ? $ahora->copy()->startOfDay()->addWeek()->setTime(10, 30)
+            : $ahora->copy()->startOfDay()->next(Carbon::MONDAY)->setTime(10, 30);
+
+        /* «El finde que viene» dicho en pleno fin de semana es el siguiente. */
+        if (in_array($ahora->dayOfWeek, [Carbon::SATURDAY, Carbon::SUNDAY], true)
+            && preg_match('/\b(?:finde|fin\s+de\s+semana)\s+(?:que\s+viene|proximo|siguiente)\b/u', $limpio) === 1) {
+            $lunes = $lunes->copy()->addWeek();
         }
 
-        /* Si además nombró otro día o una semana («el finde y el martes te aviso», «después del finde de la semana que viene»), manda lo que
-           calculó la IA siempre que no sea antes de ese lunes. */
-        $limpio = $this->texto_sin_tildes($texto);
-        if (preg_match('/\b(?:lunes|martes|miercoles|jueves|viernes|semana\s+(?:que\s+viene|proxima)|proxima\s+semana|mes\s+que\s+viene)\b|\b\d{1,2}\/\d{1,2}\b/u', $limpio) === 1) {
-            try {
-                return Carbon::parse($vence_at, $ahora->getTimezone())->lt($lunes) ? $lunes->format('Y-m-d H:i') : $vence_at;
-            } catch (\Throwable $e) {
-                return $vence_at;
-            }
-        }
-
-        /* Sólo «el finde»: vence ese lunes a media mañana, diga lo que diga la IA (devolvía el martes y el borrador preguntaba por el
-           finde antes de que llegara). */
         return $lunes->format('Y-m-d H:i');
     }
 

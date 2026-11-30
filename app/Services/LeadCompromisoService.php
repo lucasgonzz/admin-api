@@ -458,9 +458,10 @@ class LeadCompromisoService
         }
 
         /* Ronda 5 (Graciela): el lead que aplazó la decisión después de una oferta («todavía no, lo hablo y te aviso») queda en pausa. */
+        /* Ronda 9: `esperar` y `escribir` pasan por LA MISMA regla (aplazar la decisión); nada pausa sin ella. */
         if ($origen === LeadCompromiso::ORIGEN_IA_MENSAJE
-            && ((string) $limpios['accion'] === LeadCompromiso::ACCION_ESPERAR
-                || ((string) $limpios['accion'] === LeadCompromiso::ACCION_ESCRIBIR && $this->aplazo_en_sus_ultimos_mensajes($lead)))) {
+            && in_array((string) $limpios['accion'], [LeadCompromiso::ACCION_ESPERAR, LeadCompromiso::ACCION_ESCRIBIR], true)
+            && $this->aplazo_en_sus_ultimos_mensajes($lead)) {
             $this->pausar_si_aplazo_despues_de_una_oferta($lead);
         }
 
@@ -494,7 +495,7 @@ class LeadCompromisoService
 
         /* Aplazar la DECISIÓN: «todavía no», «por ahora no», «lo tengo que pensar», «lo pienso y te aviso», «lo hablo con mi marido y te…»,
            «más adelante lo vemos». Ni «ahora no puedo» ni «lo veo re bien»: eso es la hora o el interés, no la decisión. */
-        $patron = '/\btodavia\s+no\s*(?:[,.;!]|$|\b(?:lo\s+decido|me\s+decido|es\s+el\s+momento))|\bpor\s+ahora\s+no\b|\blo\s+tengo\s+que\s+pensar\b|\blo\s+(?:pienso|pensamos|voy\s+a\s+pensar)\s+y\s+te\b|\blo\s+(?:hablo|charlo|consulto|hablamos|charlamos|consultamos)\s+con\b.{0,40}\by\s+(?:te|les|despues)\b|\bmas\s+adelante\s+(?:lo\s+vemos|lo\s+retomamos|retomamos|lo\s+retomo)\b/u';
+        $patron = '/\btodavia\s+no\s*(?:[,.;!]|$|\b(?:lo\s+decido|me\s+decido|es\s+el\s+momento))|\bpor\s+ahora\s+no\s+(?:lo\s+voy\s+a|me\s+interesa|lo\s+decido)\b|\blo\s+tengo\s+que\s+pensar\b|\blo\s+(?:pienso|pensamos|voy\s+a\s+pensar)\s+y\s+te\b|\blo\s+(?:hablo|charlo|consulto|hablamos|charlamos|consultamos)\s+con\b.{0,40}\by\s+(?:te|les|despues)\b|\bmas\s+adelante\s+(?:lo\s+vemos|lo\s+retomamos|retomamos|lo\s+retomo)\b/u';
         foreach ($mensajes as $contenido) {
             if (preg_match($patron, $normalizar($contenido)) === 1) {
                 return true;
