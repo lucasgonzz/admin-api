@@ -54,6 +54,23 @@ class Implementation extends Model
     const ETAPA_HEREDADA = 8;
 
     /**
+     * Valor de `automation_mode` de una implementación que ACOMPAÑA un sistema que ya está vivo (cliente en
+     * prueba con datos): no se instala nada ni se aplica el user setup (`migrate:fresh`). Para todo lo
+     * automático equivale a `manual` porque `is_automated()` sólo mira `=== 'auto'`.
+     *
+     * @var string
+     */
+    const MODO_ACOMPANAMIENTO = 'acompanamiento';
+
+    /**
+     * Etapas que NO aplican en el modo acompañamiento: la 2 (instalación + user setup). Es el ÚNICO lugar
+     * donde vive "qué etapas se omiten"; el alta, el avance, el estado y los frenos lo leen de acá.
+     *
+     * @var array<int, int>
+     */
+    const ETAPAS_OMITIDAS_EN_ACOMPANAMIENTO = [2];
+
+    /**
      * @var array<int, string>
      */
     protected $guarded = [];
@@ -104,6 +121,47 @@ class Implementation extends Model
     public function is_automated(): bool
     {
         return ((string) ($this->automation_mode ?? 'manual')) === 'auto';
+    }
+
+    /**
+     * Indica si la implementación está en modo ACOMPAÑAMIENTO (sobre un sistema vivo, sin instalar).
+     *
+     * @return bool
+     */
+    public function es_acompanamiento(): bool
+    {
+        return ((string) $this->automation_mode) === self::MODO_ACOMPANAMIENTO;
+    }
+
+    /**
+     * Indica si la etapa dada se omite en esta implementación (sólo ocurre en acompañamiento).
+     *
+     * @param int $numero_de_etapa Número de etapa.
+     *
+     * @return bool
+     */
+    public function etapa_omitida(int $numero_de_etapa): bool
+    {
+        return $this->es_acompanamiento() && in_array($numero_de_etapa, self::ETAPAS_OMITIDAS_EN_ACOMPANAMIENTO, true);
+    }
+
+    /**
+     * La primera etapa posterior a `$desde` que aplica en esta implementación. En el modo estándar es
+     * `$desde + 1`; en acompañamiento salta las omitidas (de la 1 se pasa a la 3).
+     *
+     * @param int $desde Etapa de la que se parte.
+     *
+     * @return int
+     */
+    public function siguiente_etapa_aplicable(int $desde): int
+    {
+        $siguiente = $desde + 1;
+
+        while ($this->etapa_omitida($siguiente)) {
+            $siguiente++;
+        }
+
+        return $siguiente;
     }
 
     /**
