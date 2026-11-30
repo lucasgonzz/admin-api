@@ -1210,23 +1210,28 @@ class LeadFlujoEntradaService
                 . "    motivo (es lo único que le avisa a Juan). NO le mandes comerciocity.com como respuesta a eso.\n";
         }
 
-        /* La carga (ensayo del 26/11/2026): Martín le ofreció «te doy una mano para subirlo» a quien pidió la carga gratis.
-           Con el flujo nuevo la carga la hace el lead solo (video dentro de la prueba) o la hacemos nosotros como
-           implementación paga: nunca una ayuda informal por WhatsApp. La prohibición va con o sin lugar en el pool. */
-        $txt .= "  - NO le ofrezcas ayuda con la carga: nada de «te doy una mano para subirlo», «pasame tu Excel», «te lo subo» ni «te lo cargo».\n"
-            . "    NO le pidas ni recibas su Excel, listas ni PDF por WhatsApp: la carga hecha por nosotros es la implementación paga, y la\n"
-            . "    coordina Juan, no vos.\n";
+        /* La carga (ensayo del 26/11/2026): Martín le ofreció «te doy una mano para subirlo» a quien pidió la carga gratis. Nunca una
+           ayuda informal por WhatsApp. Pero (decisión P4=A de la misión simulacion-embudo-perfiles, 29/11/2026) la prueba SÍ incluye
+           UN Excel de artículos importado gratis, igual que le dice Soporte: si lo manda por este chat se lo pasamos al equipo (el sistema
+           deja la tarea `lead_excel` para Lucas). La implementación paga es la carga completa. La prohibición va con o sin lugar en el pool. */
+        $txt .= "  - NO le ofrezcas ayuda con la carga: nada de «te doy una mano para subirlo», «te lo subo» ni «te lo cargo».\n"
+            . "  - En la PRUEBA le importamos gratis UN Excel de artículos (y le asignamos 30 imágenes). Si te manda su Excel por este chat,\n"
+            . "    agradecele y decile que ya se lo pasás al equipo para importarlo en su prueba (no le pidas que lo suba por otro lado). NO le\n"
+            . "    pidas listas ni PDF por WhatsApp. Cargar toda su lista, clientes, saldos, fotos o la configuración a su gusto es la\n"
+            . "    implementación paga, y la coordina Juan, no vos.\n";
 
         if ($hay_lugar) {
             $txt .= "  - Si pide que se lo carguen GRATIS (o si le podés cargar vos los productos): mandale el link de la prueba textual y decile que\n"
-                . "    adentro de la prueba hay un video corto que lo guía para subir su Excel él mismo. Aclará que si prefiere que lo carguemos\n"
-                . "    nosotros, eso es la implementación paga (pago único de " . $precio . ") y la coordina Juan.\n"
+                . "    adentro de la prueba hay un video corto que lo guía para subir su Excel él mismo, y que además le importamos gratis UN Excel\n"
+                . "    de artículos: si prefiere, lo manda por acá y se lo pasás al equipo. Aclará que si quiere que carguemos todo (clientes, saldos,\n"
+                . "    fotos…), eso es la implementación paga (pago único de " . $precio . ") y la coordina Juan.\n"
                 . "    Link (copiar textual, sin cambiarle nada): " . $link . "\n";
         } else {
             /* Sin lugar no hay prueba ni video a donde mandarlo: la prohibición de ayudar con la carga sigue y, como se le
                promete que Juan escribe, se pide la intervención humana (la regla vigente de arriba para «probar»). */
             $txt .= "  - Si pide que se lo carguen GRATIS (o si le podés cargar vos los productos): hoy NO hay lugar, NO le pases ningún link ni\n"
-                . "    le ofrezcas ayuda con la carga. Decile: Juan te escribe para darte el acceso; si prefiere que lo carguemos nosotros, eso es la\n"
+                . "    le ofrezcas ayuda con la carga. Decile: Juan te escribe para darte el acceso (con la prueba le importamos gratis UN Excel de\n"
+                . "    artículos); si prefiere que carguemos todo nosotros, eso es la\n"
                 . "    implementación paga (pago único de " . $precio . "). Y devolvé requiere_intervencion_humana: true con el motivo.\n";
         }
 

@@ -179,7 +179,7 @@ class CorreccionesDelEnsayoTest extends TestCase
         $this->assertStringContainsString('NO le ofrezcas ayuda con la carga', $bloque);
         $this->assertStringContainsString('una mano para subirlo', $bloque, 'La prohibición cita la frase que salió en el ensayo.');
         $this->assertStringContainsString('te lo subo', $bloque);
-        $this->assertStringContainsString('NO le pidas ni recibas su Excel', $bloque);
+        $this->assertStringContainsString('le importamos gratis UN Excel', $bloque, 'Decisión P4=A (29/11/2026): ya no se prohíbe recibir el Excel; se promete el gratis.');
 
         $punto = $this->punto_con($bloque, 'video corto');
         $this->assertNotNull($punto, 'Falta el punto que manda al lead al video de la prueba.');
@@ -200,7 +200,7 @@ class CorreccionesDelEnsayoTest extends TestCase
 
         $this->assertStringContainsString('NO le ofrezcas ayuda con la carga', $bloque);
         $this->assertStringContainsString('una mano para subirlo', $bloque);
-        $this->assertStringContainsString('NO le pidas ni recibas su Excel', $bloque);
+        $this->assertStringContainsString('le importamos gratis UN Excel', $bloque, 'Decisión P4=A (29/11/2026): ya no se prohíbe recibir el Excel; se promete el gratis.');
         $this->assertStringNotContainsString(LeadOfertaDePruebaService::link(), $bloque, 'Sin lugar no se pasa el link.');
         $this->assertStringContainsString('Juan te escribe para darte el acceso', $bloque);
     }
