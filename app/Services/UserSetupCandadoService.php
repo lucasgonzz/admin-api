@@ -72,6 +72,14 @@ class UserSetupCandadoService
      */
     const ESTADOS_DEL_LEAD_QUE_YA_CONFIGURARON = ['ejecutandose', 'exitoso', RunDemoSetupService::ESTADO_SIN_CONFIRMAR];
 
+    /**
+     * Nombre del chequeo que frena instalar y aplicar el user setup en una implementación en modo acompañamiento
+     * (`Implementation::es_acompanamiento()`). Lo comparten `install`, `user-setup` y el botón del panel.
+     *
+     * @var string
+     */
+    const CHEQUEO_MODO_ACOMPANAMIENTO = 'modo_acompanamiento';
+
     /* ==============================================================================================
      | El plan estricto (claude/implementations/{id}/user-setup, el job y el modo automático)
      |============================================================================================= */
@@ -336,6 +344,18 @@ class UserSetupCandadoService
                 : 'Todavía no se aplicó.'
         );
 
+        /* 5. 🔴 Modo ACOMPAÑAMIENTO (sólo aparece en ese caso: las implementaciones estándar conservan sus cuatro chequeos de siempre).
+           La implementación acompaña un sistema que YA opera: el user setup es migrate:fresh y lo vaciaría. Nunca aplica, y en el
+           panel es un DURO (no se fuerza). */
+        if ($implementation->es_acompanamiento()) {
+            $chequeos[] = $this->chequeo(
+                self::CHEQUEO_MODO_ACOMPANAMIENTO,
+                false,
+                'La implementación está en modo acompañamiento: acompaña un sistema que ya opera y el user setup / la instalación NO se '
+                    . 'ejecutan nunca (migrate:fresh le borraría todos los datos). No se puede forzar.'
+            );
+        }
+
         return $chequeos;
     }
 
@@ -538,7 +558,15 @@ class UserSetupCandadoService
             if ($proteccion['chequeo'] === 'sin_aplicar_antes' && ! $proteccion['ok']) {
                 $protecciones[$indice]['detalle'] = 'El user setup ya se aplicó el ' . $implementation->user_setup_executed_at->format('d/m/Y H:i') . '.';
             }
+
+            /* DURO 5. 🔴 El modo acompañamiento NO es forzable: se pasa de las forzables a los duros, así `force` + nombre no lo salta. */
+            if ($proteccion['chequeo'] === self::CHEQUEO_MODO_ACOMPANAMIENTO) {
+                $chequeos[] = $proteccion;
+                unset($protecciones[$indice]);
+            }
         }
+
+        $protecciones = array_values($protecciones);
 
         // La etapa 2 EXACTA es una protección más, pero solo cuando ya la pasó: con la etapa menor falla el duro de arriba.
         if ((int) $implementation->current_stage >= 2) {

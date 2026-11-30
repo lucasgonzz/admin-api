@@ -2935,6 +2935,17 @@ class ClaudeImplementationOpsController extends Controller
                     . '. Cargalas en el panel (Instalaciones) o en la plantilla de variables.'
         );
 
+        /* 10. 🔴 Modo ACOMPAÑAMIENTO (sólo aparece en ese caso: la lista estándar sigue con sus nueve chequeos). Esa implementación acompaña un
+           sistema que ya opera: instalar le pisaría el .env y la base. Es un chequeo en false, así que `impedimento_de_la_instalacion`
+           corta con 422 (dry-run `listo:false`) antes de crear o encolar nada, aun con `marcar_colgadas`. */
+        if ($implementation->es_acompanamiento()) {
+            $chequeos[] = $this->chequeo(
+                UserSetupCandadoService::CHEQUEO_MODO_ACOMPANAMIENTO,
+                false,
+                'La implementación está en modo acompañamiento: acompaña un sistema que ya opera y la instalación no se ejecuta nunca (le pisaría el .env y la base).'
+            );
+        }
+
         return [
             'chequeos'            => $chequeos,
             'estado_previo'       => $estado_previo,
@@ -3180,7 +3191,17 @@ class ClaudeImplementationOpsController extends Controller
         }
 
         /* La señal de la API del cliente: solo en el dry-run, y solo informa (no entra en `listo`). */
-        $senal  = $this->senal_de_la_version_activa($client);
+        $senal  = $implementation->es_acompanamiento()
+            ? [
+                'consultado'           => false,
+                'url'                  => null,
+                'status'               => null,
+                'default_version'      => null,
+                'responde_con_version' => false,
+                // En acompañamiento el sistema ya está vivo (es el motivo del modo): no se le pega al sistema del cliente para preguntarlo.
+                'nota'                 => 'Modo acompañamiento: el sistema ya está vivo, no se consultó su API.',
+            ]
+            : $this->senal_de_la_version_activa($client);
         $avisos = [];
 
         if ($senal['responde_con_version']) {
