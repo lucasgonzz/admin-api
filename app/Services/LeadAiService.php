@@ -8591,7 +8591,8 @@ TXT;
         if ($requiere_intervencion) {
             /* ¿Ya estaba escalado antes de este turno? Se lee ANTES de prender la marca: sin esto el aviso se repetiría en cada turno
              * escalado (el agente ya no se apaga al escalar, 29/11/2026). */
-            $ya_estaba_escalado = (bool) $lead->requiere_intervencion_humana;
+            /* Con motivo: la marca vieja (sin motivo, de hace meses) no cuenta como «ya escalado» (misma regla que la bandeja). */
+            $ya_estaba_escalado = (bool) $lead->requiere_intervencion_humana && $lead->intervencion_motivo !== null;
             $motivo_anterior    = trim((string) $lead->intervencion_motivo);
 
             // Persistir la flag de intervención humana y desactivar respuesta automática de Claude.
