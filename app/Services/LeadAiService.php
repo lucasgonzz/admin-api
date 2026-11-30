@@ -8584,9 +8584,8 @@ TXT;
                     $reparto_escalado = app(\App\Services\EscalationPushNotificationService::class)
                         ->notificar_lead($lead, $motivo_intervencion);
 
-                    $escalation_service = new \App\Services\LeadEscalationWhatsappService(
-                        new \App\Services\WhatsappSendService()
-                    );
+                    /* Por el contenedor (resuelve el WhatsappSendService igual que el `new` de antes) para que los tests puedan espiar el envío. */
+                    $escalation_service = app(\App\Services\LeadEscalationWhatsappService::class);
                     $escalation_notified = $escalation_service->notify($lead, $motivo_intervencion, $reparto_escalado['sin_device']);
                     if (! empty($escalation_notified)) {
                         $admin_notifications_log[] = ['evento' => 'Escalación a humano requerida', 'admins' => $escalation_notified];
