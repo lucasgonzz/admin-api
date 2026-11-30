@@ -1564,7 +1564,7 @@ class LeadFlujoEntradaService
 
         /* Ronda 8: nunca se le sugiere a un lead vender sin facturar ni elegir qué facturar (el prompt lo dice y el modelo a veces no lo
            respeta, Omar #2556). Va primero: vale para todo mensaje, esté o no en la charla. */
-        $parsed = self::sin_facturacion_optativa($parsed);
+        $parsed = self::sin_facturacion_optativa($parsed, self::el_lead_habla_de_facturar($lead));
 
         /* Charla antes de la demo: las guardas deterministas del sí y del link. Corren aunque el gate haya frenado el paquete o pida
            intervención humana (salvo el aviso de Juan, que no le agrega texto a un paquete derivado). */
@@ -1971,38 +1971,82 @@ class LeadFlujoEntradaService
     public const FRASE_DE_FACTURACION = 'El sistema emite la factura electrónica (ARCA) de lo que vendés; cómo organizar tu facturación lo ves con tu contador.';
 
     /**
-     * Reemplaza toda oración que sugiera vender sin facturar o elegir qué facturar por {@see FRASE_DE_FACTURACION} (una sola vez).
+     * ¿Lo último que escribió el lead habla de facturar?
      *
-     * Se compara normalizado (minúsculas, sin tildes ni signos): «sin facturar», «facturás sólo si querés», «qué facturás y qué no»,
-     * «no hace falta facturar todo», «podés no facturar», «si no le ponés punto de venta».
+     * @param Lead $lead
      *
-     * @param array<string, mixed> $parsed Paquete del agente.
+     * @return bool
+     */
+    private static function el_lead_habla_de_facturar(Lead $lead): bool
+    {
+        $ultimo = LeadMessage::query()->where('lead_id', (int) $lead->id)->where('sender', 'lead')->where('is_status_event', false)->orderByDesc('id')->value('content');
+
+        return strpos(LeadPidePersonaDetector::normalizar((string) $ultimo), 'factur') !== false;
+    }
+
+    /**
+     * Reemplaza por {@see FRASE_DE_FACTURACION} las oraciones que sugieren vender sin facturar o elegir qué facturar (Omar #2556, Diego
+     * #2604, Omar #2614).
+     *
+     * Trabaja por LÍNEA y, dentro de cada línea, por oración: conserva los saltos de línea, las viñetas y la puntuación del resto. Una
+     * oración se reemplaza sólo si junta «factur» con una marca de elección u omisión («no tenés que facturar», «factura lo que vos
+     * decidas», «sólo si querés», «elegís qué ventas facturar», «sin facturar», «control interno», «la cargás como remito», «lo manejás
+     * vos» hablando de facturar), salvo «ninguna venta sin facturar» y parecidos. La frase fija sale UNA vez, en el lugar de la primera
+     * oración reemplazada; las demás se quitan. Una pregunta con la marca también se reemplaza (la frase no lleva signo de pregunta). Nunca
+     * queda el mensaje vacío: la frase siempre está.
+     *
+     * @param array<string, mixed> $parsed            Paquete del agente.
+     * @param bool                 $habla_de_facturar true si lo último que escribió el lead habla de facturar (para «eso lo manejás vos»).
      *
      * @return array<string, mixed> El paquete, con el texto corregido si hacía falta.
      */
-    public static function sin_facturacion_optativa(array $parsed): array
+    public static function sin_facturacion_optativa(array $parsed, bool $habla_de_facturar = false): array
     {
         $mensaje = isset($parsed['mensaje_sugerido']) ? (string) $parsed['mensaje_sugerido'] : '';
         if ($mensaje === '') {
             return $parsed;
         }
 
-        $sugiere_no_facturar = function (string $oracion): bool {
+        $es_eleccion = function (string $oracion) use ($habla_de_facturar): bool {
             $limpio = LeadPidePersonaDetector::normalizar($oracion);
+            $factura = strpos($limpio, 'factur') !== false;
 
-            return preg_match('/\bsin\s+factur|\bfactur\w*\s+solo\s+si\s+quer|\bque\s+factur\w+\s+y\s+que\s+no\b|\bno\s+le\s+pones\s+punto\s+de\s+venta|\bno\s+hace\s+falta\s+factur|\bpodes\s+no\s+factur|\bno\s+factur(?:es|as|ar)\s+todo/u', $limpio) === 1;
+            /* Lo que no es sugerir no facturar: «ninguna venta sin facturar», «nada queda sin facturar». */
+            if (preg_match('/\bninguna\s+venta\s+sin\s+factur|\bnada\s+(?:queda\s+)?sin\s+factur|\bni\s+una\s+(?:venta\s+)?sin\s+factur/u', $limpio) === 1) {
+                return false;
+            }
+            if (preg_match('/\bremito\b.{0,40}\b(?:en\s+vez\s+de|en\s+lugar\s+de)\b|\bcargas\s+como\s+remito\b/u', $limpio) === 1) {
+                return true;
+            }
+            if (preg_match('/\blo\s+manejas\s+vos\b/u', $limpio) === 1) {
+                return $factura || $habla_de_facturar;
+            }
+            if (! $factura) {
+                return false;
+            }
+
+            return preg_match('/\bno\s+(?:tenes\s+que|hace\s+falta|es\s+obligatorio)\b.{0,40}\bfactur|\bfactur\w*\b.{0,60}\b(?:lo\s+que|las\s+que|los\s+que)\s+(?:vos\s+)?(?:decid|eleg|quer)|\bsolo\s+si\s+quer|\beleg\w*\s+que\b.{0,30}\bfactur|\bsin\s+factur(?:a|ar)\b|\bcontrol\s+interno\b|\bno\s+quer\w+\s+factur|\bpodes\s+no\s+factur|\bque\s+factur\w+\s+y\s+que\s+no\b|\bno\s+le\s+pones\s+punto\s+de\s+venta/u', $limpio) === 1;
         };
 
-        $hubo     = false;
-        $puesta   = false;
-        $segmentos = [];
-        foreach (preg_split('/\n---\n/u', $mensaje) as $segmento) {
+        $hubo   = false;
+        $puesta = false;
+        $lineas = [];
+        foreach (preg_split('/\R/u', $mensaje) as $linea) {
+            if (trim($linea) === '') {
+                $lineas[] = $linea;
+                continue;
+            }
+
+            /* La viñeta o el número del renglón se conservan aparte. */
+            $prefijo = '';
+            if (preg_match('/^(\s*(?:[-*•]|\d+[.)])\s+)(.*)$/u', $linea, $partes) === 1) {
+                $prefijo = $partes[1];
+                $linea   = $partes[2];
+            }
+
             $nuevas = [];
-            foreach (preg_split('/(?<=[.!?])\s+/u', trim($segmento)) as $oracion) {
-                if ($oracion === '') {
-                    continue;
-                }
-                if ($sugiere_no_facturar($oracion)) {
+            foreach (preg_split('/(?<=[.!?])\s+/u', trim($linea)) as $oracion) {
+                if ($oracion !== '' && $es_eleccion($oracion)) {
                     $hubo = true;
                     if (! $puesta) {
                         $nuevas[] = self::FRASE_DE_FACTURACION;
@@ -2012,9 +2056,10 @@ class LeadFlujoEntradaService
                 }
                 $nuevas[] = $oracion;
             }
-            $texto = trim(implode(' ', $nuevas));
-            if ($texto !== '') {
-                $segmentos[] = $texto;
+
+            /* Un renglón que quedó sin nada se quita; el resto conserva su viñeta. */
+            if ($nuevas !== []) {
+                $lineas[] = $prefijo . implode(' ', $nuevas);
             }
         }
 
@@ -2022,7 +2067,7 @@ class LeadFlujoEntradaService
             return $parsed;
         }
 
-        $parsed['mensaje_sugerido'] = implode("\n---\n", $segmentos);
+        $parsed['mensaje_sugerido'] = implode("\n", $lineas);
 
         return self::sumar_nota_al_razonamiento($parsed, 'Facturación: se reemplazó una oración que sugería vender sin facturar.');
     }
