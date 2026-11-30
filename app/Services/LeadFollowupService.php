@@ -6,6 +6,7 @@ use App\Models\FollowupRule;
 use App\Models\FollowupTemplate;
 use App\Models\Lead;
 use App\Models\LeadMessage;
+use App\Models\LeadScheduledMessage;
 use App\Helpers\AppTime;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
@@ -370,6 +371,22 @@ class LeadFollowupService
                 'lead_id' => $lead->id,
                 'motivo'  => $motivo,
             ]);
+
+            return null;
+        }
+
+        /* Ronda 7: escalado a una persona con motivo no recibe seguimientos de venta (después de los frenos de ruido, que tienen su
+           propio motivo): no se le escribe y los seguimientos programados que tuviera se cancelan con motivo `escalado`. */
+        if (LeadEmbudoSeguimientosService::esta_escalado_con_motivo($lead)) {
+            LeadScheduledMessage::query()
+                ->where('lead_id', (int) $lead->id)
+                ->where('status', LeadScheduledMessage::STATUS_PENDIENTE)
+                ->get()
+                ->each(function (LeadScheduledMessage $pendiente) {
+                    $pendiente->status          = LeadScheduledMessage::STATUS_CANCELADO;
+                    $pendiente->canceled_reason = LeadScheduledMessage::CANCELED_ESCALADO;
+                    $pendiente->save();
+                });
 
             return null;
         }
