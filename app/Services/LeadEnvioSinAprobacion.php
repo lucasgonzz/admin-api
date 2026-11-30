@@ -107,6 +107,11 @@ class LeadEnvioSinAprobacion
      */
     public static function avisar_a_juan_de_la_agenda(Lead $lead, array $paquete): void
     {
+        /* Ronda 8: sin una acción de agenda (agendar_demo / cancelar_demo) no se descartó nada y no hay nada que avisar. */
+        if (! self::tiene_accion_de_agenda($paquete)) {
+            return;
+        }
+
         try {
             $cancela = ! empty($paquete['cancelar_demo']);
             $ultimo  = LeadMessage::query()

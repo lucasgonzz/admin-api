@@ -381,6 +381,8 @@ class LeadFollowupService
             LeadScheduledMessage::query()
                 ->where('lead_id', (int) $lead->id)
                 ->where('status', LeadScheduledMessage::STATUS_PENDIENTE)
+                /* Sólo los pasos del embudo: lo que programó una persona (sin paso_embudo) no se toca. */
+                ->whereNotNull('paso_embudo')
                 ->get()
                 ->each(function (LeadScheduledMessage $pendiente) {
                     $pendiente->status          = LeadScheduledMessage::STATUS_CANCELADO;

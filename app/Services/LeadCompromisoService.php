@@ -482,9 +482,21 @@ class LeadCompromisoService
         $mensajes = LeadMessage::query()->where('lead_id', (int) $lead->id)->where('sender', 'lead')->where('is_status_event', false)
             ->orderByDesc('id')->limit(4)->pluck('content');
 
+        $normalizar = function ($contenido): string {
+            return strtr(mb_strtolower((string) $contenido), ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ñ' => 'n']);
+        };
+
+        /* Ronda 8: si lo último que pidió es que le escriban a otra HORA («a la tarde», «mañana», «a las 5») no aplazó la decisión. */
+        $ultimo = $mensajes->isEmpty() ? '' : $normalizar($mensajes->first());
+        if (preg_match('/\bescribi(?:me|nos)\b.{0,15}\b(?:a\s+la\s+(?:tarde|noche|manana)|manana|hoy|mas\s+tarde|a\s+las\s+\d)/u', $ultimo) === 1) {
+            return false;
+        }
+
+        /* Aplazar la DECISIÓN: «todavía no», «por ahora no», «lo tengo que pensar», «lo pienso y te aviso», «lo hablo con mi marido y te…»,
+           «más adelante lo vemos». Ni «ahora no puedo» ni «lo veo re bien»: eso es la hora o el interés, no la decisión. */
+        $patron = '/\btodavia\s+no\s*(?:[,.;!]|$|\b(?:lo\s+decido|me\s+decido|es\s+el\s+momento))|\bpor\s+ahora\s+no\b|\blo\s+tengo\s+que\s+pensar\b|\blo\s+(?:pienso|pensamos|voy\s+a\s+pensar)\s+y\s+te\b|\blo\s+(?:hablo|charlo|consulto|hablamos|charlamos|consultamos)\s+con\b.{0,40}\by\s+(?:te|les|despues)\b|\bmas\s+adelante\s+(?:lo\s+vemos|lo\s+retomamos|retomamos|lo\s+retomo)\b/u';
         foreach ($mensajes as $contenido) {
-            $limpio = strtr(mb_strtolower((string) $contenido), ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ñ' => 'n']);
-            if (preg_match('/\b(?:todavia\s+no|por\s+ahora\s+no|ahora\s+no|mas\s+adelante|no\s+es\s+el\s+momento|lo\s+(?:hablo|charlo|consulto|pienso|veo|pensamos|hablamos|charlamos|consultamos)\b)/u', $limpio) === 1) {
+            if (preg_match($patron, $normalizar($contenido)) === 1) {
                 return true;
             }
         }
