@@ -287,7 +287,9 @@ class TareaParaElVendedorTest extends BaseDePruebaGratuita
             'Perfecto, hoy te llama Juan, del equipo, para dejarlo armado con vos.',
             'implementacion_pedida',
             'conversacional',
-            []
+            [],
+            /* U4 (29/11/2026): el estado sólo se aplica con la cita literal del sí del lead (ver lead_que_pide_la_implementacion). */
+            ['cita_del_si' => 'Prefiero que me lo carguen ustedes']
         );
     }
 

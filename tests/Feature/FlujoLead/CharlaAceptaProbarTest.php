@@ -43,7 +43,7 @@ class CharlaAceptaProbarTest extends BaseDelTableroDeJuan
     private const KEY_CHARLA = 'lead_whatsapp_charla_antes_de_la_demo_activa';
 
     /** Aviso por defecto que se agrega si la IA no nombra a Juan (PLAN §2.5.4, `texto_aviso_juan()`). */
-    private const AVISO_DE_JUAN = 'Genial. Te va a llamar Juan, del equipo, para mostrarte la plataforma.';
+    private const AVISO_DE_JUAN = 'Juan, del equipo, se va a comunicar con vos para prepararte la demo de la plataforma.';
 
     /**
      * Pipeline «Leads» con el tablero de Juan, el flujo de entrada y la charla prendidos. El lead nace después del
@@ -482,6 +482,12 @@ class CharlaAceptaProbarTest extends BaseDelTableroDeJuan
      */
     private function turno(Lead $lead, array $paquete): LeadMessage
     {
+        /* U4 (29/11/2026): el sí tiene que ser explícito y citado. Los paquetes de estos tests representan un sí real del lead: se les suma
+           como cita lo último que el lead escribió (la validación de «cuántos mensajes escribió» sigue siendo la de antes). */
+        if (in_array((string) ($paquete['estado_sugerido'] ?? ''), ['acepto_probar', 'implementacion_pedida', 'solicita_disponibilidad', 'demo_agendada'], true) && ! isset($paquete['cita_del_si'])) {
+            $ultimo_del_lead = LeadMessage::query()->where('lead_id', (int) $lead->id)->where('sender', 'lead')->orderByDesc('id')->first();
+            $paquete['cita_del_si'] = $ultimo_del_lead !== null ? (string) $ultimo_del_lead->content : '';
+        }
         $this->fakear_ia([$paquete]);
 
         return app(LeadAiService::class)->generate_suggestion($lead->fresh(), false);

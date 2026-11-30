@@ -224,7 +224,16 @@ class LeadFlujoEntradaService
     public const DEFAULT_CHARLA_LLEGADA_2 = 'Contame un poco de tu negocio, ¿de qué rubro es?';
 
     /** Aviso por defecto que se agrega al mensaje del «sí» si la IA no nombró a Juan. */
-    public const DEFAULT_CHARLA_AVISO_JUAN = 'Genial. Te va a llamar Juan, del equipo, para mostrarte la plataforma.';
+    public const DEFAULT_CHARLA_AVISO_JUAN = 'Juan, del equipo, se va a comunicar con vos para prepararte la demo de la plataforma.';
+
+    /** El aviso que había hasta el 29/11/2026: el seeder `EmbudoAvisoDeJuanSeeder` reemplaza a los guardados que sean exactamente éste. */
+    public const AVISO_DE_JUAN_VIEJO = 'Genial. Te va a llamar Juan, del equipo, para mostrarte la plataforma.';
+
+    /** Muletillas que no son un sí cuando van dentro de un mensaje largo sobre otra cosa (normalizadas). */
+    private const MULETILLAS = ['si', 'si si', 'sisi', 'claro', 'que bueno', 'ah mira', 'ah mira que bueno', 'ok', 'bueno'];
+
+    /** Más de estas palabras el mensaje deja de ser una respuesta corta: una muletilla adentro no vale como sí. */
+    private const PALABRAS_DE_UN_MENSAJE_CORTO = 6;
 
     /** Texto por defecto de las dos formas de arrancar; `{precio_implementacion}` sale de PRECIOS VIGENTES. */
     public const DEFAULT_RESPUESTA_1 = "Tenés dos formas de arrancar:\n"
@@ -1248,16 +1257,18 @@ class LeadFlujoEntradaService
             . "    Respondé en una frase cómo lo resuelve ComercioCity y seguí la charla; con un dolor identificado alcanza.\n"
             . "  - Recién con al menos un dolor identificado, preguntale si le gustaría ver la plataforma, con una demo de ComercioCity.\n"
             . "    Antes no se la ofrezcas.\n"
-            . "  - Si dice que sí (o pide la demo, probar, el link o cómo arrancar, en un mensaje suyo posterior al primero): decile que lo va a\n"
-            . "    llamar Juan, del equipo, para mostrarle la plataforma, sin pedirle hora, y devolvé estado_sugerido: \"acepto_probar\".\n"
+            . "  - Si dice que sí (o pide la demo, probar, el link o cómo arrancar, en un mensaje suyo posterior a tu pregunta): decile \"" . self::DEFAULT_CHARLA_AVISO_JUAN . "\"\n"
+            . "    sin pedirle hora, y devolvé estado_sugerido: \"acepto_probar\" JUNTO CON cita_del_si (sus palabras textuales, copiadas de su\n"
+            . "    mensaje). Sin su respuesta a tu pregunta, o con una muletilla («ah mirá qué bueno, sí sí») dentro de un mensaje largo, NO es un sí.\n"
+            . "    Sumá motivo_interes (demo, llamada o implementacion) y ficha_para_juan {dolor, horario_pedido, cotizado, prometido} con lo que sepas.\n"
             . "  - El primer mensaje del lead (el texto precargado del anuncio o del botón de la web, aunque diga «quiero probar») NO es un\n"
             . "    sí: arrancá la charla.\n"
             . "  - NO le mandes el link de la prueba ni le expliques las dos formas de arrancar; NO le ofrezcas la implementación ni precios por\n"
             . "    tu cuenta. La prueba la ofrece Lucas a mano después de la llamada de Juan.\n"
             . "  - Si PREGUNTA precios: contestá con PRECIOS VIGENTES (citá \"" . PreciosVigentesSettings::FUENTE_PARA_EL_GATE . "\" en fuentes_kb), sin\n"
             . "    ningún link, y retomá la charla.\n"
-            . "  - Si pide que se lo carguemos nosotros: decile que lo llama Juan, del equipo, hoy, sin pedirle hora, y devolvé\n"
-            . "    estado_sugerido: \"implementacion_pedida\".\n"
+            . "  - Si pide que se lo carguemos nosotros (un sí explícito, no una pregunta de precio): decile que lo llama Juan, del equipo, hoy, sin\n"
+            . "    pedirle hora, y devolvé estado_sugerido: \"implementacion_pedida\" con cita_del_si (sus palabras textuales).\n"
             . "  - NO le ofrezcas ayuda con la carga («te doy una mano para subirlo», «pasame tu Excel») ni le pidas la contraseña.\n"
             . "  - NO devuelvas agendar_demo ni solicita_disponibilidad: no se agenda ninguna demo por acá.\n";
     }
@@ -1270,12 +1281,12 @@ class LeadFlujoEntradaService
     private static function bloque_esperando_a_juan(): string
     {
         return "\n\nESPERANDO A JUAN (este lead YA aceptó ver la plataforma; esto PISA lo que digan los bloques de arriba y los recursos):\n"
-            . "  - Juan, del equipo, lo va a llamar para mostrarle la plataforma. NO vuelvas a ofrecerle la demo.\n"
+            . "  - Juan, del equipo, se va a comunicar con él para prepararle la demo de la plataforma. NO vuelvas a ofrecerle la demo.\n"
             . "  - Contestá sus dudas con información correcta y en pocas palabras; no le hagas más preguntas de calificación.\n"
             . "  - NO le mandes el link de la prueba ni le expliques las dos formas de arrancar: la prueba la ofrece Lucas a mano después de\n"
             . "    la llamada.\n"
-            . "  - NO cambies su estado, salvo que pida que se lo carguemos nosotros: ahí decile que lo llama Juan y devolvé\n"
-            . "    estado_sugerido: \"implementacion_pedida\".\n"
+            . "  - NO cambies su estado, salvo que pida que se lo carguemos nosotros (un sí explícito): ahí decile que lo llama Juan y devolvé\n"
+            . "    estado_sugerido: \"implementacion_pedida\" con cita_del_si (sus palabras textuales).\n"
             . "  - NO devuelvas agendar_demo ni solicita_disponibilidad.\n";
     }
 
@@ -1551,6 +1562,11 @@ class LeadFlujoEntradaService
             $parsed   = self::aplicar_las_guardas_de_la_charla($lead, $parsed, ! $derivado);
         }
 
+        /* Fuera de la charla (interruptor apagado o lead del flujo del link) el sí también tiene que ser explícito (U4). */
+        if (! $en_la_charla) {
+            $parsed = self::exigir_el_si_explicito($lead, $parsed);
+        }
+
         if ($gate_rechazo || ! empty($parsed['requiere_intervencion_humana'])) {
             return $parsed;
         }
@@ -1756,11 +1772,15 @@ class LeadFlujoEntradaService
             }
         }
 
+        /* 3b. Un sí EXPLÍCITO (29/11/2026): a `acepto_probar` o `implementacion_pedida` sólo se pasa con la cita literal del lead. */
+        $parsed   = self::exigir_el_si_explicito($lead, $parsed);
+        $sugerido = trim((string) ($parsed['estado_sugerido'] ?? ''));
+
         /* Mensaje del paquete, para las dos guardas que siguen. */
         $mensaje = isset($parsed['mensaje_sugerido']) ? trim((string) $parsed['mensaje_sugerido']) : '';
 
         /* 4. Aviso de Juan: sólo al ENTRAR a `acepto_probar` (un lead que ya estaba no lo recibe de nuevo en cada turno). */
-        if ($puede_agregar && $sugerido === 'acepto_probar' && $actual !== 'acepto_probar' && stripos($mensaje, 'Juan') === false) {
+        if ($puede_agregar && $sugerido === 'acepto_probar' && $actual !== 'acepto_probar' && stripos($mensaje, 'prepararte la demo') === false) {
             $parsed['mensaje_sugerido'] = $mensaje === '' ? self::texto_aviso_juan() : $mensaje . "\n---\n" . self::texto_aviso_juan();
             $mensaje                    = trim((string) $parsed['mensaje_sugerido']);
         }
@@ -1774,6 +1794,93 @@ class LeadFlujoEntradaService
         }
 
         return $parsed;
+    }
+
+    /**
+     * Si el paquete sugiere pasar a `acepto_probar` o `implementacion_pedida` y el lead NO dio un sí explícito, el estado vuelve al actual.
+     *
+     * Misión simulacion-embudo-perfiles (U4): casos Rubén, Graciela y Valeria de la simulación del 28/11.
+     *
+     * @param Lead                 $lead
+     * @param array<string, mixed> $parsed Paquete del agente.
+     *
+     * @return array<string, mixed> El paquete, con el estado devuelto al actual y una nota si el sí no valía.
+     */
+    private static function exigir_el_si_explicito(Lead $lead, array $parsed): array
+    {
+        $sugerido = trim((string) ($parsed['estado_sugerido'] ?? ''));
+        if (! in_array($sugerido, ['acepto_probar', 'implementacion_pedida'], true) || $sugerido === (string) $lead->status) {
+            return $parsed;
+        }
+
+        $motivo = self::validar_si_explicito($lead, $parsed);
+        if ($motivo === null) {
+            return $parsed;
+        }
+
+        $parsed['estado_sugerido'] = (string) $lead->status;
+
+        return self::sumar_nota_al_razonamiento($parsed, 'Charla: ' . $sugerido . ' no aplica (' . $motivo . ').');
+    }
+
+    /**
+     * ¿El lead dijo que sí de verdad? Devuelve el motivo de que NO, o null si el sí vale.
+     *
+     * Reglas (la validación es del servidor, no del modelo):
+     *  1. Tiene que haber al menos un mensaje del lead POSTERIOR al último mensaje de Martín (si no contestó la oferta, no hay sí).
+     *  2. El paquete trae `cita_del_si` y esa cita figura, palabra por palabra (sin tildes, signos ni mayúsculas), en uno de esos mensajes.
+     *  3. Una muletilla («sí sí», «ah mirá qué bueno», «ok») dentro de un mensaje de más de {@see PALABRAS_DE_UN_MENSAJE_CORTO} palabras
+     *     no es un sí.
+     *
+     * @param Lead                 $lead
+     * @param array<string, mixed> $parsed Paquete del agente (clave `cita_del_si`).
+     *
+     * @return string|null Motivo, o null si el sí vale.
+     */
+    public static function validar_si_explicito(Lead $lead, array $parsed): ?string
+    {
+        /* Último mensaje de Martín que el lead pudo ver o que está en el hilo: del sistema, no evento, enviado o sugerido. */
+        $id_ultimo_de_martin = (int) LeadMessage::query()
+            ->where('lead_id', (int) $lead->id)
+            ->where('sender', 'sistema')
+            ->where('is_status_event', false)
+            ->whereIn('status', ['enviado', 'sugerido'])
+            ->max('id');
+
+        $del_lead = LeadMessage::query()
+            ->where('lead_id', (int) $lead->id)
+            ->where('sender', 'lead')
+            ->where('is_status_event', false)
+            ->where('id', '>', $id_ultimo_de_martin)
+            ->orderBy('id')
+            ->get();
+
+        if ($del_lead->isEmpty()) {
+            return 'el lead no contestó la oferta';
+        }
+
+        $cita_cruda = isset($parsed['cita_del_si']) && is_string($parsed['cita_del_si']) ? $parsed['cita_del_si'] : '';
+        $cita       = LeadPidePersonaDetector::normalizar($cita_cruda);
+        if ($cita === '') {
+            return 'sin un sí explícito (falta la cita del lead)';
+        }
+
+        foreach ($del_lead as $mensaje) {
+            $texto = LeadPidePersonaDetector::normalizar((string) $mensaje->content);
+            if (strpos(' ' . $texto . ' ', ' ' . $cita . ' ') === false) {
+                continue;
+            }
+
+            /* Muletilla en un mensaje largo: no es un sí. */
+            $palabras = $texto === '' ? 0 : count(explode(' ', $texto));
+            if (in_array($cita, self::MULETILLAS, true) && $palabras > self::PALABRAS_DE_UN_MENSAJE_CORTO) {
+                return 'muletilla, no es un sí';
+            }
+
+            return null;
+        }
+
+        return 'sin un sí explícito (la cita no está en lo que dijo el lead)';
     }
 
     // ------------------------------------------------------------------------------------------

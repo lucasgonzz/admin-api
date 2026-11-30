@@ -7138,6 +7138,7 @@ TXT;
             $suggested_lead_status = $estado !== $previous_status ? $estado : null;
         }
         LeadFlujoEntradaService::aplicar_acepto_probar($lead, $estado); /* Charla: el «sí» pasa ya a `acepto_probar` (idempotente; camino sin retención). */
+        LeadFlujoEntradaService::aplicar_implementacion_pedida($lead, $estado); /* Idem para `implementacion_pedida` (camino sin retención; el sí ya lo validó el paquete). */
 
         /*
          * Flag para detectar si el agendar_demo que sigue es un reagendado (el lead ya tenía demo
