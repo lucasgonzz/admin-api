@@ -174,12 +174,21 @@ class ClaudeImplementationOpsController extends Controller
     /**
      * Lista blanca del alta (`POST claude/implementations`). Cualquier otra clave es 422 y no se
      * escribe nada: un parámetro que el endpoint no entiende (un `force`, un `automation_mode`, un
-     * `phone`) suele ser alguien esperando que haga algo que no hace. Suma `modo` y
-     * `confirm_acompanamiento` (misión acompanamiento-impl-sistema-vivo).
+     * `phone`) suele ser alguien esperando que haga algo que no hace. Los parámetros del modo acompañamiento viven en
+     * `PARAMETROS_DEL_ALTA_EN_ACOMPANAMIENTO` y se suman a esta lista al validar (ver `store_json`).
      *
      * @var array<int, string>
      */
-    const PARAMETROS_DEL_ALTA = ['lead_id', 'client_id', 'subdominio', 'dry_run', 'confirm_nombre', 'modo', 'confirm_acompanamiento'];
+    const PARAMETROS_DEL_ALTA = ['lead_id', 'client_id', 'subdominio', 'dry_run', 'confirm_nombre'];
+
+    /**
+     * Parámetros del alta que sólo aplican al modo acompañamiento (misión acompanamiento-impl-sistema-vivo). Van aparte de
+     * `PARAMETROS_DEL_ALTA` para no cambiar la lista que el catálogo y el 422 de "parámetro desconocido" ya publican; la lista
+     * blanca real del alta es la suma de las dos.
+     *
+     * @var array<int, string>
+     */
+    const PARAMETROS_DEL_ALTA_EN_ACOMPANAMIENTO = ['modo', 'confirm_acompanamiento'];
 
     /**
      * El subdominio de las URLs de un cliente nuevo: de 1 a 20 caracteres de `[a-z0-9-]`, empezando por
@@ -1205,7 +1214,12 @@ class ClaudeImplementationOpsController extends Controller
     public function store_json(Request $request)
     {
         /* --- Freno 1: lista blanca. --- */
-        $rechazo = $this->rechazar_parametros_de_mas($request, self::PARAMETROS_DEL_ALTA, 'POST claude/implementations');
+        // La lista blanca real es la del alta más los dos parámetros del modo acompañamiento; si sobra alguna otra clave, el 422 sigue
+        // publicando la lista de siempre (`PARAMETROS_DEL_ALTA`), la misma que declara el catálogo.
+        $claves_de_mas = array_diff(array_keys($request->all()), self::PARAMETROS_DEL_ALTA, self::PARAMETROS_DEL_ALTA_EN_ACOMPANAMIENTO);
+        $rechazo       = count($claves_de_mas) > 0
+            ? $this->rechazar_parametros_de_mas($request, self::PARAMETROS_DEL_ALTA, 'POST claude/implementations')
+            : null;
         if ($rechazo !== null) {
             return $rechazo;
         }
