@@ -58,7 +58,7 @@ class CompuertaDeImportacionTest extends BaseDeLaImplementacion
 
         $respuesta->assertStatus(200);
         /* Misión simulacion-embudo-perfiles (U8b): el PRIMER Excel de artículos de una prueba sin implementación es el Excel gratis y
-           pasa la compuerta: va a Lucas por tarea (antes: `sin_implementacion`). El segundo y los de clientes/proveedores siguen
+           pasa la compuerta: va a Lucas por tarea (antes devolvía `sin_implementacion`). El segundo y los de clientes/proveedores siguen
            cortados: lo prueba `ExcelGratisEnLaPruebaTest`. */
         $this->assertSame('articulos_para_lucas', $respuesta->json('estado'));
         $this->assertNotEmpty($respuesta->json('mensaje'));
