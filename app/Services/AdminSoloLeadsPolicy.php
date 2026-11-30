@@ -187,6 +187,20 @@ class AdminSoloLeadsPolicy
     ];
 
     /**
+     * Rutas de la prueba gratuita del lead (misión ficha-lead-prueba, D6): Juan ve en la ficha del tablero los días, la fecha de fin y
+     * el link del sistema del lead, y puede cargar ese link (es un dato del lead, no toca el sistema del cliente). NO puede cambiar los
+     * días ni la fecha: `PUT lead/{leadId}/prueba` dispara C3 al ERP y reactiva/despierta instancias, y sigue en 403 junto con
+     * `GET/PUT client/{clientId}/prueba`. Se suman a `RUTAS_PERMITIDAS` SIN tocarla. Mismo formato: «<MÉTODO> <uri>» como
+     * `Route::uri()`; cada entrada existe y lleva `admin.solo_leads`. La salida pasa por el filtro común (se cae `instancia`).
+     *
+     * @var array<int, string>
+     */
+    const RUTAS_DE_PRUEBA = [
+        'GET api/admin/lead/{leadId}/prueba',
+        'PUT api/admin/lead/{leadId}/prueba/link',
+    ];
+
+    /**
      * Regla de recurso de cada ruta de `RUTAS_DE_CONVERSACIONES`: la oportunidad tiene que ser del pipeline de Leads y tener un
      * lead como sujeto, igual que la ficha.
      *
@@ -403,7 +417,8 @@ class AdminSoloLeadsPolicy
             && ! in_array($clave, self::RUTAS_DE_LEADS_EXTERNOS, true)
             && ! in_array($clave, self::RUTAS_DE_COMPROMISOS, true)
             && ! in_array($clave, self::RUTAS_DE_GRABACION, true)
-            && ! in_array($clave, self::RUTAS_DE_CONVERSACIONES, true)) {
+            && ! in_array($clave, self::RUTAS_DE_CONVERSACIONES, true)
+            && ! in_array($clave, self::RUTAS_DE_PRUEBA, true)) {
             return false;
         }
 
