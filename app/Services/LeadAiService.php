@@ -464,12 +464,16 @@ TXT;
         /* Reintento por JSON inválido o vacío (simulación del embudo, 29/11/2026: un lead quedó sin respuesta porque el modelo devolvió
          * basura y nadie volvió a pedir). UN solo reintento con el mismo pedido; si vuelve a fallar, la excepción sube como siempre
          * (el job la deja asentada en el hilo). */
+        /* Ronda 5 (Rubén #2358): «inválido» también es un paquete que se leyó pero no trae mensaje o estado (el modelo respondió en
+         * markdown y sólo se pudo leer un sub-objeto): mismo reintento único, no una excepción más abajo sin reintento. */
         try {
             $parsed = $this->parse_json_response($text);
+            $this->exigir_un_paquete_completo($parsed);
         } catch (\RuntimeException $e) {
             Log::warning($etiqueta_log . ' - JSON inválido, se reintenta una vez', ['lead_id' => $lead->id, 'error' => $e->getMessage()]);
             $text   = $this->run_with_tools($system_payload, $user_content, $max_tokens, $http, $model, $respaldo_deepseek, $lead, $recursos_leidos);
             $parsed = $this->parse_json_response($text);
+            $this->exigir_un_paquete_completo($parsed);
         }
 
         $gate_rechazo = false;
@@ -11859,6 +11863,13 @@ TXT;
             $pos = $start + 1;
         }
 
+        /* Ronda 5 (Rubén #2358): respuestas en markdown (```json … ```) o prosa con el objeto adentro y saltos de línea LITERALES
+         * dentro de las cadenas. `json_decode` las rechaza y el barrido de arriba sólo veía sub-objetos (la ficha para Juan), que
+         * tomaba por el paquete. Se suman los objetos balanceados del texto, ya reparados. */
+        foreach ($this->objetos_json_del_texto($raw) as $objeto) {
+            $candidates[] = $objeto;
+        }
+
         if (empty($candidates)) {
             throw new \RuntimeException('Claude no devolvió JSON válido: '.$raw);
         }
@@ -11880,6 +11891,178 @@ TXT;
         $elegido = $this->reparar_el_mensaje_marcador_de_lugar($elegido, $raw);
 
         return $this->separar_la_verificacion_pedida_por_claude($elegido);
+    }
+
+    /**
+     * Falla si el paquete leído no se puede usar: sin estado, o sin mensaje cuando no hay otra razón para que esté vacío.
+     *
+     * El mensaje vacío es legítimo con un pedido de disponibilidad (el sistema hace la segunda llamada), con una derivación a una
+     * persona y con una autorrespuesta de un comercio (no se contesta). Todo lo demás sin mensaje o sin estado es una respuesta
+     * inválida: el llamador la trata igual que a un JSON ilegible (un reintento).
+     *
+     * @param array<string, mixed> $parsed Paquete ya leído.
+     *
+     * @throws \RuntimeException Si falta el mensaje o el estado.
+     *
+     * @return void
+     */
+    protected function exigir_un_paquete_completo(array $parsed): void
+    {
+        if (! empty($parsed['es_autorrespuesta'])) {
+            return;
+        }
+
+        $mensaje = isset($parsed['mensaje_sugerido']) && is_string($parsed['mensaje_sugerido']) ? trim($parsed['mensaje_sugerido']) : '';
+        $estado  = isset($parsed['estado_sugerido']) && is_string($parsed['estado_sugerido']) ? trim($parsed['estado_sugerido']) : '';
+
+        $vacio_a_proposito = ! empty($parsed['solicita_disponibilidad']) || ! empty($parsed['requiere_intervencion_humana']);
+        if ($estado === '' || ($mensaje === '' && ! $vacio_a_proposito)) {
+            throw new \RuntimeException('Respuesta de Claude incompleta (mensaje o estado vacío).');
+        }
+    }
+
+    /**
+     * Los objetos JSON que hay en un texto (bloque ```json```, prosa con el objeto adentro), decodificados.
+     *
+     * Recorre el texto buscando cada `{` y su `}` balanceado (sin contar llaves dentro de cadenas). Si el fragmento no decodifica tal
+     * cual se le repara lo que suelen romper los modelos al escribir en markdown: saltos de línea o tabulaciones LITERALES dentro de
+     * una cadena y comas antes de `}` o `]`. Un fragmento que ni así decodifica se ignora (y se mira lo que tiene adentro).
+     *
+     * @param string $raw Texto crudo devuelto por la API.
+     *
+     * @return array<int, array<string, mixed>> Objetos hallados, en el orden del texto.
+     */
+    protected function objetos_json_del_texto(string $raw): array
+    {
+        $objetos = [];
+        $largo   = strlen($raw);
+        $i       = 0;
+
+        while ($i < $largo) {
+            if ($raw[$i] !== '{') {
+                $i++;
+                continue;
+            }
+
+            $fin = $this->cierre_del_objeto_json($raw, $i);
+            if ($fin === null) {
+                $i++;
+                continue;
+            }
+
+            $fragmento    = substr($raw, $i, $fin - $i + 1);
+            $decodificado = json_decode($fragmento, true);
+            if (! is_array($decodificado)) {
+                $decodificado = json_decode($this->reparar_json_de_markdown($fragmento), true);
+            }
+
+            if (is_array($decodificado)) {
+                $objetos[] = $decodificado;
+                $i         = $fin + 1;
+                continue;
+            }
+
+            $i++;
+        }
+
+        return $objetos;
+    }
+
+    /**
+     * Posición de la llave que cierra el objeto abierto en `$inicio`, sin contar las llaves que están dentro de cadenas.
+     *
+     * @param string $texto  Texto completo.
+     * @param int    $inicio Posición de la `{` que abre el objeto.
+     *
+     * @return int|null Posición de la `}` o null si el objeto no cierra.
+     */
+    private function cierre_del_objeto_json(string $texto, int $inicio): ?int
+    {
+        $largo     = strlen($texto);
+        $nivel     = 0;
+        $en_cadena = false;
+        $escapado  = false;
+
+        for ($i = $inicio; $i < $largo; $i++) {
+            $caracter = $texto[$i];
+
+            if ($en_cadena) {
+                if ($escapado) {
+                    $escapado = false;
+                } elseif ($caracter === '\\') {
+                    $escapado = true;
+                } elseif ($caracter === '"') {
+                    $en_cadena = false;
+                }
+                continue;
+            }
+
+            if ($caracter === '"') {
+                $en_cadena = true;
+            } elseif ($caracter === '{') {
+                $nivel++;
+            } elseif ($caracter === '}') {
+                $nivel--;
+                if ($nivel === 0) {
+                    return $i;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Repara el JSON escrito a mano por un modelo: escapa los saltos de línea y tabulaciones literales dentro de cadenas y saca las
+     * comas que quedan antes de `}` o `]`.
+     *
+     * @param string $json Fragmento que `json_decode` rechazó.
+     *
+     * @return string El fragmento reparado (puede seguir sin ser JSON válido).
+     */
+    private function reparar_json_de_markdown(string $json): string
+    {
+        $largo     = strlen($json);
+        $salida    = '';
+        $en_cadena = false;
+        $escapado  = false;
+
+        for ($i = 0; $i < $largo; $i++) {
+            $caracter = $json[$i];
+
+            if ($en_cadena) {
+                if ($escapado) {
+                    $escapado = false;
+                    $salida  .= $caracter;
+                } elseif ($caracter === '\\') {
+                    $escapado = true;
+                    $salida  .= $caracter;
+                } elseif ($caracter === '"') {
+                    $en_cadena = false;
+                    $salida   .= $caracter;
+                } elseif ($caracter === "\n") {
+                    $salida .= '\\n';
+                } elseif ($caracter === "\r") {
+                    $salida .= '\\r';
+                } elseif ($caracter === "\t") {
+                    $salida .= '\\t';
+                } else {
+                    $salida .= $caracter;
+                }
+                continue;
+            }
+
+            if ($caracter === '"') {
+                $en_cadena = true;
+            } elseif ($caracter === ',' && preg_match('/\G\s*[}\]]/', $json, $coincidencia, 0, $i + 1) === 1) {
+                /* Coma antes de un cierre: se la saca. */
+                continue;
+            }
+
+            $salida .= $caracter;
+        }
+
+        return $salida;
     }
 
     /**
