@@ -217,8 +217,10 @@ class FraseDeJuanSinDuplicadosTest extends BaseDeLaSimulacionEmbudo
 
         $mensaje = $this->turno($lead->fresh(), $this->paquete_ia('Lo del precio te lo va a ver Juan con vos cuando te llame.', 'contactado'));
 
+        /* Ronda 9/10: a un lead escalado no se le nombra a Juan: ni la promesa ni la pregunta de confirmación; queda la frase de la persona. */
         $this->assertStringNotContainsString('cuando te llame', (string) $mensaje->content);
-        $this->assertStringContainsString(self::CONFIRMACION, (string) $mensaje->content);
+        $this->assertStringNotContainsString('Juan', (string) $mensaje->content);
+        $this->assertStringContainsString('una persona del equipo', (string) $mensaje->content);
     }
 
     /**
