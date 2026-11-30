@@ -149,6 +149,8 @@ class GuardaDeFacturacionTest extends BaseDeLaSimulacionEmbudo
             'sale sola'            => ['La factura sale sola al vender.'],
             'A, B o C'             => ['Podés facturar A, B o C.'],
             'ARCA'                 => ['Sí, el sistema factura con ARCA y emite facturas electrónicas desde la misma venta.'],
+            'remito a mano'        => ['Sí. El remito lo armás desde la venta en vez de hacerlo a mano en el talonario, y se imprime con tu logo.'],
+            'remito en lugar de'   => ['Para el reparto, cada pedido sale con su remito en lugar de la planilla a mano. ¿Cuántos repartidores tenés?'],
         ];
     }
 
