@@ -174,12 +174,13 @@ class EnviarMensualidadAlClienteTest extends BaseDeCobranzas
     }
 
     /**
-     * CA16: el aviso automático de «Registrar pago» (adelanto de la fecha) también manda los módulos
-     * y el bloqueo; registrar el pago NO desbloquea (decisión P4 del plan).
+     * CA16: el aviso automático de «Registrar pago» (adelanto de la fecha) manda fecha, precios y
+     * módulos, pero NO toca el bloqueo: el pago no bloquea ni desbloquea (P4). Cambio de especificación
+     * decidido por el Coordinador tras la revisión independiente: antes la aserción exigía el bloqueo.
      *
      * @return void
      */
-    public function test_registrar_pago_manda_modulos_y_bloqueo(): void
+    public function test_registrar_pago_manda_modulos_pero_no_toca_el_bloqueo(): void
     {
         $this->admin_logueado();
         $client = $this->cliente_con_api(['payment_expired_at' => '2026-09-10']);
@@ -201,7 +202,7 @@ class EnviarMensualidadAlClienteTest extends BaseDeCobranzas
             return strpos($request->url(), '/api/admin-sync/mensualidad-update') !== false
                 && ($datos['tiene_ecommerce'] ?? null) === true
                 && ($datos['tiene_mercado_libre'] ?? null) === true
-                && ($datos['bloquear_sistema'] ?? null) === true;
+                && ! array_key_exists('bloquear_sistema', $datos);
         });
     }
 
