@@ -1977,8 +1977,23 @@ class LeadFlujoEntradaService
     }
 
     /**
-     * El texto del último mensaje del lead como cita cuando el modelo no la mandó: sólo si es corto, no es una pregunta ni una
-     * muletilla dentro de un mensaje largo (así siguen sin pasar Valeria —preguntó un precio— y Graciela —muletilla en un audio—).
+     * Afirmaciones explícitas que, en el mensaje del lead, lo hacen un sí (sobre texto normalizado: minúsculas, sin tildes ni signos).
+     * Las busca la red de seguridad de {@see cita_de_respaldo()}.
+     */
+    private const AFIRMACIONES_DEL_SI = '/\b(si|dale|de una|me interesa|quiero (verla|ver la demo|la demo|probar|que me llamen|que me contacten)|ok|okey|bueno|perfecto|genial|claro|obvio|me sirve|cuando quieras|listo)\b/';
+
+    /** Negaciones y aplazamientos que anulan una afirmación («sí pero más adelante», «no», «lo pienso», «lo hablo con mi socio»). */
+    private const NEGACIONES_DEL_SI = '/\b(no|todavia|lo pienso|pensar|pensarlo|despues|mas adelante|otro dia|manana lo veo|lo (hablo|veo|consulto) con|no se|capaz)\b/';
+
+    /**
+     * El texto del último mensaje del lead como cita cuando el modelo no la mandó. Regla POSITIVA: sólo sirve si
+     *  (a) trae una afirmación explícita ({@see AFIRMACIONES_DEL_SI}),
+     *  (b) no trae negación ni aplazamiento ({@see NEGACIONES_DEL_SI}),
+     *  (c) no es una pregunta (lleva «?» o «¿»; no cuentan las palabras como «sirve», que en «sí me sirve» afirma),
+     *  (d) es corto (hasta {@see PALABRAS_MAXIMAS_DE_UN_SI_SIN_CITA} palabras) y no es una muletilla de varias palabras dentro de un
+     *      mensaje más largo que una respuesta corta.
+     * Así «no gracias», «lo pienso», «Ferreteria», «jaja» o «Te mando el Excel» no pasan a Juan; siguen sin pasar Valeria (pregunta) y
+     * Graciela (muletilla en un audio largo).
      *
      * @param string $contenido Último mensaje del lead posterior a la oferta.
      *
@@ -1986,8 +2001,12 @@ class LeadFlujoEntradaService
      */
     private static function cita_de_respaldo(string $contenido): string
     {
+        if (strpos($contenido, '?') !== false || strpos($contenido, '¿') !== false) {
+            return '';
+        }
+
         $texto = LeadPidePersonaDetector::normalizar($contenido);
-        if ($texto === '' || self::tiene_pregunta($contenido)) {
+        if ($texto === '' || preg_match(self::AFIRMACIONES_DEL_SI, $texto) !== 1 || preg_match(self::NEGACIONES_DEL_SI, $texto) === 1) {
             return '';
         }
 
@@ -1996,8 +2015,7 @@ class LeadFlujoEntradaService
             return '';
         }
 
-        /* Una muletilla de varias palabras («sí sí», «ah mirá qué bueno») adentro de un mensaje más largo que una respuesta corta no es un
-           sí. Las de una palabra («sí», «ok») no se miran acá: «sí, quiero que me lo carguen ustedes» es un sí clarísimo. */
+        /* Una muletilla de varias palabras («sí sí», «ah mirá qué bueno») adentro de un mensaje más largo que una respuesta corta no es un sí. */
         if ($palabras > self::PALABRAS_DE_UN_MENSAJE_CORTO) {
             foreach (self::MULETILLAS as $muletilla) {
                 if (strpos($muletilla, ' ') !== false && strpos(' ' . $texto . ' ', ' ' . $muletilla . ' ') !== false) {
