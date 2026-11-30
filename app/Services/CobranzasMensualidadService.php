@@ -472,7 +472,8 @@ class CobranzasMensualidadService
          * sea un silencio. Nunca tira excepción (el camino de red está en try/catch adentro de
          * ClientMensualidadSyncService), así que no hace falta un try/catch acá tampoco. */
         if ($avance['ocurrio']) {
-            $sincronizado = $this->sync_service->actualizar_en_cliente($client);
+            // Sin bloqueo: registrar un pago no bloquea ni desbloquea el sistema del cliente (P4).
+            $sincronizado = $this->sync_service->actualizar_en_cliente($client, false);
             $vencimiento_avanzado['sincronizado'] = ! empty($sincronizado['soportado']);
             if (empty($sincronizado['soportado'])) {
                 $vencimiento_avanzado['motivo_no_sincronizado'] = $sincronizado['error'] ?? null;

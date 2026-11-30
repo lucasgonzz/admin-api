@@ -169,16 +169,19 @@ class ClientMensualidadSyncService
      * Registra el intento en `mensualidad_ultimo_envio` (siempre) y, si el cliente respondió bien, el
      * envío en `mensualidad_enviado` (de ahí salen «cambios sin enviar» y el bloqueo confirmado).
      *
-     * @param  Client $client Cliente a actualizar (necesita api_url/api_key).
+     * @param  Client $client           Cliente a actualizar (necesita api_url/api_key).
+     * @param  bool   $incluir_bloqueo  true (envío manual) manda `bloquear_sistema`; false (aviso automático de
+     *                                  «Registrar pago») NO lo manda: el pago no bloquea ni desbloquea, y el
+     *                                  cliente trata la clave ausente como «no se toca».
      * @return array{soportado: bool, error?: string, motivo: string, reintentable: bool, payment_expired_at?: string|null, total_mensualidad?: float|null, enviado_at: string, enviado: array, aplicado: array|null, avisos: array, estado: array}
      */
-    public function actualizar_en_cliente(Client $client): array
+    public function actualizar_en_cliente(Client $client, bool $incluir_bloqueo = true): array
     {
         /** Momento del intento, el mismo para el registro y la respuesta. */
         $enviado_at = now()->toIso8601String();
 
         /** Payload que se manda (o se mandaría): ver las reglas arriba. */
-        $payload = $this->armar_payload_de_envio($client);
+        $payload = $this->armar_payload_de_envio($client, $incluir_bloqueo);
 
         /** URL absoluta del endpoint de actualización, o vacía/con error si el cliente no está configurado. */
         $preparado = $this->preparar_llamada($client, self::MENSUALIDAD_UPDATE_PATH);
@@ -223,20 +226,25 @@ class ClientMensualidadSyncService
      * Arma el payload del PUT de mensualidad con las decisiones guardadas en admin.
      *
      * @param  Client $client
+     * @param  bool   $incluir_bloqueo Si es false, `bloquear_sistema` no va en el payload.
      * @return array<string, mixed>
      */
-    protected function armar_payload_de_envio(Client $client): array
+    protected function armar_payload_de_envio(Client $client, bool $incluir_bloqueo = true): array
     {
         /** Lo que se manda siempre: módulos que se cobran, bloqueo y precios por módulo (null = precio por cuenta). */
         $payload = [
             'tiene_ecommerce'      => (bool) $client->tiene_ecommerce,
             'tiene_mercado_libre'  => (bool) $client->tiene_mercado_libre,
             'tiene_tienda_nube'    => (bool) $client->tiene_tienda_nube,
-            'bloquear_sistema'     => (bool) $client->bloquear_sistema,
             'precio_ecommerce'     => $client->precio_ecommerce,
             'precio_mercado_libre' => $client->precio_mercado_libre,
             'precio_tienda_nube'   => $client->precio_tienda_nube,
         ];
+
+        // El bloqueo va sólo en el envío manual: el aviso automático del pago no lo toca (ni bloquea ni desbloquea).
+        if ($incluir_bloqueo) {
+            $payload['bloquear_sistema'] = (bool) $client->bloquear_sistema;
+        }
 
         // La fecha y los precios base sólo si el admin los tiene: ausente = el cliente conserva el suyo.
         if (! empty($client->payment_expired_at)) {
@@ -294,7 +302,7 @@ class ClientMensualidadSyncService
                 $avisos[] = 'El sistema del cliente tiene una versión anterior: no aplicó el bloqueo. El cliente NO está bloqueado;'
                     . ' se aplica cuando actualice y se vuelva a enviar.';
             }
-        } elseif ($aplicado['bloqueo'] !== (bool) ($payload['bloquear_sistema'] ?? false)) {
+        } elseif (array_key_exists('bloquear_sistema', $payload) && $aplicado['bloqueo'] !== (bool) $payload['bloquear_sistema']) {
             $avisos[] = $aplicado['bloqueo']
                 ? 'El sistema del cliente quedó bloqueado, pero en el admin el bloqueo está apagado.'
                 : 'El sistema del cliente no quedó bloqueado, aunque en el admin el bloqueo está prendido.';
@@ -334,6 +342,16 @@ class ClientMensualidadSyncService
             ];
 
             if ($resultado['soportado']) {
+                /* Si este envío no llevó el bloqueo (aviso del pago), lo asentado conserva el del último
+                 * envío manual (o lo que confirmó el cliente) para que «cambios sin enviar» no lo dé por
+                 * pendiente ni por enviado de más. */
+                if (! array_key_exists('bloquear_sistema', $payload)) {
+                    $previo = is_array($client->mensualidad_enviado) ? ($client->mensualidad_enviado['enviado']['bloquear_sistema'] ?? null) : null;
+                    $payload['bloquear_sistema'] = $previo !== null
+                        ? (bool) $previo
+                        : (bool) ($resultado['aplicado']['bloqueo'] ?? false);
+                }
+
                 $client->mensualidad_enviado = [
                     'enviado_at' => $enviado_at,
                     'enviado'    => $payload,
