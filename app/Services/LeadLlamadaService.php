@@ -166,7 +166,7 @@ class LeadLlamadaService
                 }
             }
 
-            $this->cerrar_las_tareas_del_embudo($lead, $hecha_por);
+            $this->cerrar_las_tareas_del_embudo($lead, $hecha_por, $llamada->created_at);
 
             /* Compromisos (misión leads-referidos-compromisos, E2): la fecha de la llamada pasa a ser el próximo contacto acordado. */
             $this->actualizar_el_compromiso($lead->fresh(), $llamada, $limpios, $hecha_por);
@@ -837,22 +837,25 @@ class LeadLlamadaService
     /**
      * Cierra las tareas abiertas del embudo del lead (`created_via` que empieza con `embudo_`). No toca ninguna otra tarea.
      *
-     * @param Lead $lead
-     * @param int  $admin_id Quién las cierra (el que hizo la llamada).
+     * @param Lead   $lead
+     * @param int    $admin_id Quién las cierra (el que hizo la llamada).
+     * @param mixed  $desde    Momento en que se creó el registro de ESTA llamada: sólo se adoptan las tareas cerradas solas desde entonces
+     *                         (por su cambio de estado, en el mismo registro), no una «Cerrada sola» vieja de otro momento.
      *
      * @return void
      */
-    private function cerrar_las_tareas_del_embudo(Lead $lead, int $admin_id)
+    private function cerrar_las_tareas_del_embudo(Lead $lead, int $admin_id, $desde)
     {
         AdminTask::query()
             ->where('lead_id', (int) $lead->id)
             ->where('created_via', 'like', 'embudo\\_%')
-            ->where(function ($pendiente) {
+            ->where(function ($pendiente) use ($desde) {
                 /* Abiertas, o cerradas SOLAS un instante antes por el cambio de estado del mismo registro de la llamada (U5 de
                    simulacion-embudo-perfiles): la llamada se queda con el crédito de haberlas cerrado. */
                 $pendiente->where('is_done', false)
-                    ->orWhere(function ($cerrada_sola) {
+                    ->orWhere(function ($cerrada_sola) use ($desde) {
                         $cerrada_sola->where('is_done', true)
+                            ->where('done_at', '>=', $desde)
                             ->where(function ($sin_autor) {
                                 $sin_autor->whereNull('done_by_admin_id')->orWhere('done_by_admin_id', 0);
                             })

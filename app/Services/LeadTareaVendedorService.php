@@ -317,6 +317,8 @@ class LeadTareaVendedorService
         foreach ($tareas as $tarea) {
             $tarea->content = trim((string) $tarea->content) . "\n\nCerrada sola: el lead pasó a " . (string) $lead->status . '.';
             $tarea->is_done = true;
+            /* La fecha de cierre: la llamada la usa para saber qué se cerró solo en SU registro. */
+            $tarea->done_at = \App\Helpers\AppTime::now();
             $tarea->save();
             $cerradas++;
         }
