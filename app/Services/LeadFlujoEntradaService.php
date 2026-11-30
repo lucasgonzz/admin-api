@@ -1590,6 +1590,9 @@ class LeadFlujoEntradaService
         /* Ronda 5: no se le promete a nadie que Juan lo contacta si nada lo respalda. Corre también con el paquete derivado a una persona. */
         $parsed = self::sin_promesa_sin_respaldo($lead, $parsed);
 
+        /* Ronda 9 (Omar #2614): a un lead escalado a una persona que no pasa a Juan en este turno no se le nombra a Juan. */
+        $parsed = self::sin_juan_para_un_escalado($lead, $parsed);
+
         if ($gate_rechazo || ! empty($parsed['requiere_intervencion_humana'])) {
             return $parsed;
         }
@@ -1599,10 +1602,15 @@ class LeadFlujoEntradaService
             return $parsed;
         }
 
+        /* Ronda 9 (Hugo #2620): si Martín promete escribirle en un momento concreto, queda un compromiso `escribir` que lo cumple. */
+        app(LeadCompromisoService::class)->crear_desde_la_promesa_de_escribir($lead, $mensaje);
+
         /* Ronda 8 (Seba #2548): el lead mandó una planilla y todavía no tiene su prueba: el mensaje tiene que llevar el link (el mismo
            que usa el flujo, no uno escrito acá). */
         if (strpos($mensaje, LeadOfertaDePruebaService::link()) === false
             && ! LeadOfertaDePruebaService::tiene_prueba($lead)
+            && self::es_lead_de_venta($lead)
+            && ! self::ya_se_le_paso_el_link($lead)
             && LeadExcelRecibidoService::lead_mando_una_planilla($lead)) {
             $parsed['mensaje_sugerido'] = $mensaje . "\n---\nMientras tanto podés crear tu prueba gratis desde acá: " . LeadOfertaDePruebaService::link();
             $mensaje = trim((string) $parsed['mensaje_sugerido']);
@@ -1969,6 +1977,74 @@ class LeadFlujoEntradaService
 
     /** Lo que se le dice a un lead en lugar de sugerirle que venda sin facturar o que elija qué facturar. */
     public const FRASE_DE_FACTURACION = 'El sistema emite la factura electrónica (ARCA) de lo que vendés; cómo organizar tu facturación lo ves con tu contador.';
+
+    /**
+     * Quita las oraciones que nombran a Juan cuando el lead está escalado con motivo y el paquete no lo pasa a Juan (ronda 9).
+     * Recompone como las demás guardas (sin fragmentos en minúscula) y nunca deja el mensaje vacío.
+     *
+     * @param Lead                 $lead
+     * @param array<string, mixed> $parsed Paquete del agente.
+     *
+     * @return array<string, mixed>
+     */
+    private static function sin_juan_para_un_escalado(Lead $lead, array $parsed): array
+    {
+        $mensaje = isset($parsed['mensaje_sugerido']) ? (string) $parsed['mensaje_sugerido'] : '';
+        if ($mensaje === '' || stripos($mensaje, 'juan') === false || ! LeadEmbudoSeguimientosService::esta_escalado_con_motivo($lead)) {
+            return $parsed;
+        }
+        if (in_array(trim((string) ($parsed['estado_sugerido'] ?? '')), ['acepto_probar', 'implementacion_pedida', 'solicita_disponibilidad', 'demo_agendada'], true)) {
+            return $parsed;
+        }
+
+        $segmentos = [];
+        foreach (preg_split('/\n---\n/u', $mensaje) as $segmento) {
+            $texto = trim(implode(' ', self::oraciones_sin(trim($segmento), function (string $oracion): bool {
+                return stripos($oracion, 'juan') !== false;
+            })));
+            if ($texto !== '') {
+                $segmentos[] = $texto;
+            }
+        }
+        if ($segmentos === []) {
+            return $parsed;
+        }
+
+        $parsed['mensaje_sugerido'] = implode("\n---\n", $segmentos);
+
+        return self::sumar_nota_al_razonamiento($parsed, 'Escalado: se sacó lo que nombraba a Juan (el lead espera a una persona del equipo).');
+    }
+
+    /**
+     * ¿Es un lead de ventas? No lo es si salió del embudo (cliente con un reclamo de soporte), si su número es de un cliente o si está
+     * escalado a una persona con motivo.
+     *
+     * @param Lead $lead
+     *
+     * @return bool
+     */
+    private static function es_lead_de_venta(Lead $lead): bool
+    {
+        return trim((string) $lead->fuera_del_embudo_motivo) === ''
+            && ! LeadEmbudoSeguimientosService::esta_escalado_con_motivo($lead)
+            && ! (new ClientPhoneDirectory())->es_lead_de_un_cliente($lead);
+    }
+
+    /**
+     * ¿Ya hay un mensaje del agente (enviado o sugerido) con el link de la prueba? El link por planilla sale una sola vez por lead.
+     *
+     * @param Lead $lead
+     *
+     * @return bool
+     */
+    private static function ya_se_le_paso_el_link(Lead $lead): bool
+    {
+        return LeadMessage::query()
+            ->where('lead_id', (int) $lead->id)->where('sender', 'sistema')->where('is_status_event', false)
+            ->whereIn('status', ['enviado', 'sugerido'])
+            ->where('content', 'like', '%' . LeadOfertaDePruebaService::link() . '%')
+            ->exists();
+    }
 
     /**
      * ¿Lo último que escribió el lead habla de facturar?

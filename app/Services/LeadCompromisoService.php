@@ -469,6 +469,102 @@ class LeadCompromisoService
     }
 
     /**
+     * Si el mensaje de Martín PROMETE escribirle al lead en un momento concreto («Te escribo a la tarde», «te escribo mañana», «el lunes»,
+     * «a las 5») y no hay un compromiso abierto, crea un compromiso `escribir` para ese momento (ronda 9, Hugo #2620). No lo crea con una
+     * pregunta («¿te escribo el lunes?»), no pausa al lead (origen `agente`) y la fecha cae dentro de la franja de 9 a 21.
+     *
+     * @param Lead   $lead
+     * @param string $mensaje Mensaje saliente de Martín.
+     *
+     * @return LeadCompromiso|null El compromiso creado, o null si no había promesa o ya había uno abierto.
+     */
+    public function crear_desde_la_promesa_de_escribir(Lead $lead, string $mensaje)
+    {
+        if (! self::activo() || self::suspende_los_seguimientos($lead)) {
+            return null;
+        }
+
+        foreach (preg_split('/(?<=[.!?])\s+|\n/u', $mensaje) as $oracion) {
+            if ($oracion === '' || strpos($oracion, '?') !== false) {
+                continue;
+            }
+            $vence = $this->momento_de_la_promesa(strtr(mb_strtolower($oracion), ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ñ' => 'n']));
+            if ($vence === null) {
+                continue;
+            }
+
+            try {
+                return $this->crear($lead, [
+                    'vence_at'      => $vence->format('Y-m-d H:i'),
+                    'accion'        => LeadCompromiso::ACCION_ESCRIBIR,
+                    'resumen'       => 'Martín le prometió escribirle: «' . mb_substr(trim($oracion), 0, 200) . '»',
+                    'cita_del_lead' => null,
+                    'origen'        => LeadCompromiso::ORIGEN_AGENTE,
+                ], null);
+            } catch (\Throwable $e) {
+                Log::channel('daily')->warning('LeadCompromisoService: no se pudo crear el compromiso de la promesa de escribir.', ['lead_id' => $lead->id, 'error' => $e->getMessage()]);
+
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * El momento de «te escribo …» en una oración (minúsculas, sin tildes), o null si no promete uno concreto.
+     *
+     * @param string $oracion
+     *
+     * @return Carbon|null
+     */
+    private function momento_de_la_promesa(string $oracion)
+    {
+        if (preg_match('/\bte\s+escribo\b(.*)$/u', $oracion, $m) !== 1) {
+            return null;
+        }
+        $resto = $m[1];
+        $ahora = AppTime::now();
+        $hoy   = $ahora->copy()->startOfDay();
+
+        $dias = ['lunes' => Carbon::MONDAY, 'martes' => Carbon::TUESDAY, 'miercoles' => Carbon::WEDNESDAY, 'jueves' => Carbon::THURSDAY, 'viernes' => Carbon::FRIDAY, 'sabado' => Carbon::SATURDAY, 'domingo' => Carbon::SUNDAY];
+        foreach ($dias as $nombre => $numero) {
+            if (preg_match('/\bel\s+' . $nombre . '\b/u', $resto) === 1) {
+                return $hoy->copy()->next($numero)->setTime(10, 30);
+            }
+        }
+        if (preg_match('/\bmanana\b/u', $resto) === 1 && preg_match('/\ba\s+la\s+manana\b/u', $resto) !== 1 || preg_match('/\bmanana\s+a\s+la\s+(?:tarde|noche|manana)\b/u', $resto) === 1) {
+            $hora = preg_match('/\ba\s+la\s+tarde\b/u', $resto) === 1 ? 15 : (preg_match('/\ba\s+la\s+noche\b/u', $resto) === 1 ? 20 : 10);
+
+            return $hoy->copy()->addDay()->setTime($hora, $hora === 10 ? 30 : 0);
+        }
+        if (preg_match('/\ba\s+las\s+(\d{1,2})(?::(\d{2}))?\b/u', $resto, $h) === 1) {
+            $hora = (int) $h[1];
+            $hora = ($hora >= 1 && $hora <= 7) ? $hora + 12 : $hora;
+            if ($hora < 9 || $hora > 20) {
+                return null;
+            }
+            $momento = $hoy->copy()->setTime($hora, isset($h[2]) ? (int) $h[2] : 0);
+
+            return $momento->gt($ahora) ? $momento : $momento->addDay();
+        }
+        foreach ([['tarde', 15], ['noche', 20], ['manana', 10]] as $franja) {
+            if (preg_match('/\ba\s+la\s+' . $franja[0] . '\b/u', $resto) === 1) {
+                $momento = $hoy->copy()->setTime($franja[1], $franja[0] === 'manana' ? 30 : 0);
+
+                return $momento->gt($ahora) ? $momento : $momento->addDay();
+            }
+        }
+        if (preg_match('/\bmas\s+tarde\b/u', $resto) === 1) {
+            $momento = $ahora->copy()->addHours(2);
+
+            return $momento->hour >= 9 && $momento->hour <= 20 ? $momento : $hoy->copy()->addDay()->setTime(10, 30);
+        }
+
+        return null;
+    }
+
+    /**
      * ¿El lead aplazó la decisión en alguno de sus últimos mensajes («todavía no», «lo hablo con mi marido», «más adelante»)?
      *
      * Ronda 7 (Graciela): el compromiso que salió de «dale escribime el lunes» era `escribir`, no `esperar`; el aplazamiento estaba en el
