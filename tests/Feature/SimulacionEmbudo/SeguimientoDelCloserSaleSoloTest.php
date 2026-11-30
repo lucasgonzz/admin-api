@@ -44,6 +44,21 @@ class SeguimientoDelCloserSaleSoloTest extends BaseDeLaSimulacionEmbudo
     }
 
     /**
+     * El id del mensaje que enviará un job de envío automático (la propiedad es privada).
+     *
+     * @param AutoSendLeadAiSuggestionJob $job
+     *
+     * @return int
+     */
+    private function id_del_mensaje_del_job(AutoSendLeadAiSuggestionJob $job): int
+    {
+        $propiedad = new \ReflectionProperty(AutoSendLeadAiSuggestionJob::class, 'message_id');
+        $propiedad->setAccessible(true);
+
+        return (int) $propiedad->getValue($job);
+    }
+
+    /**
      * Con el interruptor prendido y dentro de la franja, el seguimiento se encola para salir en el acto.
      *
      * @return void
@@ -57,7 +72,7 @@ class SeguimientoDelCloserSaleSoloTest extends BaseDeLaSimulacionEmbudo
         $mensaje = $this->generar_seguimiento($lead);
 
         Queue::assertPushed(AutoSendLeadAiSuggestionJob::class, function ($job) use ($mensaje) {
-            return (int) $job->message_id === (int) $mensaje->id && $job->delay === null;
+            return $this->id_del_mensaje_del_job($job) === (int) $mensaje->id && $job->delay === null;
         });
         $this->assertTrue((bool) $mensaje->fresh()->is_followup);
     }
@@ -76,7 +91,7 @@ class SeguimientoDelCloserSaleSoloTest extends BaseDeLaSimulacionEmbudo
         $mensaje = $this->generar_seguimiento($lead);
 
         Queue::assertPushed(AutoSendLeadAiSuggestionJob::class, function ($job) use ($mensaje) {
-            return (int) $job->message_id === (int) $mensaje->id && $job->delay !== null;
+            return $this->id_del_mensaje_del_job($job) === (int) $mensaje->id && $job->delay !== null;
         });
         $this->assertNotNull($mensaje->fresh()->ai_auto_send_at, 'Queda la hora real a la que va a salir.');
     }
