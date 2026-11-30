@@ -41,18 +41,28 @@ class LeadPideBajaDetector
      * @var array<int, string>
      */
     private const PATRONES = [
-        /* «no me escriban más», «no me escribas más», «no me escriban mas», «no me escriba más». */
-        '/\bno\s+me\s+escrib(an|as|a|ais|is)\s+mas\b/',
-        /* «dejen de escribirme», «deja de escribirme», «dejenme de escribir». */
-        '/\b(dejen|deja|dejame|dejenme|dejar)\s+de\s+(escribirme|escribir|mandarme|molestarme|molestar|enviarme)\b/',
-        /* «no quiero recibir más mensajes / más nada». */
-        '/\bno\s+quiero\s+(recibir|que\s+me\s+manden|que\s+me\s+envien|que\s+me\s+escriban)\s+mas\b/',
-        /* «no me manden / envíen / molesten más». */
-        '/\bno\s+me\s+(manden|envien|molesten|llamen)\s+mas\b/',
-        /* «borrame / borrenme de la lista», «sacame de la lista», «quiero darme de baja». */
-        '/\b(borrame|borrenme|sacame|saquenme|eliminame|eliminenme)\s+de\s+(la|su|sus|esa)\s+(lista|base|listas|contactos)\b/',
-        '/\bdarme\s+de\s+baja\b/',
+        /* «no me escriban más», «no me escribas más», «no me escriba mas», pero NO «no me escribas más tarde de las 18» ni «no me
+           escriban más temprano / después de…»: con una continuación temporal el lead pide un horario, no la baja. */
+        '/\bno\s+me\s+escrib(an|as|a|ais|is)\s+mas\b(?!\s+(tarde|temprano|despues|luego|antes|de\s|a\s+(la|las)\b|por\s+la\b|en\s+(la|el)\b|durante|fuera|hasta|cuando))/',
+        /* «dejen de escribirme», «deja de mandarme mensajes», «dejenme de escribir»: siempre dirigido a nosotros (con «me»). Nunca el
+           infinitivo suelto: «quiero dejar de escribir todo a mano» habla de su cuaderno, no de nosotros. */
+        '/\b(dejen|deja|dejame|dejenme|dejar)\s+de\s+(escribirme|mandarme|molestarme|enviarme)\b/',
+        '/\b(dejame|dejenme)\s+de\s+(escribir|molestar|mandar)\b/',
+        /* «no quiero recibir más mensajes / más nada / más publicidad», «no quiero que me manden más mensajes». */
+        '/\bno\s+quiero\s+(recibir|que\s+me\s+manden|que\s+me\s+envien)\s+mas\s+(mensajes|mensaje|whatsapp|wasap|wasaps|msj|nada|publicidad|propaganda|promociones|info|informacion|textos)\b/',
+        /* «no quiero que me escriban más» (con la misma salvedad temporal que arriba). */
+        '/\bno\s+quiero\s+que\s+me\s+escriban\s+mas\b(?!\s+(tarde|temprano|despues|luego|antes|de\s|a\s+(la|las)\b|por\s+la\b|en\s+(la|el)\b|durante|fuera|hasta|cuando))/',
+        /* «no me manden / envíen / molesten más» + mensajes o nada o el final de la frase. «No me llamen más» NO es una baja de WhatsApp
+           (pide que no los llamemos, y el lead puede querer que le escribamos). */
+        '/\bno\s+me\s+(manden|envien|molesten)\s+mas(\s+(mensajes|mensaje|whatsapp|wasap|wasaps|msj|nada|publicidad|propaganda|promociones|info|informacion|por\s+favor|gracias|ya)\b|\s*$)/',
+        /* «borrame / borrenme de la lista», «sacame de la lista». */
+        '/\b(borrame|borrenme|sacame|saquenme|eliminame|eliminenme)\s+de\s+(la|su|sus|esa|esta)\s+(lista|base|listas|contactos)\b/',
+        /* «dame de baja», «denme de baja», «quiero darme de baja» (sin otra cosa de la que darse de baja: «darme de baja de AFIP» no). */
+        '/\b(dame|denme)\s+de\s+baja\b/',
+        '/\bdarme\s+de\s+baja\s*$/',
+        '/\bdarme\s+de\s+baja\s+de\s+(la|esta|su|sus|esa)\s+(lista|base|listas|contactos|mensajes)\b/',
     ];
+
 
     /**
      * ¿El texto pide que no le escribamos más?
