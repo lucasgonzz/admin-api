@@ -108,6 +108,8 @@ class DetectarCompromisoEnMensajeJob implements ShouldQueue
                 'resumen'       => $this->resumen_para($deteccion['accion'], (string) $deteccion['cita']),
                 'cita_del_lead' => $deteccion['cita'],
                 'momento'       => $deteccion['momento'],
+                'hora_desde'    => $deteccion['hora_desde'],
+                'hora_hasta'    => $deteccion['hora_hasta'],
                 'origen'        => LeadCompromiso::ORIGEN_IA_MENSAJE,
                 'origen_id'     => (int) $mensaje->id,
             ], null);

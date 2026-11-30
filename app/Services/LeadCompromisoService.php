@@ -206,6 +206,8 @@ class LeadCompromisoService
             'resumen'              => $compromiso->resumen,
             'cita_del_lead'        => $compromiso->cita_del_lead,
             'momento'              => $compromiso->momento,
+            'hora_desde'           => $compromiso->hora_desde,
+            'hora_hasta'           => $compromiso->hora_hasta,
             'status'               => (string) $compromiso->status,
             'resultado'            => $compromiso->resultado,
             'admin_task_id'        => $compromiso->admin_task_id,
@@ -281,11 +283,11 @@ class LeadCompromisoService
      * panel, los endpoints de Claude, «Registrar llamada», la detección con IA y la re-evaluación.
      *
      * @param array<string, mixed> $datos           `vence_at` (texto `AAAA-MM-DD HH:MM`, `AAAA-MM-DD` o un Carbon), `accion`,
-     *                                              `resumen`, `cita_del_lead`.
+     *                                              `resumen`, `cita_del_lead`, `momento` y la franja opcional `hora_desde` / `hora_hasta`.
      * @param string|null          $accion_vigente  La acción que ya tiene el compromiso que se está editando (sirve para la
      *                                              hora por defecto cuando el pedido no trae `accion`).
      *
-     * @return array{vence_at: Carbon, accion: string, resumen: string, cita_del_lead: string|null, momento: string|null}
+     * @return array{vence_at: Carbon, accion: string, resumen: string, cita_del_lead: string|null, momento: string|null, hora_desde: string|null, hora_hasta: string|null}
      *
      * @throws PipelineRuleException 422 con `errors.vence_at` y/o `errors.accion`.
      */
@@ -308,13 +310,33 @@ class LeadCompromisoService
         $cita    = isset($datos['cita_del_lead']) ? trim((string) $datos['cita_del_lead']) : '';
         $momento = isset($datos['momento']) ? trim((string) preg_replace('/\s+/u', ' ', (string) $datos['momento'])) : '';
 
+        /* La franja que pidió el lead (HH:MM): lo que no es una hora bien formada se descarta. */
+        $hora_desde = $this->hora_de_la_franja(isset($datos['hora_desde']) ? $datos['hora_desde'] : null);
+        $hora_hasta = $this->hora_de_la_franja(isset($datos['hora_hasta']) ? $datos['hora_hasta'] : null);
+
         return [
             'vence_at'      => $vence_at,
             'accion'        => $accion,
             'resumen'       => mb_substr($resumen, 0, self::MAX_RESUMEN),
             'cita_del_lead' => $cita !== '' ? mb_substr($cita, 0, self::MAX_CITA) : null,
             'momento'       => $momento !== '' ? mb_substr($momento, 0, self::MAX_MOMENTO) : null,
+            'hora_desde'    => $hora_desde,
+            'hora_hasta'    => $hora_hasta,
         ];
+    }
+
+    /**
+     * Una hora de la franja (`HH:MM`, 24 horas) o null si no viene o está mal formada.
+     *
+     * @param mixed $valor Lo que llegó (texto o null).
+     *
+     * @return string|null `HH:MM` con cero a la izquierda.
+     */
+    private function hora_de_la_franja($valor)
+    {
+        $texto = is_string($valor) ? trim($valor) : '';
+
+        return preg_match('/^([01]?\d|2[0-3]):[0-5]\d$/', $texto) === 1 ? str_pad($texto, 5, '0', STR_PAD_LEFT) : null;
     }
 
     /**
@@ -413,6 +435,8 @@ class LeadCompromisoService
                 'resumen'             => $limpios['resumen'],
                 'cita_del_lead'       => $limpios['cita_del_lead'],
                 'momento'             => $limpios['momento'],
+                'hora_desde'          => $limpios['hora_desde'],
+                'hora_hasta'          => $limpios['hora_hasta'],
                 'status'              => LeadCompromiso::STATUS_VIGENTE,
                 'created_by_admin_id' => $admin_id !== null ? (int) $admin_id : null,
                 'sin_envio_automatico' => $sin_envio_automatico,
@@ -776,6 +800,13 @@ class LeadCompromisoService
     /** Cuántos compromisos vencidos toma cada corrida del comando. */
     const LOTE_POR_CORRIDA = 20;
 
+    /**
+     * Cuántos minutos ANTES de su hora se ejecuta un compromiso `llamar` (misión simulacion-embudo-perfiles, U6): la tarea para
+     * Juan tiene que existir antes de la hora acordada, no a la hora. `escribir` y `esperar` siguen saliendo a su hora: un mensaje
+     * al lead no se adelanta.
+     */
+    const ANTICIPACION_DE_LLAMAR_MINUTOS = 60;
+
     /** Minutos que un compromiso puede estar «procesando» antes de darlo por colgado (la corrida murió). */
     const MINUTOS_PARA_DAR_POR_COLGADO = 15;
 
@@ -797,9 +828,17 @@ class LeadCompromisoService
 
         $estadisticas['recuperados'] = $this->recuperar_los_colgados();
 
+        /* Los vencidos, más los `llamar` que vencen dentro de la hora de anticipación (la tarea de Juan nace antes de la hora). */
+        $ahora       = AppTime::now();
+        $con_aviso   = $ahora->copy()->addMinutes(self::ANTICIPACION_DE_LLAMAR_MINUTOS);
         $vencidos = LeadCompromiso::query()
             ->where('status', LeadCompromiso::STATUS_VIGENTE)
-            ->where('vence_at', '<=', AppTime::now())
+            ->where(function ($query) use ($ahora, $con_aviso) {
+                $query->where('vence_at', '<=', $ahora)
+                    ->orWhere(function ($llamar) use ($con_aviso) {
+                        $llamar->where('accion', LeadCompromiso::ACCION_LLAMAR)->where('vence_at', '<=', $con_aviso);
+                    });
+            })
             ->orderBy('vence_at')
             ->limit(self::LOTE_POR_CORRIDA)
             ->pluck('id');
@@ -1004,10 +1043,40 @@ class LeadCompromisoService
     private function dejar_la_tarea_de_llamar(LeadCompromiso $compromiso, Lead $lead): void
     {
         if ($compromiso->admin_task_id === null) {
-            $this->crear_la_tarea($compromiso, $lead, 'Llamar a ' . $this->nombre_para_el_titulo($lead) . ': quedaron para hoy', $this->contenido_de_la_tarea($compromiso, $lead));
+            $this->crear_la_tarea($compromiso, $lead, $this->titulo_de_la_tarea_de_llamar($compromiso, $lead), $this->contenido_de_la_tarea($compromiso, $lead));
         }
 
         $this->cerrar($compromiso->fresh(), LeadCompromiso::STATUS_EJECUTADO, 'Tarea para llamar creada.');
+    }
+
+    /**
+     * El título de la tarea de llamar. Si la tarea nace ANTES de la hora acordada (anticipación de {@see self::ANTICIPACION_DE_LLAMAR_MINUTOS})
+     * o el lead pidió una franja, el título dice la hora y la franja: «Llamar a Seba hoy a las 16:00 (pidió después de las 16:00)».
+     * Si ya es la hora y no hay franja queda el de siempre («…: quedaron para hoy»).
+     *
+     * @param LeadCompromiso $compromiso
+     * @param Lead           $lead
+     *
+     * @return string
+     */
+    private function titulo_de_la_tarea_de_llamar(LeadCompromiso $compromiso, Lead $lead): string
+    {
+        $nombre   = $this->nombre_para_el_titulo($lead);
+        $adelanta = $compromiso->vence_at->gt(AppTime::now());
+        $franja   = '';
+        if ((string) $compromiso->hora_desde !== '') {
+            $franja = 'pidió después de las ' . $compromiso->hora_desde;
+        } elseif ((string) $compromiso->hora_hasta !== '') {
+            $franja = 'pidió hasta las ' . $compromiso->hora_hasta;
+        }
+
+        if (! $adelanta && $franja === '') {
+            return 'Llamar a ' . $nombre . ': quedaron para hoy';
+        }
+
+        $dia = $compromiso->vence_at->isSameDay(AppTime::now()) ? 'hoy' : $compromiso->vence_at->format('d/m');
+
+        return 'Llamar a ' . $nombre . ' ' . $dia . ' a las ' . $compromiso->vence_at->format('H:i') . ($franja !== '' ? ' (' . $franja . ')' : '');
     }
 
     /**
