@@ -3743,6 +3743,13 @@ class LeadController extends Controller
         $lead = Lead::query()->with('messages')->findOrFail($id);
 
         $lead->requiere_intervencion_humana = ! (bool) $lead->requiere_intervencion_humana;
+        /* Al quitar la marca se limpia el motivo (deja de salir en rojo y primero en la bandeja). */
+        if (! (bool) $lead->requiere_intervencion_humana) {
+            $lead->intervencion_motivo = null;
+        } else {
+            /* Marcada a mano: lleva motivo (si no, la bandeja la toma por una marca vieja y no la pone en rojo y primero). */
+            $lead->intervencion_motivo = 'Marcado a mano para revisión humana';
+        }
         $lead->save();
 
         return response()->json(['model' => $this->fullModel('lead', $lead->id)], 200);

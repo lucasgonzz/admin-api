@@ -362,9 +362,13 @@ class LeadChatsController extends Controller
     private function aplicar_solo_atencion($query): void
     {
         $query->where(function ($atencion) {
+            // Rojo por escalada a una persona (misión simulacion-embudo-perfiles, U3).
+            $atencion->where(function ($escalado) {
+                $escalado->where('leads.requiere_intervencion_humana', true)->whereNotNull('leads.intervencion_motivo');
+            })
             // Rojo por error de envío: solo si el lead todavía recibe mensajes (mismo descuento que
             // hace el SPA con danger_row_ids y que hace el scope requiereRevision).
-            $atencion->where(function ($error_envio) {
+            ->orWhere(function ($error_envio) {
                 $error_envio->whereNull('leads.no_recibe_mensajes_at')
                     ->whereExists(function ($error) {
                         $error->selectRaw('1')
@@ -432,6 +436,9 @@ class LeadChatsController extends Controller
      */
     private function aplicar_orden($query): void
     {
+        // Primero los escalados a una persona (Lucas, 29/11/2026: «aparecerme en rojo y primero»), antes que los fijados.
+        // Sólo con motivo: la marca vieja (de hace meses, que nadie limpiaba) no sube; toda escalada nueva guarda su `intervencion_motivo`.
+        $query->orderByRaw('CASE WHEN leads.requiere_intervencion_humana = 1 AND leads.intervencion_motivo IS NOT NULL THEN 0 ELSE 1 END ASC');
         // Fijados primero, el más reciente arriba. CASE WHEN por compatibilidad con MySQL (sin NULLS LAST).
         $query->orderByRaw('CASE WHEN leads.pinned_at IS NOT NULL THEN 0 ELSE 1 END ASC');
         $query->orderByRaw('leads.pinned_at DESC');
@@ -519,6 +526,10 @@ class LeadChatsController extends Controller
             'atencion'                  => $atencion['atencion'],
             'atencion_motivo'           => $atencion['motivo'],
 
+            /* Aditivas (29/11/2026, escaladas): el lead está escalado a una persona y por qué. Un SPA viejo las ignora. */
+            'escalado'                  => $this->esta_escalado($lead),
+            'intervencion_motivo'       => $lead->intervencion_motivo !== null && trim((string) $lead->intervencion_motivo) !== '' ? (string) $lead->intervencion_motivo : null,
+
             /* Aditivas (22/10/2026). `sin_responder`: el lead cuenta en el botón «N sin responder» de su
                tarjeta (mensaje sin responder o envío fallido). `mensaje_sin_responder`: tiene un mensaje
                suyo sin responder, que es lo único que «Marcar como leído» puede limpiar; sale aunque el
@@ -579,6 +590,11 @@ class LeadChatsController extends Controller
     {
         $alcanzable = $lead->no_recibe_mensajes_at === null;
 
+        // Escalado a una persona: rojo y primero (misión simulacion-embudo-perfiles, U3).
+        if ($this->esta_escalado($lead)) {
+            return ['atencion' => 'rojo', 'motivo' => 'escalado'];
+        }
+
         if ((int) $lead->failed_send_count > 0 && $alcanzable) {
             return ['atencion' => 'rojo', 'motivo' => 'error_envio'];
         }
@@ -592,6 +608,20 @@ class LeadChatsController extends Controller
         }
 
         return ['atencion' => null, 'motivo' => null];
+    }
+
+    /**
+     * ¿El lead está ESCALADO a una persona (rojo y primero)? La marca `requiere_intervencion_humana` Y un `intervencion_motivo` no nulo:
+     * toda escalada nueva guarda su motivo, mientras que la marca de hace meses quedó prendida sin que nadie la limpiara (y sin motivo).
+     * Esas marcas viejas siguen como hasta hoy: ni suben arriba ni salen en rojo por «escalado».
+     *
+     * @param Lead $lead
+     *
+     * @return bool
+     */
+    private function esta_escalado(Lead $lead): bool
+    {
+        return (bool) $lead->requiere_intervencion_humana && $lead->intervencion_motivo !== null;
     }
 
     /**

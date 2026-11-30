@@ -170,7 +170,9 @@ class CharlaSeguimientosTest extends TestCase
         $this->assertSame(['conversando_22h'], $this->claves_pendientes($lead), 'Precondición: el lead que conversa tiene su paso pendiente.');
 
         $this->avanzar(60);
-        $this->fakear_ia([$this->paquete_ia('¡Genial! Te va a llamar Juan, del equipo, para mostrarte la plataforma.', 'acepto_probar')]);
+        /* U4 (29/11/2026): el sí tiene que ser explícito y citado: el lead contesta que quiere verlo. */
+        $this->mensaje_del_lead($lead, 'dale, quiero verlo');
+        $this->fakear_ia([$this->paquete_ia('¡Genial! Te va a llamar Juan, del equipo, para mostrarte la plataforma.', 'acepto_probar', 'conversacional', [], ['cita_del_si' => 'dale, quiero verlo'])]);
         app(LeadAiService::class)->generate_suggestion($lead->fresh(), false);
 
         $this->assertSame('acepto_probar', (string) $lead->fresh()->status, 'Precondición: el sí se aplicó.');

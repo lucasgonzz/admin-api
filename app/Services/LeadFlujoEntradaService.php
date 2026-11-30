@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\AdminSetting;
 use App\Models\Lead;
+use App\Models\LeadCompromiso;
 use App\Models\LeadMessage;
 use App\Models\LeadPipelineStatus;
 use App\Services\Prueba\PruebaPoolService;
@@ -108,10 +109,10 @@ class LeadFlujoEntradaService
      * Estados en los que, con la charla prendida, el lead está «en la charla»: todavía no se le ofreció la prueba (los tres de
      * siempre) o ya dijo que sí y espera a Juan (`acepto_probar`). Ahí rigen el bloque de la charla y sus guardas.
      */
-    public const ESTADOS_DE_LA_CHARLA = ['nuevo', 'contactado', 'calificado', 'acepto_probar'];
+    public const ESTADOS_DE_LA_CHARLA = ['nuevo', 'contactado', 'calificado', 'en_pausa', 'acepto_probar'];
 
     /** Estados desde los que el «sí» de la charla (`acepto_probar`) se puede aplicar: los que todavía no pasaron a Juan ni a la prueba. */
-    public const ESTADOS_QUE_PUEDEN_ACEPTAR_PROBAR = ['nuevo', 'contactado', 'calificado'];
+    public const ESTADOS_QUE_PUEDEN_ACEPTAR_PROBAR = ['nuevo', 'contactado', 'calificado', 'en_pausa'];
 
     /** Cuántos mensajes tiene que haber escrito el lead para que un «sí» valga: el primero es el texto precargado del anuncio o del botón. */
     public const MENSAJES_MINIMOS_PARA_ACEPTAR = 2;
@@ -224,7 +225,25 @@ class LeadFlujoEntradaService
     public const DEFAULT_CHARLA_LLEGADA_2 = 'Contame un poco de tu negocio, ¿de qué rubro es?';
 
     /** Aviso por defecto que se agrega al mensaje del «sí» si la IA no nombró a Juan. */
-    public const DEFAULT_CHARLA_AVISO_JUAN = 'Genial. Te va a llamar Juan, del equipo, para mostrarte la plataforma.';
+    public const DEFAULT_CHARLA_AVISO_JUAN = 'Juan, del equipo, se va a comunicar con vos para prepararte la demo de la plataforma.';
+
+    /** El aviso que había hasta el 29/11/2026: el seeder `EmbudoAvisoDeJuanSeeder` reemplaza a los guardados que sean exactamente éste. */
+    public const AVISO_DE_JUAN_VIEJO = 'Genial. Te va a llamar Juan, del equipo, para mostrarte la plataforma.';
+
+    /** Muletillas que no son un sí cuando van dentro de un mensaje largo sobre otra cosa (normalizadas). */
+    private const MULETILLAS = ['si', 'si si', 'sisi', 'claro', 'que bueno', 'ah mira', 'ah mira que bueno', 'ok', 'bueno'];
+
+    /** Más de estas palabras el mensaje deja de ser una respuesta corta: una muletilla adentro no vale como sí. */
+    private const PALABRAS_DE_UN_MENSAJE_CORTO = 6;
+
+    /** La pregunta que reemplaza a la promesa «Juan te llama» cuando el sí no valió (el aviso del sí es el texto nuevo de Lucas). */
+    public const CONFIRMACION_DE_JUAN_PARA_LA_DEMO = '¿Querés que Juan se comunique con vos para prepararte la demo?';
+
+    /** Lo que se le dice al lead cuando su pedido de cancelar o reagendar la demo no se pudo hacer solo (ronda 6): ni «ya cancelé» ni «te preparo la demo». */
+    public const PEDIDO_DE_AGENDA_A_JUAN = 'Le paso tu pedido a Juan para que lo vea con vos.';
+
+    /** Ídem para el pedido de la implementación. */
+    public const CONFIRMACION_DE_JUAN_PARA_LA_IMPLEMENTACION = '¿Querés que Juan se comunique con vos para contarte cómo es la implementación?';
 
     /** Texto por defecto de las dos formas de arrancar; `{precio_implementacion}` sale de PRECIOS VIGENTES. */
     public const DEFAULT_RESPUESTA_1 = "Tenés dos formas de arrancar:\n"
@@ -420,13 +439,14 @@ class LeadFlujoEntradaService
         /* Ya aceptó: no se vuelve a ofrecer nada, sólo se contesta. */
         if ($estado_del_lead === 'acepto_probar') {
             return $encabezado
-                . "  - Este lead YA aceptó ver la plataforma: si vuelve a pedir la demo, decile que Juan lo llama para mostrársela. NO pidas mail ni\n"
-                . "    hora y NO cambies de estado.\n";
+                . "  - Este lead YA aceptó ver la plataforma: si vuelve a pedir la demo, decile que Juan, del equipo, se va a comunicar con él para\n"
+                . "    prepararle la demo de la plataforma. NO pidas mail ni hora y NO cambies de estado.\n";
         }
 
         return $encabezado
-            . "  - Si el lead pide una DEMO con sus palabras (un mensaje suyo, no el texto de un botón): es el sí de la charla. Decile que lo\n"
-            . "    llama Juan, del equipo, para mostrarle la plataforma, SIN pedirle mail ni hora, y devolvé estado_sugerido: \"acepto_probar\".\n";
+            . "  - Si el lead pide una DEMO con sus palabras (un mensaje suyo, no el texto de un botón): es el sí de la charla. Decile\n"
+            . "    \"" . self::DEFAULT_CHARLA_AVISO_JUAN . "\" SIN pedirle mail ni hora, y devolvé estado_sugerido: \"acepto_probar\" JUNTO CON\n"
+            . "    cita_del_si (sus palabras textuales, copiadas de su mensaje). Sin cita el sistema no lo pasa a Juan.\n";
     }
 
     /**
@@ -1188,29 +1208,34 @@ class LeadFlujoEntradaService
                 . "    motivo (es lo único que le avisa a Juan). NO le mandes comerciocity.com como respuesta a eso.\n";
         }
 
-        /* La carga (ensayo del 26/11/2026): Martín le ofreció «te doy una mano para subirlo» a quien pidió la carga gratis.
-           Con el flujo nuevo la carga la hace el lead solo (video dentro de la prueba) o la hacemos nosotros como
-           implementación paga: nunca una ayuda informal por WhatsApp. La prohibición va con o sin lugar en el pool. */
-        $txt .= "  - NO le ofrezcas ayuda con la carga: nada de «te doy una mano para subirlo», «pasame tu Excel», «te lo subo» ni «te lo cargo».\n"
-            . "    NO le pidas ni recibas su Excel, listas ni PDF por WhatsApp: la carga hecha por nosotros es la implementación paga, y la\n"
-            . "    coordina Juan, no vos.\n";
+        /* La carga (ensayo del 26/11/2026): Martín le ofreció «te doy una mano para subirlo» a quien pidió la carga gratis. Nunca una
+           ayuda informal por WhatsApp. Pero (decisión P4=A de la misión simulacion-embudo-perfiles, 29/11/2026) la prueba SÍ incluye
+           UN Excel de artículos importado gratis, igual que le dice Soporte: si lo manda por este chat se lo pasamos al equipo (el sistema
+           deja la tarea `lead_excel` para Lucas). La implementación paga es la carga completa. La prohibición va con o sin lugar en el pool. */
+        $txt .= "  - NO le ofrezcas ayuda con la carga: nada de «te doy una mano para subirlo», «te lo subo» ni «te lo cargo».\n"
+            . "  - En la PRUEBA le importamos gratis UN Excel de artículos (y le asignamos 30 imágenes). Si te manda su Excel por este chat,\n"
+            . "    agradecele y decile que ya se lo pasás al equipo para importarlo en su prueba (no le pidas que lo suba por otro lado). NO le\n"
+            . "    pidas listas ni PDF por WhatsApp. Cargar toda su lista, clientes, saldos, fotos o la configuración a su gusto es la\n"
+            . "    implementación paga, y la coordina Juan, no vos.\n";
 
         if ($hay_lugar) {
             $txt .= "  - Si pide que se lo carguen GRATIS (o si le podés cargar vos los productos): mandale el link de la prueba textual y decile que\n"
-                . "    adentro de la prueba hay un video corto que lo guía para subir su Excel él mismo. Aclará que si prefiere que lo carguemos\n"
-                . "    nosotros, eso es la implementación paga (pago único de " . $precio . ") y la coordina Juan.\n"
+                . "    adentro de la prueba hay un video corto que lo guía para subir su Excel él mismo, y que además le importamos gratis UN Excel\n"
+                . "    de artículos: si prefiere, lo manda por acá y se lo pasás al equipo. Aclará que si quiere que carguemos todo (clientes, saldos,\n"
+                . "    fotos…), eso es la implementación paga (pago único de " . $precio . ") y la coordina Juan.\n"
                 . "    Link (copiar textual, sin cambiarle nada): " . $link . "\n";
         } else {
             /* Sin lugar no hay prueba ni video a donde mandarlo: la prohibición de ayudar con la carga sigue y, como se le
                promete que Juan escribe, se pide la intervención humana (la regla vigente de arriba para «probar»). */
             $txt .= "  - Si pide que se lo carguen GRATIS (o si le podés cargar vos los productos): hoy NO hay lugar, NO le pases ningún link ni\n"
-                . "    le ofrezcas ayuda con la carga. Decile: Juan te escribe para darte el acceso; si prefiere que lo carguemos nosotros, eso es la\n"
+                . "    le ofrezcas ayuda con la carga. Decile: Juan te escribe para darte el acceso (con la prueba le importamos gratis UN Excel de\n"
+                . "    artículos); si prefiere que carguemos todo nosotros, eso es la\n"
                 . "    implementación paga (pago único de " . $precio . "). Y devolvé requiere_intervencion_humana: true con el motivo.\n";
         }
 
         $txt .= "  - Si quiere que se lo carguen nosotros o pide la implementación: decile que lo llama Juan, del equipo, hoy, para contarle cómo es\n"
             . "    la implementación (la llamada no tiene costo; la implementación es un pago único de PRECIOS VIGENTES), sin pedirle hora, y\n"
-            . "    devolvé estado_sugerido: \"implementacion_pedida\".\n"
+            . "    devolvé estado_sugerido: \"implementacion_pedida\" JUNTO CON cita_del_si (sus palabras textuales, copiadas de su mensaje).\n"
             . "  - No le pidas hora. No le pidas datos para calificarlo más allá de lo que ya pide el flujo.\n"
             . "  - No pidas el nombre, ni cuántos trabajan, ni qué sistema usa: con el rubro alcanza.\n"
             . "  - Si pregunta precios: contestá con PRECIOS VIGENTES (citá \"" . PreciosVigentesSettings::FUENTE_PARA_EL_GATE . "\" en fuentes_kb)"
@@ -1248,16 +1273,18 @@ class LeadFlujoEntradaService
             . "    Respondé en una frase cómo lo resuelve ComercioCity y seguí la charla; con un dolor identificado alcanza.\n"
             . "  - Recién con al menos un dolor identificado, preguntale si le gustaría ver la plataforma, con una demo de ComercioCity.\n"
             . "    Antes no se la ofrezcas.\n"
-            . "  - Si dice que sí (o pide la demo, probar, el link o cómo arrancar, en un mensaje suyo posterior al primero): decile que lo va a\n"
-            . "    llamar Juan, del equipo, para mostrarle la plataforma, sin pedirle hora, y devolvé estado_sugerido: \"acepto_probar\".\n"
+            . "  - Si dice que sí (o pide la demo, probar, el link o cómo arrancar, en un mensaje suyo posterior a tu pregunta): decile \"" . self::DEFAULT_CHARLA_AVISO_JUAN . "\"\n"
+            . "    sin pedirle hora, y devolvé estado_sugerido: \"acepto_probar\" JUNTO CON cita_del_si (sus palabras textuales, copiadas de su\n"
+            . "    mensaje). Sin su respuesta a tu pregunta, o con una muletilla («ah mirá qué bueno, sí sí») dentro de un mensaje largo, NO es un sí.\n"
+            . "    Sumá motivo_interes (demo, llamada o implementacion) y ficha_para_juan {dolor, horario_pedido, cotizado, prometido} con lo que sepas.\n"
             . "  - El primer mensaje del lead (el texto precargado del anuncio o del botón de la web, aunque diga «quiero probar») NO es un\n"
             . "    sí: arrancá la charla.\n"
             . "  - NO le mandes el link de la prueba ni le expliques las dos formas de arrancar; NO le ofrezcas la implementación ni precios por\n"
             . "    tu cuenta. La prueba la ofrece Lucas a mano después de la llamada de Juan.\n"
             . "  - Si PREGUNTA precios: contestá con PRECIOS VIGENTES (citá \"" . PreciosVigentesSettings::FUENTE_PARA_EL_GATE . "\" en fuentes_kb), sin\n"
             . "    ningún link, y retomá la charla.\n"
-            . "  - Si pide que se lo carguemos nosotros: decile que lo llama Juan, del equipo, hoy, sin pedirle hora, y devolvé\n"
-            . "    estado_sugerido: \"implementacion_pedida\".\n"
+            . "  - Si pide que se lo carguemos nosotros (un sí explícito, no una pregunta de precio): decile que lo llama Juan, del equipo, hoy, sin\n"
+            . "    pedirle hora, y devolvé estado_sugerido: \"implementacion_pedida\" con cita_del_si (sus palabras textuales).\n"
             . "  - NO le ofrezcas ayuda con la carga («te doy una mano para subirlo», «pasame tu Excel») ni le pidas la contraseña.\n"
             . "  - NO devuelvas agendar_demo ni solicita_disponibilidad: no se agenda ninguna demo por acá.\n";
     }
@@ -1270,12 +1297,12 @@ class LeadFlujoEntradaService
     private static function bloque_esperando_a_juan(): string
     {
         return "\n\nESPERANDO A JUAN (este lead YA aceptó ver la plataforma; esto PISA lo que digan los bloques de arriba y los recursos):\n"
-            . "  - Juan, del equipo, lo va a llamar para mostrarle la plataforma. NO vuelvas a ofrecerle la demo.\n"
+            . "  - Juan, del equipo, se va a comunicar con él para prepararle la demo de la plataforma. NO vuelvas a ofrecerle la demo.\n"
             . "  - Contestá sus dudas con información correcta y en pocas palabras; no le hagas más preguntas de calificación.\n"
             . "  - NO le mandes el link de la prueba ni le expliques las dos formas de arrancar: la prueba la ofrece Lucas a mano después de\n"
             . "    la llamada.\n"
-            . "  - NO cambies su estado, salvo que pida que se lo carguemos nosotros: ahí decile que lo llama Juan y devolvé\n"
-            . "    estado_sugerido: \"implementacion_pedida\".\n"
+            . "  - NO cambies su estado, salvo que pida que se lo carguemos nosotros (un sí explícito): ahí decile que lo llama Juan y devolvé\n"
+            . "    estado_sugerido: \"implementacion_pedida\" con cita_del_si (sus palabras textuales).\n"
             . "  - NO devuelvas agendar_demo ni solicita_disponibilidad.\n";
     }
 
@@ -1535,6 +1562,10 @@ class LeadFlujoEntradaService
             $parsed['estado_sugerido'] = self::estado_sin_retroceso($lead, (string) $parsed['estado_sugerido']);
         }
 
+        /* Ronda 8: nunca se le sugiere a un lead vender sin facturar ni elegir qué facturar (el prompt lo dice y el modelo a veces no lo
+           respeta, Omar #2556). Va primero: vale para todo mensaje, esté o no en la charla. */
+        $parsed = self::sin_facturacion_optativa($parsed, self::el_lead_habla_de_facturar($lead));
+
         /* Charla antes de la demo: las guardas deterministas del sí y del link. Corren aunque el gate haya frenado el paquete o pida
            intervención humana (salvo el aviso de Juan, que no le agrega texto a un paquete derivado). */
         $en_la_charla = self::esta_en_la_charla($lead);
@@ -1551,6 +1582,17 @@ class LeadFlujoEntradaService
             $parsed   = self::aplicar_las_guardas_de_la_charla($lead, $parsed, ! $derivado);
         }
 
+        /* Fuera de la charla (interruptor apagado o lead del flujo del link) el sí también tiene que ser explícito (U4). */
+        if (! $en_la_charla) {
+            $parsed = self::exigir_el_si_explicito($lead, $parsed);
+        }
+
+        /* Ronda 5: no se le promete a nadie que Juan lo contacta si nada lo respalda. Corre también con el paquete derivado a una persona. */
+        $parsed = self::sin_promesa_sin_respaldo($lead, $parsed);
+
+        /* Ronda 9 (Omar #2614): a un lead escalado a una persona que no pasa a Juan en este turno no se le nombra a Juan. */
+        $parsed = self::sin_juan_para_un_escalado($lead, $parsed);
+
         if ($gate_rechazo || ! empty($parsed['requiere_intervencion_humana'])) {
             return $parsed;
         }
@@ -1558,6 +1600,20 @@ class LeadFlujoEntradaService
         $mensaje = isset($parsed['mensaje_sugerido']) ? trim((string) $parsed['mensaje_sugerido']) : '';
         if ($mensaje === '') {
             return $parsed;
+        }
+
+        /* Ronda 9 (Hugo #2620): si Martín promete escribirle en un momento concreto, queda un compromiso `escribir` que lo cumple. */
+        app(LeadCompromisoService::class)->crear_desde_la_promesa_de_escribir($lead, $mensaje);
+
+        /* Ronda 8 (Seba #2548): el lead mandó una planilla y todavía no tiene su prueba: el mensaje tiene que llevar el link (el mismo
+           que usa el flujo, no uno escrito acá). */
+        if (strpos($mensaje, LeadOfertaDePruebaService::link()) === false
+            && ! LeadOfertaDePruebaService::tiene_prueba($lead)
+            && self::es_lead_de_venta($lead)
+            && ! self::ya_se_le_paso_el_link($lead)
+            && LeadExcelRecibidoService::lead_mando_una_planilla($lead)) {
+            $parsed['mensaje_sugerido'] = $mensaje . "\n---\nMientras tanto podés crear tu prueba gratis desde acá: " . LeadOfertaDePruebaService::link();
+            $mensaje = trim((string) $parsed['mensaje_sugerido']);
         }
 
         /* Guardas de preguntas (CA1/CA3): el paquete de partida se guarda para devolverlo intacto si la limpieza deja todo vacío
@@ -1753,25 +1809,681 @@ class LeadFlujoEntradaService
                 $parsed['estado_sugerido'] = $actual;
                 $sugerido                  = $actual;
                 $parsed = self::sumar_nota_al_razonamiento($parsed, 'Charla: acepto_probar no aplica (' . $motivo . ').');
+                $parsed = self::sin_promesa_de_juan($parsed, 'acepto_probar');
             }
         }
+
+        /* 3b. Un sí EXPLÍCITO (29/11/2026): a `acepto_probar` o `implementacion_pedida` sólo se pasa con la cita literal del lead. */
+        $parsed   = self::exigir_el_si_explicito($lead, $parsed);
+        $sugerido = trim((string) ($parsed['estado_sugerido'] ?? ''));
 
         /* Mensaje del paquete, para las dos guardas que siguen. */
         $mensaje = isset($parsed['mensaje_sugerido']) ? trim((string) $parsed['mensaje_sugerido']) : '';
 
         /* 4. Aviso de Juan: sólo al ENTRAR a `acepto_probar` (un lead que ya estaba no lo recibe de nuevo en cada turno). */
-        if ($puede_agregar && $sugerido === 'acepto_probar' && $actual !== 'acepto_probar' && stripos($mensaje, 'Juan') === false) {
-            $parsed['mensaje_sugerido'] = $mensaje === '' ? self::texto_aviso_juan() : $mensaje . "\n---\n" . self::texto_aviso_juan();
-            $mensaje                    = trim((string) $parsed['mensaje_sugerido']);
+        if ($puede_agregar && $sugerido === 'acepto_probar' && $actual !== 'acepto_probar') {
+            /* Ronda 5: el aviso fijo sale UNA vez y reemplaza lo que el modelo ya haya prometido de Juan (ver con_el_aviso_de_juan()). */
+            $parsed  = self::con_el_aviso_de_juan($parsed);
+            $mensaje = trim((string) $parsed['mensaje_sugerido']);
         }
 
-        /* 5. El link de la prueba no se manda solo en la charla: la prueba la ofrece Lucas a mano. El paquete queda retenido. */
-        if ($mensaje !== '' && strpos($mensaje, LeadOfertaDePruebaService::link()) !== false) {
+        /* 5. El link de la prueba no se manda solo en la charla: la prueba la ofrece Lucas a mano. El paquete queda retenido.
+           🔴 29/11/2026 (Lucas: ningún mensaje a un lead espera su confirmación; pedir el link ya es un sí): con el envío sin aprobación
+           prendido el mensaje con el link sale como cualquier otro. Con el interruptor apagado queda retenido como antes. */
+        if (! LeadEnvioSinAprobacion::activo() && $mensaje !== '' && strpos($mensaje, LeadOfertaDePruebaService::link()) !== false) {
             $parsed['requiere_verificacion'] = true;
             $parsed = self::sumar_nota_al_razonamiento($parsed, 'Charla: el mensaje lleva el link de la prueba; lo decide Lucas.');
         }
 
         return $parsed;
+    }
+
+    /**
+     * Si el paquete sugiere pasar a `acepto_probar` o `implementacion_pedida` y el lead NO dio un sí explícito, el estado vuelve al actual.
+     *
+     * Misión simulacion-embudo-perfiles (U4): casos Rubén, Graciela y Valeria de la simulación del 28/11.
+     *
+     * @param Lead                 $lead
+     * @param array<string, mixed> $parsed Paquete del agente.
+     *
+     * @return array<string, mixed> El paquete, con el estado devuelto al actual y una nota si el sí no valía.
+     */
+    private static function exigir_el_si_explicito(Lead $lead, array $parsed): array
+    {
+        $sugerido = trim((string) ($parsed['estado_sugerido'] ?? ''));
+        if (! in_array($sugerido, ['acepto_probar', 'implementacion_pedida'], true) || $sugerido === (string) $lead->status) {
+            return $parsed;
+        }
+
+        $motivo = self::validar_si_explicito($lead, $parsed);
+        if ($motivo === null) {
+            return $parsed;
+        }
+
+        $parsed['estado_sugerido'] = (string) $lead->status;
+        $parsed = self::sin_promesa_de_juan($parsed, $sugerido);
+
+        return self::sumar_nota_al_razonamiento($parsed, 'Charla: ' . $sugerido . ' no aplica (' . $motivo . ').');
+    }
+
+    /**
+     * Si el sí se rechazó, el mensaje que sale no puede prometer que Juan lo llama o lo contacta (el lead no pasó a Juan: nadie lo va a
+     * llamar). Cada oración afirmativa que nombra a Juan con un verbo de contacto se reemplaza por una pregunta de confirmación (una
+     * sola, en el lugar de la primera promesa); las oraciones que ya son preguntas se respetan y, si ya hay una pregunta sobre Juan, no
+     * se agrega otra.
+     *
+     * @param array<string, mixed> $parsed   Paquete del agente (con el estado ya devuelto al actual).
+     * @param string               $sugerido Estado que se rechazó: `acepto_probar` o `implementacion_pedida`.
+     *
+     * @return array<string, mixed> El paquete con el mensaje sin la promesa.
+     */
+    private static function sin_promesa_de_juan(array $parsed, string $sugerido): array
+    {
+        $mensaje = isset($parsed['mensaje_sugerido']) ? (string) $parsed['mensaje_sugerido'] : '';
+        if ($mensaje === '' || stripos($mensaje, 'juan') === false) {
+            return $parsed;
+        }
+
+        $pregunta = $sugerido === 'implementacion_pedida'
+            ? self::CONFIRMACION_DE_JUAN_PARA_LA_IMPLEMENTACION
+            : self::CONFIRMACION_DE_JUAN_PARA_LA_DEMO;
+
+        $es_promesa = function (string $oracion): bool {
+            return self::es_promesa_de_contacto($oracion);
+        };
+
+        $ya_pregunta = false;
+        $hubo_promesa = false;
+        $segmentos = [];
+        foreach (preg_split('/\n---\n/u', $mensaje) as $segmento) {
+            $oraciones = preg_split('/(?<=[.!?])\s+/u', trim($segmento));
+            $nuevas    = [];
+            $quitada   = false;
+            foreach ($oraciones as $oracion) {
+                if ($es_promesa($oracion)) {
+                    $hubo_promesa = true;
+                    $quitada      = true;
+                    if (! $ya_pregunta) {
+                        $nuevas[]    = $pregunta;
+                        $ya_pregunta = true;
+                    }
+                    continue;
+                }
+                /* Ronda 7: el fragmento en minúscula que seguía a la promesa quitada se va; si no seguía a nada, se capitaliza. */
+                if ($oracion !== '' && preg_match('/^\p{Ll}/u', $oracion) === 1) {
+                    if ($quitada) {
+                        continue;
+                    }
+                    $oracion = mb_strtoupper(mb_substr($oracion, 0, 1)) . mb_substr($oracion, 1);
+                } else {
+                    $quitada = false;
+                }
+                if (stripos($oracion, 'juan') !== false && strpos($oracion, '?') !== false) {
+                    $ya_pregunta = true;
+                }
+                $nuevas[] = $oracion;
+            }
+            $texto = trim(implode(' ', $nuevas));
+            if ($texto !== '') {
+                $segmentos[] = $texto;
+            }
+        }
+
+        if (! $hubo_promesa) {
+            return $parsed;
+        }
+
+        $parsed['mensaje_sugerido'] = implode("\n---\n", $segmentos);
+
+        return self::sumar_nota_al_razonamiento($parsed, 'Charla: se sacó la promesa de que Juan lo llama (el sí no valió); se le pregunta.');
+    }
+
+    /**
+     * Las oraciones de un segmento sin las que cumplen `$quitar`, recompuestas (ronda 7, «Perfecto, Vale. así lo ves con calma…»).
+     *
+     * Una oración que empieza en minúscula justo después de una que se quitó era la continuación de lo quitado: es un fragmento y se va
+     * (con las que le sigan en minúscula). Una que empieza en minúscula sin haber quitado nada antes, se capitaliza.
+     *
+     * @param string   $segmento Segmento (una burbuja) del mensaje.
+     * @param callable $quitar   Recibe la oración y devuelve true si hay que sacarla.
+     *
+     * @return array<int, string> Las oraciones que quedan.
+     */
+    private static function oraciones_sin(string $segmento, callable $quitar): array
+    {
+        $quedan  = [];
+        $quitada = false;
+        foreach (preg_split('/(?<=[.!?])\s+/u', $segmento) as $oracion) {
+            if ($oracion === '') {
+                continue;
+            }
+            if ($quitar($oracion)) {
+                $quitada = true;
+                continue;
+            }
+            if (preg_match('/^\p{Ll}/u', $oracion) === 1) {
+                if ($quitada) {
+                    continue;
+                }
+                $oracion = mb_strtoupper(mb_substr($oracion, 0, 1)) . mb_substr($oracion, 1);
+            } else {
+                $quitada = false;
+            }
+            $quedan[] = $oracion;
+        }
+
+        return $quedan;
+    }
+
+    /** Lo que se le dice a un lead en lugar de sugerirle que venda sin facturar o que elija qué facturar. */
+    public const FRASE_DE_FACTURACION = 'El sistema emite la factura electrónica (ARCA) de lo que vendés; cómo organizar tu facturación lo ves con tu contador.';
+
+    /**
+     * Quita las oraciones que nombran a Juan cuando el lead está escalado con motivo y el paquete no lo pasa a Juan (ronda 9).
+     * Recompone como las demás guardas (sin fragmentos en minúscula) y nunca deja el mensaje vacío.
+     *
+     * @param Lead                 $lead
+     * @param array<string, mixed> $parsed Paquete del agente.
+     *
+     * @return array<string, mixed>
+     */
+    private static function sin_juan_para_un_escalado(Lead $lead, array $parsed): array
+    {
+        $mensaje = isset($parsed['mensaje_sugerido']) ? (string) $parsed['mensaje_sugerido'] : '';
+        if ($mensaje === '' || stripos($mensaje, 'juan') === false || ! LeadEmbudoSeguimientosService::esta_escalado_con_motivo($lead)) {
+            return $parsed;
+        }
+        if (in_array(trim((string) ($parsed['estado_sugerido'] ?? '')), ['acepto_probar', 'implementacion_pedida', 'solicita_disponibilidad', 'demo_agendada'], true)) {
+            return $parsed;
+        }
+
+        /* ¿El lead se llama Juan? Entonces «Juan» suelto es él: sólo se quitan las frases de contacto explícitas sobre el del equipo. */
+        $nombre_del_lead = LeadPidePersonaDetector::normalizar((string) $lead->contact_name);
+        $lead_es_juan    = preg_match('/\bjuan(?:a)?\b/u', $nombre_del_lead) === 1;
+
+        /* Una oración nombra al Juan del equipo si tiene `juan` (no «San Juan», no el nombre del lead) y un verbo de contacto. */
+        $nombra_a_juan = function (string $oracion) use ($lead_es_juan): bool {
+            if (preg_match('/(?<!san\s)\bjuan\b/iu', $oracion) !== 1) {
+                return false;
+            }
+            if ($lead_es_juan) {
+                return preg_match('/\bjuan\b,?\s+del\s+equipo|\bjuan\s+te\s+(?:llama|escribe|contacta)/iu', $oracion) === 1;
+            }
+
+            return preg_match('/\b(?:llam|escrib|contact|comunic|revis|prepar|arma)\w*|\bve\b|\bmira\w*/iu', $oracion) === 1;
+        };
+
+        $segmentos = [];
+        $quito     = false;
+        foreach (preg_split('/\n---\n/u', $mensaje) as $segmento) {
+            $nuevas  = [];
+            $quitada = false;
+            foreach (preg_split('/(?<=[.!?])\s+/u', trim($segmento)) as $oracion) {
+                if ($oracion === '') {
+                    continue;
+                }
+                if ($nombra_a_juan($oracion)) {
+                    $quitada = true;
+                    $quito   = true;
+                    continue;
+                }
+                /* Un pronombre sin referente («Él te escribe hoy») o un fragmento en minúscula («y te cuenta los precios») tras lo quitado
+                   se va con ello (misma recomposición que oraciones_sin()). */
+                if ($quitada && (preg_match('/^(?:él|ella|ellos)\b/iu', $oracion) === 1 || preg_match('/^\p{Ll}/u', $oracion) === 1)) {
+                    continue;
+                }
+                $quitada   = false;
+                $nuevas[]  = $oracion;
+            }
+            $texto = trim(implode(' ', $nuevas));
+            if ($texto !== '') {
+                $segmentos[] = $texto;
+            }
+        }
+        if (! $quito) {
+            return $parsed;
+        }
+        if ($segmentos === []) {
+            $segmentos[] = LeadAiService::FRASE_PERSONA;
+        }
+
+        $parsed['mensaje_sugerido'] = implode("\n---\n", $segmentos);
+
+        return self::sumar_nota_al_razonamiento($parsed, 'Escalado: se sacó lo que nombraba a Juan (el lead espera a una persona del equipo).');
+    }
+
+    /**
+     * ¿Es un lead de ventas? No lo es si salió del embudo (cliente con un reclamo de soporte), si su número es de un cliente o si está
+     * escalado a una persona con motivo.
+     *
+     * @param Lead $lead
+     *
+     * @return bool
+     */
+    private static function es_lead_de_venta(Lead $lead): bool
+    {
+        return trim((string) $lead->fuera_del_embudo_motivo) === ''
+            && ! LeadEmbudoSeguimientosService::esta_escalado_con_motivo($lead)
+            && ! (new ClientPhoneDirectory())->es_lead_de_un_cliente($lead);
+    }
+
+    /**
+     * ¿Ya hay un mensaje del agente (enviado o sugerido) con el link de la prueba? El link por planilla sale una sola vez por lead.
+     *
+     * @param Lead $lead
+     *
+     * @return bool
+     */
+    private static function ya_se_le_paso_el_link(Lead $lead): bool
+    {
+        return LeadMessage::query()
+            ->where('lead_id', (int) $lead->id)->where('sender', 'sistema')->where('is_status_event', false)
+            ->whereIn('status', ['enviado', 'sugerido'])
+            ->where('content', 'like', '%' . LeadOfertaDePruebaService::link() . '%')
+            ->exists();
+    }
+
+    /**
+     * ¿Lo último que escribió el lead habla de facturar?
+     *
+     * @param Lead $lead
+     *
+     * @return bool
+     */
+    private static function el_lead_habla_de_facturar(Lead $lead): bool
+    {
+        $ultimo = LeadMessage::query()->where('lead_id', (int) $lead->id)->where('sender', 'lead')->where('is_status_event', false)->orderByDesc('id')->value('content');
+
+        return strpos(LeadPidePersonaDetector::normalizar((string) $ultimo), 'factur') !== false;
+    }
+
+    /**
+     * Reemplaza por {@see FRASE_DE_FACTURACION} las oraciones que sugieren vender sin facturar o elegir qué facturar (Omar #2556, Diego
+     * #2604, Omar #2614).
+     *
+     * Trabaja por LÍNEA y, dentro de cada línea, por oración: conserva los saltos de línea, las viñetas y la puntuación del resto. Una
+     * oración se reemplaza sólo si junta «factur» con una marca de elección u omisión («no tenés que facturar», «factura lo que vos
+     * decidas», «sólo si querés», «elegís qué ventas facturar», «sin facturar», «control interno», «la cargás como remito», «lo manejás
+     * vos» hablando de facturar), salvo «ninguna venta sin facturar» y parecidos. La frase fija sale UNA vez, en el lugar de la primera
+     * oración reemplazada; las demás se quitan. Una pregunta con la marca también se reemplaza (la frase no lleva signo de pregunta). Nunca
+     * queda el mensaje vacío: la frase siempre está.
+     *
+     * @param array<string, mixed> $parsed            Paquete del agente.
+     * @param bool                 $habla_de_facturar true si lo último que escribió el lead habla de facturar (para «eso lo manejás vos»).
+     *
+     * @return array<string, mixed> El paquete, con el texto corregido si hacía falta.
+     */
+    public static function sin_facturacion_optativa(array $parsed, bool $habla_de_facturar = false): array
+    {
+        $mensaje = isset($parsed['mensaje_sugerido']) ? (string) $parsed['mensaje_sugerido'] : '';
+        if ($mensaje === '') {
+            return $parsed;
+        }
+
+        $es_eleccion = function (string $oracion) use ($habla_de_facturar): bool {
+            $limpio = LeadPidePersonaDetector::normalizar($oracion);
+            $factura = strpos($limpio, 'factur') !== false;
+
+            /* Lo que no es sugerir no facturar: «ninguna venta sin facturar», «nada queda sin facturar». */
+            if (preg_match('/\bninguna\s+venta\s+sin\s+factur|\bnada\s+(?:queda\s+)?sin\s+factur|\bni\s+una\s+(?:venta\s+)?sin\s+factur/u', $limpio) === 1) {
+                return false;
+            }
+            /* Ronda 10: «remito … en vez de» sólo cuenta si la MISMA oración habla de facturar (un remito en el reparto no es no facturar). */
+            if (preg_match('/\bremito\b.{0,40}\b(?:en\s+vez\s+de|en\s+lugar\s+de)\b/u', $limpio) === 1 && $factura) {
+                return true;
+            }
+            if (preg_match('/\bcargas\s+como\s+remito\b/u', $limpio) === 1) {
+                return true;
+            }
+            if (preg_match('/\blo\s+manejas\s+vos\b/u', $limpio) === 1) {
+                return $factura || $habla_de_facturar;
+            }
+            if (! $factura) {
+                return false;
+            }
+
+            return preg_match('/\bno\s+(?:tenes\s+que|hace\s+falta|es\s+obligatorio)\b.{0,40}\bfactur|\bfactur\w*\b.{0,60}\b(?:lo\s+que|las\s+que|los\s+que)\s+(?:vos\s+)?(?:decid|eleg|quer)|\bsolo\s+si\s+quer|\beleg\w*\s+que\b.{0,30}\bfactur|\bsin\s+factur(?:a|ar)\b|\bcontrol\s+interno\b|\bno\s+quer\w+\s+factur|\bpodes\s+no\s+factur|\bque\s+factur\w+\s+y\s+que\s+no\b|\bno\s+le\s+pones\s+punto\s+de\s+venta/u', $limpio) === 1;
+        };
+
+        $hubo   = false;
+        $puesta = false;
+        $lineas = [];
+        foreach (preg_split('/\R/u', $mensaje) as $linea) {
+            if (trim($linea) === '') {
+                $lineas[] = $linea;
+                continue;
+            }
+
+            /* La viñeta o el número del renglón se conservan aparte. */
+            $prefijo = '';
+            if (preg_match('/^(\s*(?:[-*•]|\d+[.)])\s+)(.*)$/u', $linea, $partes) === 1) {
+                $prefijo = $partes[1];
+                $linea   = $partes[2];
+            }
+
+            $nuevas = [];
+            foreach (preg_split('/(?<=[.!?])\s+/u', trim($linea)) as $oracion) {
+                if ($oracion !== '' && $es_eleccion($oracion)) {
+                    $hubo = true;
+                    if (! $puesta) {
+                        $nuevas[] = self::FRASE_DE_FACTURACION;
+                        $puesta   = true;
+                    }
+                    continue;
+                }
+                $nuevas[] = $oracion;
+            }
+
+            /* Un renglón que quedó sin nada se quita; el resto conserva su viñeta. */
+            if ($nuevas !== []) {
+                $lineas[] = $prefijo . implode(' ', $nuevas);
+            }
+        }
+
+        if (! $hubo) {
+            return $parsed;
+        }
+
+        $parsed['mensaje_sugerido'] = implode("\n", $lineas);
+
+        return self::sumar_nota_al_razonamiento($parsed, 'Facturación: se reemplazó una oración que sugería vender sin facturar.');
+    }
+
+    /**
+     * ¿La oración promete que Juan va a contactar al lead o a mostrarle algo? Nombra a Juan junto a un verbo de contacto o de muestra y
+     * NO es una pregunta.
+     *
+     * @param string $oracion
+     *
+     * @return bool
+     */
+    private static function es_promesa_de_contacto(string $oracion): bool
+    {
+        if (strpos($oracion, '?') !== false || strpos($oracion, '¿') !== false) {
+            return false;
+        }
+
+        return preg_match('/\bjuan\b/iu', $oracion) === 1
+            && preg_match('/(llam|comunic|contact|escrib|muestr|prepar|coordin|va\s+a\s+ver|se\s+pone|te\s+va\s+a)/iu', $oracion) === 1;
+    }
+
+    /**
+     * ¿La oración le pasa al lead la tarea de coordinar con Juan («cuando te escriba, contale que…», «arreglen el horario entre los
+     * dos»)? Juan se comunica solo: el lead no tiene que organizar nada.
+     *
+     * @param string $oracion
+     *
+     * @return bool
+     */
+    private static function pasa_la_coordinacion_al_lead(string $oracion): bool
+    {
+        $limpio = LeadPidePersonaDetector::normalizar($oracion);
+
+        return preg_match('/\bcuando\s+te\s+(?:escriba|llame|contacte|hable|comunique)\b|\bcontale\s+(?:que|a\s+juan)\b|\bentre\s+los\s+dos\b|\b(?:arregl|coordin|acord|defin|combin)\w*\s+(?:el\s+|la\s+)?(?:horario|hora|dia|momento)\b/u', $limpio) === 1;
+    }
+
+    /**
+     * El mensaje con el aviso fijo de Juan UNA sola vez, como último segmento (ronda 5, #2346, #2347, #2321).
+     *
+     * Si el modelo ya prometió que Juan se comunica (con las palabras que sean, incluso con el aviso mismo) esa oración se saca: el aviso
+     * fijo la reemplaza, no se suma. Y se sacan las oraciones que le pasan la coordinación al lead.
+     *
+     * @param array<string, mixed> $parsed Paquete del agente.
+     *
+     * @return array<string, mixed> El paquete con el aviso una sola vez al final.
+     */
+    private static function con_el_aviso_de_juan(array $parsed): array
+    {
+        $mensaje = isset($parsed['mensaje_sugerido']) ? (string) $parsed['mensaje_sugerido'] : '';
+
+        $segmentos = [];
+        foreach (preg_split('/\n---\n/u', $mensaje) as $segmento) {
+            $nuevas = self::oraciones_sin(trim($segmento), function (string $oracion): bool {
+                return stripos($oracion, 'prepararte la demo') !== false || self::es_promesa_de_contacto($oracion) || self::pasa_la_coordinacion_al_lead($oracion);
+            });
+            $texto = trim(implode(' ', $nuevas));
+            if ($texto !== '') {
+                $segmentos[] = $texto;
+            }
+        }
+        $segmentos[] = self::texto_aviso_juan();
+
+        $parsed['mensaje_sugerido'] = implode("\n---\n", $segmentos);
+
+        return $parsed;
+    }
+
+    /**
+     * Si el mensaje promete que Juan va a contactar al lead y nada lo respalda, la promesa se reemplaza por la pregunta de confirmación
+     * (ronda 5, Omar #2350: «te lo va a ver Juan con vos cuando te llame» sin que haya aceptado la demo).
+     *
+     * Respaldo es: que el paquete pase al lead a `acepto_probar` o `implementacion_pedida` en este turno, que el lead ya esté más
+     * adelante (Juan o el closer ya lo tienen), que tenga una tarea de Juan abierta o un compromiso de llamarlo vigente. Una alerta de
+     * escalada no es un respaldo: no es una tarea de Juan.
+     *
+     * @param Lead                 $lead   Lead del turno.
+     * @param array<string, mixed> $parsed Paquete del agente.
+     *
+     * @return array<string, mixed> El paquete, sin la promesa si no tenía respaldo.
+     */
+    private static function sin_promesa_sin_respaldo(Lead $lead, array $parsed): array
+    {
+        $mensaje = isset($parsed['mensaje_sugerido']) ? (string) $parsed['mensaje_sugerido'] : '';
+        if ($mensaje === '' || stripos($mensaje, 'juan') === false) {
+            return $parsed;
+        }
+
+        /* Los estados a los que el lead llega pidiendo que Juan lo atienda: el pedido de la demo (`solicita_disponibilidad`,
+           `demo_agendada`) respalda la promesa igual que el sí. */
+        if (in_array(trim((string) ($parsed['estado_sugerido'] ?? '')), ['acepto_probar', 'implementacion_pedida', 'solicita_disponibilidad', 'demo_agendada'], true)) {
+            return $parsed;
+        }
+
+        /* Sólo el lead que todavía no pasó a Juan: del resto (acepto_probar en adelante) Juan o el closer ya se ocupan. */
+        if (! in_array((string) $lead->status, array_merge(self::ESTADOS_QUE_PUEDEN_ACEPTAR_PROBAR, ['en_pausa']), true)) {
+            return $parsed;
+        }
+
+        if (LeadTareaVendedorService::tiene_tarea_abierta_de_juan($lead)
+            || LeadCompromiso::query()->where('lead_id', (int) $lead->id)->where('status', LeadCompromiso::STATUS_VIGENTE)->where('accion', LeadCompromiso::ACCION_LLAMAR)->exists()) {
+            return $parsed;
+        }
+
+        return self::sin_promesa_de_juan($parsed, 'acepto_probar');
+    }
+
+    /**
+     * Saca del mensaje toda oración que confirma un turno de demo concreto (hora, día, reserva, «te llega el mail») y deja en su lugar,
+     * una sola vez, el aviso de que Juan se comunica con el lead para prepararle la demo ({@see texto_aviso_juan()}).
+     *
+     * Se usa cuando la acción de agenda se descartó (la política condicional no la permitió): el texto no puede prometer un horario que
+     * no se reservó. Es la misma idea que {@see sin_promesa_de_juan()}: reemplazar la promesa, no dejarla.
+     *
+     * Con `$cancelacion` (se descartó un `cancelar_demo`, ronda 6) el texto no puede decir que se canceló ni que Juan prepara la demo: toda
+     * oración que lo afirme se reemplaza, una vez, por {@see PEDIDO_DE_AGENDA_A_JUAN}, que además se agrega si el texto no la tenía.
+     *
+     * @param array<string, mixed> $parsed       Paquete del agente.
+     * @param bool                 $cancelacion  true si lo descartado fue una cancelación o reagendado.
+     *
+     * @return array<string, mixed> El paquete con el texto sin la confirmación del turno (intacto si no confirmaba ninguno).
+     */
+    public static function sin_confirmar_un_turno(array $parsed, bool $cancelacion = false): array
+    {
+        $mensaje = isset($parsed['mensaje_sugerido']) ? (string) $parsed['mensaje_sugerido'] : '';
+        if (trim($mensaje) === '' && ! $cancelacion) {
+            return $parsed;
+        }
+
+        /* Una oración confirma un turno si trae una hora, habla de reservar/agendar/turno, o junta un día de la semana con la demo. */
+        $confirma_un_turno = function (string $oracion) use ($cancelacion): bool {
+            if (strpos($oracion, '?') !== false) {
+                return false;
+            }
+            if ($cancelacion && preg_match('/cancel|anul|liber|reagend|reprogram|prepararte\s+la\s+demo/iu', $oracion) === 1) {
+                return true;
+            }
+            if (preg_match('/\b\d{1,2}\s*(?::|\.)\s*\d{2}\b|\ba\s+las\s+\d|\b\d{1,2}\s*(?:hs|h)\b|reserv|agend|\bturno\b|te\s+llega(?:r[aá])?\s+(?:el\s+)?(?:mail|correo)/iu', $oracion) === 1) {
+                return true;
+            }
+
+            return preg_match('/\b(?:lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|ma[nñ]ana|hoy)\b/iu', $oracion) === 1
+                && preg_match('/\b(?:demo|confirm\w*|qued\w*|llam\w*)\b/iu', $oracion) === 1;
+        };
+
+        $aviso      = $cancelacion ? self::PEDIDO_DE_AGENDA_A_JUAN : self::texto_aviso_juan();
+        $hubo_turno = false;
+        /* Si el texto ya avisa que Juan se comunica, las oraciones del turno se quitan sin sumar otro aviso (al cancelar, el aviso de
+           «preparar la demo» es justo lo que sobra). */
+        $ya_avisa  = ! $cancelacion && stripos($mensaje, 'prepararte la demo') !== false;
+        $segmentos = [];
+        foreach (preg_split('/\n---\n/u', $mensaje) as $segmento) {
+            $nuevas = self::oraciones_sin(trim($segmento), function (string $oracion) use ($confirma_un_turno, &$hubo_turno): bool {
+                if ($confirma_un_turno($oracion)) {
+                    $hubo_turno = true;
+
+                    return true;
+                }
+
+                return false;
+            });
+            /* El aviso va en el segmento donde estaba la confirmación (la primera vez). */
+            if ($hubo_turno && ! $ya_avisa) {
+                $nuevas[] = $aviso;
+                $ya_avisa = true;
+            }
+            $texto = trim(implode(' ', $nuevas));
+            if ($texto !== '') {
+                $segmentos[] = $texto;
+            }
+        }
+
+        if (! $hubo_turno && ! $cancelacion) {
+            return $parsed;
+        }
+        /* Al cancelar, el lead siempre tiene que leer que el pedido pasa a Juan, aunque el texto no confirmara nada. */
+        if ($cancelacion && ! $ya_avisa) {
+            $segmentos[] = $aviso;
+        }
+
+        $parsed['mensaje_sugerido'] = implode("\n---\n", $segmentos);
+
+        return self::sumar_nota_al_razonamiento($parsed, 'Agenda: la política no permite reservar solo; se descartó la acción y el texto no confirma un horario (Juan se comunica).');
+    }
+
+    /**
+     * ¿El lead dijo que sí de verdad? Devuelve el motivo de que NO, o null si el sí vale.
+     *
+     * Reglas (la validación es del servidor, no del modelo):
+     *  1. Tiene que haber al menos un mensaje del lead POSTERIOR al último mensaje de Martín (si no contestó la oferta, no hay sí).
+     *  2. El paquete trae `cita_del_si` y esa cita figura, palabra por palabra (sin tildes, signos ni mayúsculas), en uno de esos mensajes.
+     *  3. Una muletilla («sí sí», «ah mirá qué bueno», «ok») dentro de un mensaje de más de {@see PALABRAS_DE_UN_MENSAJE_CORTO} palabras
+     *     no es un sí.
+     *
+     * @param Lead                 $lead
+     * @param array<string, mixed> $parsed Paquete del agente (clave `cita_del_si`).
+     *
+     * @return string|null Motivo, o null si el sí vale.
+     */
+    public static function validar_si_explicito(Lead $lead, array $parsed): ?string
+    {
+        /* Último mensaje de Martín que el lead pudo ver o que está en el hilo: del sistema, no evento, enviado o sugerido. */
+        $id_ultimo_de_martin = (int) LeadMessage::query()
+            ->where('lead_id', (int) $lead->id)
+            ->where('sender', 'sistema')
+            ->where('is_status_event', false)
+            ->whereIn('status', ['enviado', 'sugerido'])
+            ->max('id');
+
+        $del_lead = LeadMessage::query()
+            ->where('lead_id', (int) $lead->id)
+            ->where('sender', 'lead')
+            ->where('is_status_event', false)
+            ->where('id', '>', $id_ultimo_de_martin)
+            ->orderBy('id')
+            ->get();
+
+        if ($del_lead->isEmpty()) {
+            return 'el lead no contestó la oferta';
+        }
+
+        $cita_cruda = isset($parsed['cita_del_si']) && is_string($parsed['cita_del_si']) ? $parsed['cita_del_si'] : '';
+        $cita       = LeadPidePersonaDetector::normalizar($cita_cruda);
+
+        /* Red de seguridad: el modelo no mandó la cita. Si hubo una oferta y el último mensaje del lead es un sí claro, ese mensaje ES la
+           cita (el lead dijo que sí aunque el modelo se olvidó de citarlo). */
+        if ($cita === '' && $id_ultimo_de_martin > 0) {
+            $cita = self::cita_de_respaldo((string) $del_lead->last()->content);
+        }
+        if ($cita === '') {
+            return 'sin un sí explícito (falta la cita del lead)';
+        }
+
+        foreach ($del_lead as $mensaje) {
+            $texto = LeadPidePersonaDetector::normalizar((string) $mensaje->content);
+            if (strpos(' ' . $texto . ' ', ' ' . $cita . ' ') === false) {
+                continue;
+            }
+
+            /* Muletilla en un mensaje largo: no es un sí. */
+            $palabras = $texto === '' ? 0 : count(explode(' ', $texto));
+            if (in_array($cita, self::MULETILLAS, true) && $palabras > self::PALABRAS_DE_UN_MENSAJE_CORTO) {
+                return 'muletilla, no es un sí';
+            }
+
+            return null;
+        }
+
+        return 'sin un sí explícito (la cita no está en lo que dijo el lead)';
+    }
+
+    /**
+     * Las únicas palabras que puede tener un mensaje del lead para valer como cita de un sí cuando el modelo no la mandó (normalizadas:
+     * minúsculas, sin tildes, sin puntuación ni emojis). Lista blanca CERRADA: cualquier otra palabra («gracias», «pero», «mañana»,
+     * «aviso», «mirá»…) descarta el mensaje entero.
+     */
+    private const PALABRAS_PERMITIDAS_DEL_SI = [
+        'si', 'dale', 'de', 'una', 'ok', 'okey', 'oka', 'bueno', 'buenisimo', 'perfecto', 'genial', 'claro', 'obvio', 'joya', 'listo', 'me',
+        'interesa', 'quiero', 'verla', 'ver', 'la', 'demo', 'que', 'llamen', 'llame', 'contacten', 'contacte', 'sirve', 'cuando', 'quieras',
+        'por', 'favor', 'porfa', 'va', 'vamos', 'sisi',
+    ];
+
+    /** Las palabras de la lista blanca que afirman por sí solas: el mensaje tiene que traer al menos una. */
+    private const PALABRAS_NUCLEO_DEL_SI = ['si', 'dale', 'ok', 'okey', 'oka', 'bueno', 'perfecto', 'genial', 'claro', 'obvio', 'joya', 'listo', 'interesa', 'quiero', 'sirve', 'vamos', 'sisi'];
+
+    /**
+     * El último mensaje del lead como cita cuando el modelo no la mandó. Regla (ronda 4, decidida por el Coordinador): el mensaje ENTERO,
+     * normalizado, tiene que estar compuesto exclusivamente por palabras de {@see PALABRAS_PERMITIDAS_DEL_SI} y traer al menos una de
+     * {@see PALABRAS_NUCLEO_DEL_SI}. Así «ah mirá qué bueno, sí sí», «sí, pero el mes que viene», «ok gracias» o «dale, en enero» no
+     * pasan a Juan; sin cita sale la pregunta de confirmación, que es el camino seguro. («Posterior a la oferta» lo asegura quien llama.)
+     *
+     * @param string $contenido Último mensaje del lead posterior a la oferta.
+     *
+     * @return string La cita normalizada, o '' si ese mensaje no es un sí claro.
+     */
+    private static function cita_de_respaldo(string $contenido): string
+    {
+        $texto = LeadPidePersonaDetector::normalizar($contenido);
+        if ($texto === '') {
+            return '';
+        }
+
+        $palabras    = explode(' ', $texto);
+        $hay_nucleo  = false;
+        foreach ($palabras as $palabra) {
+            if (! in_array($palabra, self::PALABRAS_PERMITIDAS_DEL_SI, true)) {
+                return '';
+            }
+            if (in_array($palabra, self::PALABRAS_NUCLEO_DEL_SI, true)) {
+                $hay_nucleo = true;
+            }
+        }
+
+        /* «de una» afirma como frase (ni «de» ni «una» son núcleos sueltos): es un sí de los más comunes. */
+        if (! $hay_nucleo && strpos(' ' . $texto . ' ', ' de una ') !== false) {
+            $hay_nucleo = true;
+        }
+
+        return $hay_nucleo ? $texto : '';
     }
 
     // ------------------------------------------------------------------------------------------

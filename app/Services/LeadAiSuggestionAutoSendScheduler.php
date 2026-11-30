@@ -54,8 +54,8 @@ class LeadAiSuggestionAutoSendScheduler
         }
 
         $lead_actual = Lead::query()->find($message->lead_id);
-        if (AgendaDemoAutomaticaPolicy::activa() && $lead_actual !== null
-            && ! app(AgendaDemoAutomaticaPolicy::class)->evaluar($lead_actual, $message->pending_actions ?: [], $message, 'programacion')['permitido']) {
+        /* Ronda 5: con el envío sin aprobación la política de agenda no retiene (sólo descarta una acción de agenda no permitida). */
+        if ($lead_actual !== null && LeadEnvioSinAprobacion::politica_de_agenda_retiene($lead_actual, $message->pending_actions ?: [], $message, 'programacion')) {
             $this->retener_para_aprobacion_humana($message);
             return;
         }
@@ -76,7 +76,10 @@ class LeadAiSuggestionAutoSendScheduler
              * sí y nunca se auto-envía.
              */
             $lead = $message->lead;
-            if ($lead && ((bool) $lead->requiere_intervencion_humana === true || (bool) $lead->claude_auto_reply === false)) {
+            /* 29/11/2026 (Lucas: ningún mensaje a un lead espera su confirmación): con el envío sin aprobación prendido, que el lead
+             * esté escalado a una persona NO frena el envío (el agente sigue contestando el resto, ver U3). */
+            $sin_aprobacion = LeadEnvioSinAprobacion::activo();
+            if (! $sin_aprobacion && $lead && ((bool) $lead->requiere_intervencion_humana === true || (bool) $lead->claude_auto_reply === false)) {
                 return;
             }
 
@@ -105,6 +108,14 @@ class LeadAiSuggestionAutoSendScheduler
              * respuesta conversacional retenida es otra cosa (el lead escribió, alguien le contesta).
              */
             if ($lead && $this->es_seguimiento_retenido($message) && (new ClientPhoneDirectory())->es_lead_de_un_cliente($lead)) {
+                /* Con el envío sin aprobación prendido un seguimiento retenido de antes del despliegue a un cliente ya no queda
+                 * esperando a una persona: se descarta, igual que el botón Descartar (un cliente no recibe seguimientos de venta). */
+                if ($sin_aprobacion) {
+                    $this->descartar_seguimiento_a_un_cliente($message);
+
+                    return;
+                }
+
                 Log::channel('daily')->info('LeadAiSuggestionAutoSendScheduler: seguimiento retenido de un lead que es cliente; no se programa el respaldo.', [
                     'message_id' => (int) $message->id,
                     'lead_id'    => $message->lead_id,
@@ -115,7 +126,8 @@ class LeadAiSuggestionAutoSendScheduler
 
             // La config de origen está en minutos (decisión 13/7/2026); se convierte a segundos acá
             // porque el resto del método sigue trabajando con segundos (addSeconds, log, etc).
-            $delay_minutes = LeadWhatsappOnboardingSettings::get_verificacion_agendamiento_auto_send_delay_minutes();
+            // Sin aprobación (29/11/2026) no hay respaldo con demora: sale en el acto.
+            $delay_minutes = $sin_aprobacion ? 0 : LeadWhatsappOnboardingSettings::get_verificacion_agendamiento_auto_send_delay_minutes();
             $delay_seconds = $delay_minutes * 60;
         } else {
             // Sin verificación = envío inmediato, sin demora. Se eliminó la demora general de auto-envío
@@ -354,6 +366,35 @@ class LeadAiSuggestionAutoSendScheduler
         LeadMessage::query()
             ->where('id', $message_id)
             ->update(['ai_auto_send_at' => null]);
+    }
+
+    /**
+     * Descarta un seguimiento retenido que iba a un lead que es cliente: cancela su envío y lo marca `rechazado`, como el botón
+     * Descartar del panel (misión simulacion-embudo-perfiles, U2).
+     *
+     * @param LeadMessage $message Seguimiento en estado `sugerido`.
+     *
+     * @return void
+     */
+    private function descartar_seguimiento_a_un_cliente(LeadMessage $message): void
+    {
+        $this->cancel_for_message((int) $message->id);
+
+        /* Sólo si sigue sugerido: una aprobación concurrente ya pudo enviarlo y no hay que ensuciar la fila enviada. */
+        LeadMessage::query()->where('id', (int) $message->id)->where('status', 'sugerido')->update(['status' => 'rechazado']);
+        $message->refresh();
+
+        $lead = $message->lead;
+        if ($lead) {
+            $lead->sync_suggestion_flags();
+        }
+
+        Log::channel('daily')->info('LeadAiSuggestionAutoSendScheduler: seguimiento retenido de un lead que es cliente; se descarta.', [
+            'message_id' => (int) $message->id,
+            'lead_id'    => $message->lead_id,
+        ]);
+
+        LeadBroadcastService::emit_conversation_updated((int) $message->lead_id, (int) $message->id);
     }
 
     /** Conserva la sugerencia y sus acciones para el operador, sin prometer un envío futuro. */

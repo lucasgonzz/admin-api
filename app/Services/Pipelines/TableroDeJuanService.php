@@ -7,6 +7,7 @@ use App\Models\Pipeline;
 use App\Models\PipelineOpportunity;
 use App\Models\PipelineStage;
 use App\Services\AdminTaskAssignmentResolver;
+use App\Services\LeadTareaVendedorService;
 use Database\Seeders\PipelineLeadSeeder;
 use Illuminate\Support\Facades\Log;
 
@@ -96,6 +97,11 @@ class TableroDeJuanService
                     break;
                 case 'cerrado_ganado':
                     $this->mover_a($lead, self::ETAPA_CLIENTE);
+                    break;
+                case 'en_pausa':
+                case 'cerrado_perdido':
+                    /* El lead dejó de ser un prospecto: sus tareas de Juan abiertas se cierran solas (misión simulacion-embudo-perfiles, U5). */
+                    LeadTareaVendedorService::cerrar_las_abiertas_por_estado($lead);
                     break;
                 default:
                     break;

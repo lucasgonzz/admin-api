@@ -36,6 +36,9 @@ class TareaParaElVendedorTest extends BaseDePruebaGratuita
     {
         parent::setUp();
 
+        /* Misión simulacion-embudo-perfiles (U2, regla 3a/3f del plan): este test prueba el modo CON aprobación de Lucas; el default nuevo es sin aprobación. */
+        \App\Models\AdminSetting::set('lead_mensajes_sin_aprobacion', '0');
+
         /* El Http de la base ya atiende Meta y los ERP: acá sólo se suma la IA simulada. El resto del armado del
            flujo (pool propio, variantes) no se usa: el alta trae su propia instancia libre. */
         $this->fakear_http_del_flujo(true);
@@ -112,8 +115,9 @@ class TareaParaElVendedorTest extends BaseDePruebaGratuita
 
         LeadTareaVendedorService::crear($lead->fresh(), 'prueba_creada');
 
-        $this->assertSame(1, AdminTask::query()->where('lead_id', $lead->id)->where('created_via', 'embudo_prueba_creada')->count(), 'Un motivo distinto es otra tarea.');
-        $this->assertSame(2, AdminTask::query()->where('lead_id', $lead->id)->count());
+        /* U5 (29/11/2026, caso Alina): pasar por dos estados NO duplica la tarea de Juan: el segundo motivo actualiza la que está abierta. */
+        $this->assertSame(0, AdminTask::query()->where('lead_id', $lead->id)->where('created_via', 'embudo_prueba_creada')->count(), 'Un motivo distinto no crea otra tarea mientras la de Juan sigue abierta.');
+        $this->assertSame(1, AdminTask::query()->where('lead_id', $lead->id)->count());
     }
 
     /**
@@ -284,7 +288,9 @@ class TareaParaElVendedorTest extends BaseDePruebaGratuita
             'Perfecto, hoy te llama Juan, del equipo, para dejarlo armado con vos.',
             'implementacion_pedida',
             'conversacional',
-            []
+            [],
+            /* U4 (29/11/2026): el estado sólo se aplica con la cita literal del sí del lead (ver lead_que_pide_la_implementacion). */
+            ['cita_del_si' => 'Prefiero que me lo carguen ustedes']
         );
     }
 

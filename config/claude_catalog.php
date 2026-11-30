@@ -2859,6 +2859,55 @@ return [
                 ['nombre' => 'client_id', 'obligatorio' => false, 'validacion' => 'sometimes|integer|min:1', 'que_es' => 'Solo ese cliente (si entra en el lapso).'],
             ],
         ],
+        /* La fecha de fin de la prueba gratuita (misión simulacion-embudo-perfiles, U10, 29/11/2026). Delegan en los métodos del panel. */
+        'GET api/claude/clients/{id}/prueba' => [
+            'para_que'     => 'Cómo está la prueba gratuita de un CLIENTE (el mismo JSON que el panel, GET client/{id}/prueba): {en_prueba, estado (prueba|prueba_vencida|prueba_borrada), client_id, lead_id, trial_days, trial_ends_at (ISO), dias_restantes, inicio_at (el alta), url, instancia, max_dias}. Un cliente que no está en prueba devuelve {en_prueba: false, estado, instancia: null}. 404 si el cliente no existe.',
+            'escribe'      => false,
+            'peligrosidad' => 'lectura',
+            'frenos'       => [],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico', 'que_es' => 'El cliente (clients.id).'],
+            ],
+        ],
+        'PUT api/claude/clients/{id}/prueba' => [
+            'para_que'     => 'Cambia cuándo termina la prueba gratuita de un CLIENTE, con los MISMOS efectos que el panel (PUT client/{id}/prueba): escribe trial_days y trial_ends_at (el alta más esos días), reactiva una prueba vencida si la fecha nueva es futura (estado vuelve a prueba), despierta la instancia dormida y le avisa al ERP del cliente por C3 (POST prueba/vencimiento: el aviso de «prueba vencida» sale de esa fecha). Responde el JSON de la prueba más c3 {estado, ...} con el resultado del aviso al ERP. Mandá trial_days (días desde el alta) o vence_el (el día en que termina, AAAA-MM-DD hora de Argentina): el servidor lo convierte en días desde el DÍA del alta.',
+            'escribe'      => true,
+            'peligrosidad' => 'media',
+            'frenos'       => [
+                'Sólo clientes en prueba (prueba, prueba_vencida o prueba_borrada): 422 si el cliente no lo está. 404 si no existe. Sin la clave, 401.',
+                'trial_days de 1 a 365 (422 fuera de rango). vence_el con formato AAAA-MM-DD y que caiga entre 1 y 365 días después del alta (422 si es anterior o más lejana). Las dos claves a la vez: 422.',
+                'Con fecha futura la prueba vencida vuelve a prueba y la instancia se despierta; con fecha pasada una prueba en curso se vence. El aviso al ERP puede fallar sin deshacer el cambio: mirá c3.estado.',
+            ],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico', 'que_es' => 'El cliente (clients.id).'],
+                ['nombre' => 'trial_days', 'obligatorio' => false, 'validacion' => 'integer 1..365 (no con vence_el)', 'que_es' => 'Días de prueba contados desde el alta del cliente.'],
+                ['nombre' => 'vence_el', 'obligatorio' => false, 'validacion' => 'fecha AAAA-MM-DD (no con trial_days)', 'que_es' => 'El día en que termina la prueba (hora de Argentina). trial_days = días desde el día del alta hasta esa fecha.'],
+            ],
+        ],
+        'GET api/claude/leads/{id}/prueba' => [
+            'para_que'     => 'Cómo está la prueba gratuita del cliente de un LEAD (el mismo JSON que el panel, GET lead/{id}/prueba). Un lead sin cliente en prueba devuelve {en_prueba: false, estado: null, instancia: null}. 404 si el lead no existe.',
+            'escribe'      => false,
+            'peligrosidad' => 'lectura',
+            'frenos'       => [],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico', 'que_es' => 'El lead (leads.id).'],
+            ],
+        ],
+        'PUT api/claude/leads/{id}/prueba' => [
+            'para_que'     => 'Cambia cuándo termina la prueba gratuita del cliente de un LEAD, igual que PUT api/claude/clients/{id}/prueba (mismos efectos que el panel PUT lead/{id}/prueba: trial_days/trial_ends_at, reactivación de la vencida, despertar de la instancia y aviso al ERP por C3, con su resultado en c3). Mandá trial_days (1..365 días desde el alta) o vence_el (AAAA-MM-DD).',
+            'escribe'      => true,
+            'peligrosidad' => 'media',
+            'frenos'       => [
+                'El lead tiene que tener un cliente en prueba: sin cliente 422 («El lead no tiene un cliente en prueba»). 404 si el lead no existe. Sin la clave, 401.',
+                'trial_days de 1 a 365 (422 fuera de rango, p. ej. 0). vence_el con formato AAAA-MM-DD, entre 1 y 365 días después del alta. Las dos claves a la vez: 422.',
+                'Con fecha futura la prueba vencida vuelve a prueba y la instancia se despierta. El aviso al ERP puede fallar sin deshacer el cambio: mirá c3.estado.',
+            ],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico', 'que_es' => 'El lead (leads.id).'],
+                ['nombre' => 'trial_days', 'obligatorio' => false, 'validacion' => 'integer 1..365 (no con vence_el)', 'que_es' => 'Días de prueba contados desde el alta del cliente.'],
+                ['nombre' => 'vence_el', 'obligatorio' => false, 'validacion' => 'fecha AAAA-MM-DD (no con trial_days)', 'que_es' => 'El día en que termina la prueba (hora de Argentina).'],
+            ],
+        ],
         'GET api/claude/support-codex/implementation-followups/pending' => [
             'para_que'     => 'Los seguimientos de implementación que el monitor de Martín tiene que atender ahora (tope 10): activo, vencidos (next_due_at <= ahora), debajo del tope sin respuesta, sin reserva vigente, solo lun–vie 10–18 de Argentina y con Codex prendido. Excluye al cliente con un ticket que Martín tiene reservado o con algo esperándolo (inbound), al dado de baja, al que está en prueba gratuita y al que la respuesta no le caería en el ticket. Aplica antes la regla del contacto del cliente (si escribió, ya no vence). Responde {enabled, en_horario, followups:[{id, client_id, client_name, implementation_id, next_due_at, reason:"implementation_followup"}], server_time}.',
             'escribe'      => false,

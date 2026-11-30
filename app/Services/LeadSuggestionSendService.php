@@ -205,7 +205,8 @@ class LeadSuggestionSendService
         if ($is_auto_send && AgendaDemoAutomaticaPolicy::activa()) {
             $lead = $lead->fresh() ?: $lead;
             $message = $message->fresh() ?: $message;
-            if (! app(AgendaDemoAutomaticaPolicy::class)->evaluar($lead, $message->pending_actions ?: [], $message, 'envio_bajo_lease')['permitido']) {
+            /* Ronda 5: con el envío sin aprobación la política de agenda no retiene (sólo descarta una acción de agenda no permitida). */
+            if (LeadEnvioSinAprobacion::politica_de_agenda_retiene($lead, $message->pending_actions ?: [], $message, 'envio_bajo_lease')) {
                 app(LeadAiSuggestionAutoSendScheduler::class)->retener_para_aprobacion_humana($message);
                 return $message->fresh() ?: $message;
             }
@@ -261,6 +262,8 @@ class LeadSuggestionSendService
                 $message->save();
 
                 $lead->requiere_intervencion_humana = true;
+                /* Toda escalada deja su motivo: sin él la bandeja no la pone en rojo y primero. */
+                $lead->intervencion_motivo          = 'El horario ofrecido dejó de estar disponible';
                 $lead->save();
 
                 (new LeadConversationErrorLogger())->log(

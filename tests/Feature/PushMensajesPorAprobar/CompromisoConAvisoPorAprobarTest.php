@@ -46,6 +46,8 @@ class CompromisoConAvisoPorAprobarTest extends BaseDeReferidosYCompromisos
 
         $this->ir_a('2026-11-24 12:00:00');
         $this->prender_el_motor();
+        /* Misión simulacion-embudo-perfiles (U2): este test prueba el modo CON aprobación; el default nuevo es sin aprobación. */
+        \App\Models\AdminSetting::set('lead_mensajes_sin_aprobacion', '0');
 
         AdminPushSubscription::query()->delete();
         BaseDePushPorAprobar::registrar_device($this->juan);

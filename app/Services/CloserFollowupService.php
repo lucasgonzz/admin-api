@@ -65,20 +65,32 @@ class CloserFollowupService
             return;
         }
 
+        /* 29/11/2026 (Lucas: ningún mensaje a un lead espera su confirmación): con el interruptor `mensajes_sin_aprobacion` prendido el
+           seguimiento sale solo. Se crea igual que los demás seguimientos retenidos (`is_followup` + `requiere_verificacion`) para que el
+           programador de envíos lo trate como tal: sólo dentro de la franja de las 9 a las 21 y con los frenos de baja, cliente y lead
+           que escribió después. Con el interruptor apagado queda sugerido para el closer, como antes. */
+        $sale_solo = LeadEnvioSinAprobacion::activo();
+
         /* Persistir el mensaje sugerido en la conversación del lead. */
-        LeadMessage::create([
+        $seguimiento = LeadMessage::create([
             'lead_id'             => $lead->id,
             'sender'              => 'sistema',
             'content'             => $mensaje,
             'status'              => 'sugerido',
             'is_followup'         => true,
             'system_message_kind' => 'closer_followup_suggestion',
+            'requiere_verificacion' => $sale_solo,
             'sent_at'             => null,
         ]);
 
         /* Marcar el lead para que el badge de sugerencia pendiente aparezca en el panel. */
         $lead->tiene_sugerencia_pendiente = true;
         $lead->save();
+
+        /* Programar el envío por el camino común de los seguimientos (franja horaria y frenos incluidos). */
+        if ($sale_solo) {
+            (new LeadAiSuggestionAutoSendScheduler())->schedule_for_suggested_message($seguimiento);
+        }
 
         /* Emitir evento para refrescar la conversación en tiempo real. */
         LeadBroadcastService::emit_conversation_updated((int) $lead->id, 0);

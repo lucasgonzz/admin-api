@@ -197,6 +197,9 @@ class RegistrarLlamadaTest extends BaseDelTableroDeJuan
     /**
      * CA4. `sigue_solo` sin prueba: la próxima acción es dentro de 4 días a las 10:00 (hoy lunes 23/11 → viernes 27/11).
      *
+     * Misión simulacion-embudo-perfiles (U9, CA43 y decisión P8): sin prueba creada la tarjeta ya no dice «en prueba por su cuenta»:
+     * va a «Volver a llamar» (`esperando_llamada`) con la etiqueta «Sigue solo: todavía no creó su prueba». La fecha no cambia.
+     *
      * @return void
      */
     public function test_resultado_sigue_solo_sin_prueba(): void
@@ -205,9 +208,9 @@ class RegistrarLlamadaTest extends BaseDelTableroDeJuan
 
         $this->llamar($lead, ['atendio' => true, 'resultado' => 'sigue_solo'])->assertStatus(201);
 
-        $this->assertSame('en_prueba_sola', $this->clave_de_la_columna($tarjeta));
+        $this->assertSame('esperando_llamada', $this->clave_de_la_columna($tarjeta));
         $this->assertSame('2026-11-27 10:00:00', $this->proxima_accion_de($tarjeta), 'Sin prueba: ahora + 4 días, a las 10:00.');
-        $this->assertStringContainsString('Llamada 2 (día 5)', (string) $tarjeta->fresh()->next_action_note);
+        $this->assertStringContainsString('Sigue solo: todavía no creó su prueba', (string) $tarjeta->fresh()->next_action_note);
     }
 
     /**

@@ -80,9 +80,9 @@ class AjustesDeLasGuardasDePreguntaTest extends TestCase
      *
      * @return array<string, mixed>
      */
-    private function completar(Lead $lead, string $mensaje, string $estado = 'contactado'): array
+    private function completar(Lead $lead, string $mensaje, string $estado = 'contactado', array $extra = []): array
     {
-        return LeadFlujoEntradaService::completar_paquete($lead, $this->paquete_ia($mensaje, $estado), false);
+        return LeadFlujoEntradaService::completar_paquete($lead, $this->paquete_ia($mensaje, $estado, 'conversacional', [], $extra), false);
     }
 
     /**
@@ -236,8 +236,11 @@ class AjustesDeLasGuardasDePreguntaTest extends TestCase
     {
         $lead = $this->lead_sin_puntos_debidos('calificado');
 
+        /* U4 (29/11/2026): `implementacion_pedida` sólo vale con un sí explícito del lead y su cita. */
+        $this->mensaje_del_lead($lead, 'dale, que me lo carguen ustedes');
+
         $mensaje   = 'Perfecto, te llama Juan hoy. ¿Te paso el link de la prueba?';
-        $resultado = $this->completar($lead, $mensaje, $estado_sugerido);
+        $resultado = $this->completar($lead, $mensaje, $estado_sugerido, ['cita_del_si' => 'dale, que me lo carguen ustedes']);
 
         $this->assertSame($estado_sugerido, $resultado['estado_sugerido'], 'El estado de la IA no se pisa.');
         $this->assertSame($mensaje, trim((string) $resultado['mensaje_sugerido']), 'La guarda no agrega el link.');

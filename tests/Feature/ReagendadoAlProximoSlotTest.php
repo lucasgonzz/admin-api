@@ -74,6 +74,9 @@ class ReagendadoAlProximoSlotTest extends TestCase
     {
         parent::setUp();
 
+        /* Misión simulacion-embudo-perfiles (U2, regla 3a/3f del plan): este test prueba el modo CON aprobación de Lucas; el default nuevo es sin aprobación. */
+        \App\Models\AdminSetting::set('lead_mensajes_sin_aprobacion', '0');
+
         /* Ningún test de este archivo sale a la red. La API de Claude se responde con un doble que
          * distingue las DOS llamadas aisladas que pueden salir en este flujo —la del reagendado y
          * la correctiva— por el texto del prompt, que es lo único que las separa: las dos pegan al

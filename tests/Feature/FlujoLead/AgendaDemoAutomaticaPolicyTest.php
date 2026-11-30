@@ -42,6 +42,9 @@ class AgendaDemoAutomaticaPolicyTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+
+        /* Misión simulacion-embudo-perfiles (U2, regla 3a/3f del plan): este test prueba el modo CON aprobación de Lucas; el default nuevo es sin aprobación. */
+        \App\Models\AdminSetting::set('lead_mensajes_sin_aprobacion', '0');
         Carbon::setTestNow(Carbon::parse('2026-10-21 12:00', DemoDirectaService::TZ));
         Queue::fake();
         Mail::fake();

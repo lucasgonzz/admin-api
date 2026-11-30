@@ -38,7 +38,7 @@ class ListaDeChatsDeLeadsTest extends TestCase
         'status', 'status_text', 'status_color',
         'pinned_at', 'manually_marked_unread', 'no_recibe_mensajes_at',
         'atendido_hasta_message_id',
-        'atencion', 'atencion_motivo',
+        'atencion', 'atencion_motivo', 'escalado', 'intervencion_motivo',
         'sin_responder', 'mensaje_sin_responder',
         'pending_verification_count', 'failed_send_count', 'unread_count',
         'last_message_at',

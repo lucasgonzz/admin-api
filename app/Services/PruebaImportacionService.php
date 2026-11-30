@@ -117,6 +117,22 @@ class PruebaImportacionService
         }
 
         $puerta = $soporte_activo ? $this->puerta_activo($ticket) : $this->puerta($ticket);
+
+        /* El Excel de artículos GRATIS de la prueba (misión simulacion-embudo-perfiles, U8b; Martín lo promete igual en ventas): una prueba
+           sin implementación (`sin_implementacion`) deja pasar el PRIMER Excel de artículos, que no se manda a la instancia sino a Lucas
+           por tarea. Sólo el Excel adjunto (ni PDF ni catálogo), sólo artículos, sólo sin alcance de stock y sólo en la prueba. */
+        $excel_gratis = false;
+        if ($puerta !== null && $puerta['estado'] === 'sin_implementacion' && ! $soporte_activo && $alcance === null
+            && (! isset($input['model']) || (string) $input['model'] === 'article')
+            && ! isset($input['pdf_attachment_id']) && ! isset($input['whatsapp_catalog_url']) && ! isset($input['whatsapp_catalog_message_id'])) {
+            $gestion_gratis = app(ImplementacionContratadaService::class);
+            $cliente_gratis = $ticket->client;
+            if ($gestion_gratis->excel_gratis_disponible($cliente_gratis)
+                || (isset($input['attachment_id']) && $gestion_gratis->excel_gratis_ya_recibido_el_adjunto($cliente_gratis, (int) $input['attachment_id']))) {
+                $excel_gratis = true;
+                $puerta       = null;
+            }
+        }
         if ($puerta !== null) {
             return $puerta;
         }
@@ -182,7 +198,7 @@ class PruebaImportacionService
         /* E2: con la implementación contratada (`mitad` o `completa`) los ARTÍCULOS los importa Lucas, no el sistema: no se manda
            nada a la instancia, queda una tarea para él (una sola por cliente y archivo). Clientes y proveedores siguen su camino. */
         $gestion = app(ImplementacionContratadaService::class);
-        if ($modelo === 'article' && $alcance === null && $gestion->articulos_los_importa_lucas($client)) {
+        if ($modelo === 'article' && $alcance === null && ($excel_gratis || $gestion->articulos_los_importa_lucas($client))) {
             if (isset($input['attachment_id'])) {
                 $origen_del_archivo = '#' . (int) $input['attachment_id'] . ' ' . $archivo['filename'];
             } elseif (isset($input['pdf_attachment_id'])) {
@@ -194,6 +210,10 @@ class PruebaImportacionService
             }
 
             $tarea = $gestion->marcar_articulos_recibidos($client, $ticket, $origen_del_archivo);
+            if ($excel_gratis) {
+                /* El Excel gratis de la prueba queda gastado: el segundo Excel de artículos vuelve a ser `sin_implementacion`. */
+                $gestion->marcar_excel_gratis_usado($client);
+            }
 
             return [
                 'estado'   => 'articulos_para_lucas',
@@ -850,8 +870,14 @@ class PruebaImportacionService
             return ['prueba_import' => true, 'prueba_import_resolver' => true];
         }
 
+        /* Con el Excel gratis disponible la puerta de la compuerta (`sin_implementacion`) igual deja pasar el primer Excel de artículos
+           (va a Lucas por tarea): la capacidad va en true, o Soporte lo manda y el admin lo rechaza. Un ticket cerrado sigue en false. */
+        $puerta           = $this->puerta($ticket);
+        $pasa_el_gratis   = $puerta !== null && $puerta['estado'] === 'sin_implementacion'
+            && app(ImplementacionContratadaService::class)->excel_gratis_en_la_prueba($ticket->client);
+
         return [
-            'prueba_import'          => $this->puerta($ticket) === null,
+            'prueba_import'          => $puerta === null || $pasa_el_gratis,
             'prueba_import_resolver' => $this->automatizacion_disponible($ticket),
         ];
     }
