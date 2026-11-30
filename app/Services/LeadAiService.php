@@ -472,7 +472,24 @@ TXT;
         } catch (\RuntimeException $e) {
             Log::warning($etiqueta_log . ' - JSON inválido, se reintenta una vez', ['lead_id' => $lead->id, 'error' => $e->getMessage()]);
             $text   = $this->run_with_tools($system_payload, $user_content, $max_tokens, $http, $model, $respaldo_deepseek, $lead, $recursos_leidos);
-            $parsed = $this->parse_json_response($text);
+            try {
+                $parsed = $this->parse_json_response($text);
+            } catch (\RuntimeException $sin_json) {
+                /* Ronda 8 (Valeria #2524): el modelo contestó bien, pero en prosa. Si hay una respuesta utilizable se la usa como mensaje,
+                   con el estado sin cambio y sin acciones; el paquete sigue por todas las guardas de texto. Si no, el error de siempre. */
+                $prosa = $this->prosa_utilizable($text);
+                if ($prosa === null) {
+                    throw $sin_json;
+                }
+                Log::warning($etiqueta_log . ' - sin JSON tras el reintento; se usa la prosa como mensaje', ['lead_id' => $lead->id]);
+                $parsed = [
+                    'mensaje_sugerido' => $prosa,
+                    'estado_sugerido'  => (string) $lead->status,
+                    'razonamiento'     => 'El modelo respondió en prosa, sin JSON: se usó su texto sin acciones.',
+                    'tipo_respuesta'   => 'conversacional',
+                    'fuentes_kb'       => [],
+                ];
+            }
 
             /* Ronda 6: si tras el reintento se leyó algo pero sigue sin mensaje o estado, no se tira una excepción (el lead quedaría
              * sin respuesta ni marca roja): sale el mensaje de espera y se escala, por el camino de siempre del mensaje inutilizable. */
@@ -11918,6 +11935,25 @@ TXT;
         $elegido = $this->reparar_el_mensaje_marcador_de_lugar($elegido, $raw);
 
         return $this->separar_la_verificacion_pedida_por_claude($elegido);
+    }
+
+    /**
+     * La prosa de una respuesta sin JSON, si se puede usar como mensaje al lead: sin llaves ni bloques de código, de un largo razonable
+     * (30 a 1200 caracteres) y sin precios ni cifras (con ellas hace falta el respaldo documental que la prosa no trae).
+     *
+     * @param string $texto Respuesta cruda del modelo.
+     *
+     * @return string|null El texto limpio o null si no sirve.
+     */
+    protected function prosa_utilizable(string $texto): ?string
+    {
+        $limpio = trim($texto);
+        $largo  = mb_strlen($limpio);
+        if ($largo < 30 || $largo > 1200 || preg_match('/[{}]|```/u', $limpio) === 1 || preg_match('/[$\d]/u', $limpio) === 1) {
+            return null;
+        }
+
+        return $limpio;
     }
 
     /**

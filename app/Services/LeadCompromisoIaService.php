@@ -255,6 +255,11 @@ TXT;
                 $vence_at = $this->vence_con_la_franja($fecha, $hora_desde, $hora_hasta, $accion);
             }
 
+            /* Ronda 8 (Graciela #31): «el finde» no vence antes del lunes siguiente al fin de semana, a media mañana. */
+            if (in_array($accion, [LeadCompromiso::ACCION_ESPERAR, LeadCompromiso::ACCION_ESCRIBIR], true)) {
+                $vence_at = $this->despues_del_fin_de_semana($vence_at, $texto_del_lead . ' ' . (isset($json['cita']) ? (string) $json['cita'] : ''));
+            }
+
             if (! in_array($accion, LeadCompromiso::ACCIONES, true)) {
                 return array_merge($vacio, ['motivo' => 'accion_invalida']);
             }
@@ -384,6 +389,44 @@ TXT;
     private function texto_sin_tildes(string $texto): string
     {
         return strtr(mb_strtolower($texto), ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n']);
+    }
+
+    /**
+     * Si el lead dijo «el finde» / «el fin de semana», el compromiso no puede vencer antes del lunes siguiente al fin de semana: ese
+     * lunes a las 10:30 (media mañana, dentro de la franja de 9 a 21). Si la IA ya puso una fecha posterior, se respeta.
+     *
+     * @param string $vence_at `AAAA-MM-DD` o `AAAA-MM-DD HH:MM` que calculó la IA.
+     * @param string $texto    Lo que dijo el lead (y la cita).
+     *
+     * @return string El vencimiento, corrido al lunes si hacía falta.
+     */
+    private function despues_del_fin_de_semana(string $vence_at, string $texto): string
+    {
+        if (preg_match('/\b(?:el\s+)?(?:finde|fin\s+de\s+semana)\b/u', $this->texto_sin_tildes($texto)) !== 1) {
+            return $vence_at;
+        }
+
+        $ahora = AppTime::now();
+        /* Lunes siguiente: desde el sábado o domingo, el que viene; desde lunes a viernes, el del fin de semana que viene. */
+        $lunes = $ahora->copy()->startOfDay()->next(Carbon::MONDAY)->setTime(10, 30);
+        if ($ahora->dayOfWeek === Carbon::MONDAY) {
+            $lunes = $ahora->copy()->startOfDay()->addWeek()->setTime(10, 30);
+        }
+
+        /* Si además nombró otro día o una semana («el finde y el martes te aviso», «después del finde de la semana que viene»), manda lo que
+           calculó la IA siempre que no sea antes de ese lunes. */
+        $limpio = $this->texto_sin_tildes($texto);
+        if (preg_match('/\b(?:lunes|martes|miercoles|jueves|viernes|semana\s+(?:que\s+viene|proxima)|proxima\s+semana|mes\s+que\s+viene)\b|\b\d{1,2}\/\d{1,2}\b/u', $limpio) === 1) {
+            try {
+                return Carbon::parse($vence_at, $ahora->getTimezone())->lt($lunes) ? $lunes->format('Y-m-d H:i') : $vence_at;
+            } catch (\Throwable $e) {
+                return $vence_at;
+            }
+        }
+
+        /* Sólo «el finde»: vence ese lunes a media mañana, diga lo que diga la IA (devolvía el martes y el borrador preguntaba por el
+           finde antes de que llegara). */
+        return $lunes->format('Y-m-d H:i');
     }
 
     /**

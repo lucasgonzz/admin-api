@@ -1562,6 +1562,10 @@ class LeadFlujoEntradaService
             $parsed['estado_sugerido'] = self::estado_sin_retroceso($lead, (string) $parsed['estado_sugerido']);
         }
 
+        /* Ronda 8: nunca se le sugiere a un lead vender sin facturar ni elegir qué facturar (el prompt lo dice y el modelo a veces no lo
+           respeta, Omar #2556). Va primero: vale para todo mensaje, esté o no en la charla. */
+        $parsed = self::sin_facturacion_optativa($parsed);
+
         /* Charla antes de la demo: las guardas deterministas del sí y del link. Corren aunque el gate haya frenado el paquete o pida
            intervención humana (salvo el aviso de Juan, que no le agrega texto a un paquete derivado). */
         $en_la_charla = self::esta_en_la_charla($lead);
@@ -1593,6 +1597,15 @@ class LeadFlujoEntradaService
         $mensaje = isset($parsed['mensaje_sugerido']) ? trim((string) $parsed['mensaje_sugerido']) : '';
         if ($mensaje === '') {
             return $parsed;
+        }
+
+        /* Ronda 8 (Seba #2548): el lead mandó una planilla y todavía no tiene su prueba: el mensaje tiene que llevar el link (el mismo
+           que usa el flujo, no uno escrito acá). */
+        if (strpos($mensaje, LeadOfertaDePruebaService::link()) === false
+            && ! LeadOfertaDePruebaService::tiene_prueba($lead)
+            && LeadExcelRecibidoService::lead_mando_una_planilla($lead)) {
+            $parsed['mensaje_sugerido'] = $mensaje . "\n---\nMientras tanto podés crear tu prueba gratis desde acá: " . LeadOfertaDePruebaService::link();
+            $mensaje = trim((string) $parsed['mensaje_sugerido']);
         }
 
         /* Guardas de preguntas (CA1/CA3): el paquete de partida se guarda para devolverlo intacto si la limpieza deja todo vacío
@@ -1952,6 +1965,66 @@ class LeadFlujoEntradaService
         }
 
         return $quedan;
+    }
+
+    /** Lo que se le dice a un lead en lugar de sugerirle que venda sin facturar o que elija qué facturar. */
+    public const FRASE_DE_FACTURACION = 'El sistema emite la factura electrónica (ARCA) de lo que vendés; cómo organizar tu facturación lo ves con tu contador.';
+
+    /**
+     * Reemplaza toda oración que sugiera vender sin facturar o elegir qué facturar por {@see FRASE_DE_FACTURACION} (una sola vez).
+     *
+     * Se compara normalizado (minúsculas, sin tildes ni signos): «sin facturar», «facturás sólo si querés», «qué facturás y qué no»,
+     * «no hace falta facturar todo», «podés no facturar», «si no le ponés punto de venta».
+     *
+     * @param array<string, mixed> $parsed Paquete del agente.
+     *
+     * @return array<string, mixed> El paquete, con el texto corregido si hacía falta.
+     */
+    public static function sin_facturacion_optativa(array $parsed): array
+    {
+        $mensaje = isset($parsed['mensaje_sugerido']) ? (string) $parsed['mensaje_sugerido'] : '';
+        if ($mensaje === '') {
+            return $parsed;
+        }
+
+        $sugiere_no_facturar = function (string $oracion): bool {
+            $limpio = LeadPidePersonaDetector::normalizar($oracion);
+
+            return preg_match('/\bsin\s+factur|\bfactur\w*\s+solo\s+si\s+quer|\bque\s+factur\w+\s+y\s+que\s+no\b|\bno\s+le\s+pones\s+punto\s+de\s+venta|\bno\s+hace\s+falta\s+factur|\bpodes\s+no\s+factur|\bno\s+factur(?:es|as|ar)\s+todo/u', $limpio) === 1;
+        };
+
+        $hubo     = false;
+        $puesta   = false;
+        $segmentos = [];
+        foreach (preg_split('/\n---\n/u', $mensaje) as $segmento) {
+            $nuevas = [];
+            foreach (preg_split('/(?<=[.!?])\s+/u', trim($segmento)) as $oracion) {
+                if ($oracion === '') {
+                    continue;
+                }
+                if ($sugiere_no_facturar($oracion)) {
+                    $hubo = true;
+                    if (! $puesta) {
+                        $nuevas[] = self::FRASE_DE_FACTURACION;
+                        $puesta   = true;
+                    }
+                    continue;
+                }
+                $nuevas[] = $oracion;
+            }
+            $texto = trim(implode(' ', $nuevas));
+            if ($texto !== '') {
+                $segmentos[] = $texto;
+            }
+        }
+
+        if (! $hubo) {
+            return $parsed;
+        }
+
+        $parsed['mensaje_sugerido'] = implode("\n---\n", $segmentos);
+
+        return self::sumar_nota_al_razonamiento($parsed, 'Facturación: se reemplazó una oración que sugería vender sin facturar.');
     }
 
     /**

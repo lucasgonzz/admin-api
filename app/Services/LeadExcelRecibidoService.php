@@ -36,6 +36,25 @@ class LeadExcelRecibidoService
     ];
 
     /**
+     * ¿El lead mandó alguna vez una planilla (xls, xlsx, csv, ods) por el chat?
+     *
+     * @param Lead $lead
+     *
+     * @return bool
+     */
+    public static function lead_mando_una_planilla(Lead $lead): bool
+    {
+        $mensajes = LeadMessage::query()->where('lead_id', (int) $lead->id)->where('sender', 'lead')->get();
+        foreach ($mensajes as $mensaje) {
+            if (self::planilla_del_mensaje($mensaje) !== null) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Si el mensaje trae una planilla adjunta, deja la tarea para Lucas. Nunca lanza: lo llama el webhook y un fallo acá no puede
      * tirar la recepción del mensaje.
      *
