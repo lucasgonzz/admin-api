@@ -29,7 +29,7 @@ use Illuminate\Support\Str;
  *  - sólo el nombre de contacto: 50
  *  - más 5 si tiene tarjeta abierta en el tablero (sin pasar de 100).
  *
- * `unico` si el primero tiene 80 o más y le saca 20 o más al segundo. Nunca devuelve el teléfono completo.
+ * `unico` si hay UN solo candidato, o si el primero tiene 80 o más y le saca 20 o más al segundo. Nunca devuelve el teléfono completo.
  */
 class LeadCandidatosParaLlamadaService
 {
@@ -117,7 +117,7 @@ class LeadCandidatosParaLlamadaService
     }
 
     /**
-     * La decisión: `unico` si el primero tiene 80 o más y le saca 20 o más al segundo; `ambiguo` si hay candidatos pero no
+     * La decisión: `unico` si hay un solo candidato, o si el primero tiene 80 o más y le saca 20 o más al segundo; `ambiguo` si hay candidatos pero no
      * se cumple; `sin_candidatos` si la lista está vacía.
      *
      * Aunque el primero le saque 20 puntos al segundo, si DOS o más candidatos contienen todo el texto buscado (ej. «Ferretería
@@ -132,6 +132,13 @@ class LeadCandidatosParaLlamadaService
     {
         if ($candidatos === []) {
             return 'sin_candidatos';
+        }
+
+        /* Un solo candidato en toda la lista (simulación del embudo, U9, caso Alina): no hay a quién confundir. Antes el nombre solo
+           valía 50 y `unico` pedía 80, así que buscar a un único «Alina» daba `ambiguo` y el agente no podía registrar la llamada.
+           Todo candidato de la lista coincide en algo (teléfono, empresa o nombre), nunca es relleno. */
+        if (count($candidatos) === 1) {
+            return 'unico';
         }
 
         $segundo = isset($candidatos[1]) ? $candidatos[1]['puntaje'] : 0;

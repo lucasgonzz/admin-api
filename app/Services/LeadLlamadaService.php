@@ -619,7 +619,23 @@ class LeadLlamadaService
                 return $this->colocar($tarjeta, TableroDeJuanService::ETAPA_VOLVER_A_LLAMAR, $datos['proxima_llamada_at'], 'Volver a llamar', [], $hecha_por);
 
             case LeadLlamada::RESULTADO_SIGUE_SOLO:
-                return $this->colocar($tarjeta, TableroDeJuanService::ETAPA_EN_PRUEBA_SOLA, $this->dia_cinco_de_la_prueba($lead, $ahora), 'Llamada 2 (día 5)', [], $hecha_por);
+                /* Simulación del embudo, U9 (caso Diego): la fecha que cargó Juan manda sobre el «día 5» de la prueba. */
+                $fecha_de_juan = $datos['proxima_llamada_at'] !== null && $datos['proxima_llamada_at']->gt($ahora) ? $datos['proxima_llamada_at'] : null;
+
+                /* «En prueba por su cuenta» es sólo para quien TIENE una prueba. Sin ella (el lead dijo que la prueba solo pero todavía
+                   no la creó) la tarjeta vuelve a «Volver a llamar» con la etiqueta que lo dice. */
+                if (! $this->tiene_prueba_en_curso($lead)) {
+                    return $this->colocar($tarjeta, TableroDeJuanService::ETAPA_VOLVER_A_LLAMAR, $fecha_de_juan !== null ? $fecha_de_juan : $this->dia_cinco_de_la_prueba($lead, $ahora), 'Sigue solo: todavía no creó su prueba', [], $hecha_por);
+                }
+
+                return $this->colocar(
+                    $tarjeta,
+                    TableroDeJuanService::ETAPA_EN_PRUEBA_SOLA,
+                    $fecha_de_juan !== null ? $fecha_de_juan : $this->dia_cinco_de_la_prueba($lead, $ahora),
+                    $fecha_de_juan !== null ? 'Llamada 2' : 'Llamada 2 (día 5)',
+                    [],
+                    $hecha_por
+                );
 
             case LeadLlamada::RESULTADO_IMPLEMENTACION_ACORDADA:
                 $fecha = $datos['proxima_llamada_at'] !== null ? $datos['proxima_llamada_at'] : $ahora->copy()->addDays(2)->setTime(10, 0, 0);
@@ -691,6 +707,25 @@ class LeadLlamadaService
         $resultado = $this->oportunidades->mover($tarjeta, array_merge($proxima, $extra, ['stage_id' => (int) $etapa->id]), $admin_id);
 
         return $resultado[0];
+    }
+
+    /**
+     * ¿El lead tiene una prueba en curso? Su cliente existe y está en `prueba` o `prueba_vencida`. Es lo que decide si «sigue solo» lo
+     * deja en «En prueba por su cuenta» (U9).
+     *
+     * @param Lead $lead
+     *
+     * @return bool
+     */
+    private function tiene_prueba_en_curso(Lead $lead): bool
+    {
+        if ($lead->promoted_client_id === null) {
+            return false;
+        }
+
+        $cliente = \App\Models\Client::query()->find((int) $lead->promoted_client_id);
+
+        return $cliente !== null && in_array((string) $cliente->estado, \App\Services\Prueba\PruebaCicloService::ESTADOS_EN_PRUEBA, true);
     }
 
     /**
