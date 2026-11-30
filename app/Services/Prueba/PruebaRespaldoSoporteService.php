@@ -159,9 +159,7 @@ class PruebaRespaldoSoporteService
                     }
 
                     return $this->mandar($ticket, $message_id, [
-                        'contenido' => app(\App\Services\ImplementacionContratadaService::class)->importa_soporte($ticket->client)
-                            ? 'Recibí tu archivo. Martín lo revisa y te lo carga desde las ' . self::hora_de_martin() . '; te avisa por acá.'
-                            : 'Recibí tu archivo. Martín lo mira desde las ' . self::hora_de_martin() . ' y te dice cómo seguir.',
+                        'contenido' => $this->texto_del_acuse($ticket->client),
                         'videos' => [], 'sin_cierre' => true,
                     ], self::PLANTILLA_ACUSE);
                 }
@@ -183,20 +181,7 @@ class PruebaRespaldoSoporteService
             })->all())) === 1) {
                 /* E3: según la implementación contratada. Con implementación se lo cargamos (sin prometer que es gratis); sin ella, lo sube él
                    con el video y se le cuenta que existe el servicio de implementación. */
-                if (app(\App\Services\ImplementacionContratadaService::class)->importa_soporte($ticket->client)) {
-                    return $this->mandar($ticket, $message_id, [
-                        'contenido' => 'Eso te lo cargamos nosotros. Adjuntá el Excel o el PDF de tu proveedor '
-                            . ($ticket->source === 'erp' ? 'con el clip, acá abajo' : 'por acá') . ', y Martín lo toma apenas vuelve.',
-                        'videos' => ['prueba:' . self::VIDEO_DE_IMPORTAR],
-                        'intro_del_video' => 'Si preferís hacerlo vos, acá te muestra cómo',
-                    ]);
-                }
-
-                return $this->mandar($ticket, $message_id, [
-                    'contenido' => 'Lo podés subir vos mismo con el video de importar. Si preferís que te lo dejemos armado, Martín te cuenta del servicio de implementación cuando vuelve.',
-                    'videos' => ['prueba:' . self::VIDEO_DE_IMPORTAR],
-                    'intro_del_video' => 'Acá te muestra cómo hacerlo',
-                ]);
+                return $this->mandar($ticket, $message_id, $this->respuesta_de_carga_de_archivo($ticket));
             }
 
             try {
@@ -576,5 +561,51 @@ class PruebaRespaldoSoporteService
     protected function no(string $estado, ?string $detalle = null): array
     {
         return ['estado' => $estado, 'detalle' => $detalle];
+    }
+
+    /**
+     * El acuse fijo de un documento mandado fuera del horario de Martín, según la implementación y el Excel gratis de la prueba.
+     *
+     * @param \App\Models\Client|null $client
+     *
+     * @return string
+     */
+    public function texto_del_acuse($client): string
+    {
+        $gestion = app(\App\Services\ImplementacionContratadaService::class);
+        if ($gestion->importa_soporte($client)) {
+            return 'Recibí tu archivo. Martín lo revisa y te lo carga desde las ' . self::hora_de_martin() . '; te avisa por acá.';
+        }
+        return 'Recibí tu archivo. Martín lo mira desde las ' . self::hora_de_martin() . ' y te dice cómo seguir.';
+    }
+
+    /**
+     * La respuesta fija cuando el lead pide cargar una lista desde un archivo (sin modelo). Según la implementación contratada:
+     * con ella se lo cargamos; sin ella pero con el Excel gratis de la prueba, el primer Excel de artículos lo carga una persona del
+     * equipo (lo demás lo sube él con el video); sin nada, lo sube él y se le cuenta que existe la implementación.
+     *
+     * @param SupportTicket $ticket
+     *
+     * @return array{contenido: string, videos: array<int, string>, intro_del_video?: string}
+     */
+    public function respuesta_de_carga_de_archivo($ticket): array
+    {
+        $gestion = app(\App\Services\ImplementacionContratadaService::class);
+        $video   = ['prueba:' . self::VIDEO_DE_IMPORTAR];
+
+        if ($gestion->importa_soporte($ticket->client)) {
+            return [
+                'contenido' => 'Eso te lo cargamos nosotros. Adjuntá el Excel o el PDF de tu proveedor '
+                    . ($ticket->source === 'erp' ? 'con el clip, acá abajo' : 'por acá') . ', y Martín lo toma apenas vuelve.',
+                'videos' => $video,
+                'intro_del_video' => 'Si preferís hacerlo vos, acá te muestra cómo',
+            ];
+        }
+
+        return [
+            'contenido' => 'Lo podés subir vos mismo con el video de importar. Si preferís que te lo dejemos armado, Martín te cuenta del servicio de implementación cuando vuelve.',
+            'videos' => $video,
+            'intro_del_video' => 'Acá te muestra cómo hacerlo',
+        ];
     }
 }
