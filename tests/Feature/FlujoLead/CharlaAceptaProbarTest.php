@@ -90,7 +90,7 @@ class CharlaAceptaProbarTest extends BaseDelTableroDeJuan
 
         $tareas = AdminTask::query()->where('lead_id', $lead->id)->where('created_via', 'embudo_acepto_probar')->get();
         $this->assertCount(1, $tareas, 'Una sola tarea para Juan.');
-        $this->assertStringEndsWith(': aceptó probar la plataforma', (string) $tareas[0]->title);
+        $this->assertStringEndsWith(': quiere ver la demo', (string) $tareas[0]->title);
         $this->assertSame([(int) $this->juan->id], $this->asignados_de($tareas[0]), 'La tarea va al primer admin del embudo (Juan).');
 
         $this->assertStringContainsString('Juan', (string) $mensaje->content, 'El mensaje al lead dice que lo llama Juan.');

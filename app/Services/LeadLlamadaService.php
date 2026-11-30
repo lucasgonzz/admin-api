@@ -812,7 +812,18 @@ class LeadLlamadaService
         AdminTask::query()
             ->where('lead_id', (int) $lead->id)
             ->where('created_via', 'like', 'embudo\\_%')
-            ->where('is_done', false)
+            ->where(function ($pendiente) {
+                /* Abiertas, o cerradas SOLAS un instante antes por el cambio de estado del mismo registro de la llamada (U5 de
+                   simulacion-embudo-perfiles): la llamada se queda con el crédito de haberlas cerrado. */
+                $pendiente->where('is_done', false)
+                    ->orWhere(function ($cerrada_sola) {
+                        $cerrada_sola->where('is_done', true)
+                            ->where(function ($sin_autor) {
+                                $sin_autor->whereNull('done_by_admin_id')->orWhere('done_by_admin_id', 0);
+                            })
+                            ->where('content', 'like', '%Cerrada sola: el lead pasó a%');
+                    });
+            })
             ->update(['is_done' => true, 'done_at' => AppTime::now(), 'done_by_admin_id' => $admin_id]);
     }
 

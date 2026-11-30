@@ -39,8 +39,20 @@ class LeadTareaVendedorService
     private const MOTIVOS = [
         self::MOTIVO_PRUEBA_CREADA          => ['created_via' => 'embudo_prueba_creada', 'titulo' => 'creó su prueba'],
         self::MOTIVO_IMPLEMENTACION_PEDIDA => ['created_via' => 'embudo_impl_pedida', 'titulo' => 'pidió la implementación'],
-        self::MOTIVO_ACEPTO_PROBAR         => ['created_via' => 'embudo_acepto_probar', 'titulo' => 'aceptó probar la plataforma'],
+        self::MOTIVO_ACEPTO_PROBAR         => ['created_via' => 'embudo_acepto_probar', 'titulo' => 'quiere ver la demo'],
     ];
+
+    /** Los `created_via` de las tareas del embudo que Juan trabaja: de estas hay UNA sola abierta por lead. */
+    private const VIAS_DE_JUAN = ['embudo_prueba_creada', 'embudo_impl_pedida', 'embudo_acepto_probar'];
+
+    /** Claves de la ficha que Martín le deja a Juan y largo máximo de cada valor. */
+    private const CLAVES_DE_LA_FICHA = ['dolor', 'horario_pedido', 'cotizado', 'prometido'];
+
+    /** Largo máximo de cada valor de la ficha. */
+    private const LARGO_DE_LA_FICHA = 300;
+
+    /** Valores válidos de `motivo_interes`. */
+    private const MOTIVOS_DE_INTERES = ['demo', 'llamada', 'implementacion'];
 
     /**
      * Crea la tarea del embudo del lead para el motivo dado, una sola vez.
@@ -70,6 +82,15 @@ class LeadTareaVendedorService
             return $existente;
         }
 
+        /* Una sola tarea de Juan abierta por lead (caso Alina: pasó por dos estados y quedaron dos). Si ya hay una abierta de otro
+           motivo, se la actualiza (título y contenido) en vez de crear otra. */
+        $abierta = self::tarea_abierta_de_juan($lead);
+        if ($abierta !== null) {
+            self::reescribir($abierta, $lead, $motivo);
+
+            return $abierta;
+        }
+
         try {
             $task = AdminTask::create([
                 /* Creador cero: la tarea la crea el sistema, no una persona. AdminTaskNotificationService nunca le
@@ -78,7 +99,7 @@ class LeadTareaVendedorService
                 'created_by_admin_id' => 0,
                 'assigned_admin_id'   => null,
                 'lead_id'             => (int) $lead->id,
-                'title'               => self::titulo($lead, self::MOTIVOS[$motivo]['titulo']),
+                'title'               => self::titulo($lead, self::cola_del_titulo($lead, $motivo)),
                 'content'             => self::contenido($lead),
                 'todos'               => null,
                 'is_done'             => false,
@@ -141,7 +162,8 @@ class LeadTareaVendedorService
     }
 
     /**
-     * Contenido: teléfono, rubro y link a la conversación del lead en el admin.
+     * Contenido: teléfono, rubro, empleados, la ficha de Martín (horario pedido, dolor, cotizado, prometido; sólo las líneas con dato) y
+     * el link a la conversación del lead en el admin.
      *
      * @param Lead $lead
      *
@@ -157,8 +179,148 @@ class LeadTareaVendedorService
         if ($rubro !== '') {
             $lineas[] = 'Rubro: ' . $rubro;
         }
+        if ($lead->cantidad_empleados !== null) {
+            $lineas[] = 'Empleados: ' . (int) $lead->cantidad_empleados;
+        }
+
+        /* La ficha que dejó Martín: sólo las líneas con dato. */
+        $ficha     = is_array($lead->ficha_vendedor) ? $lead->ficha_vendedor : [];
+        $etiquetas = ['horario_pedido' => 'Horario pedido', 'dolor' => 'Dolor', 'cotizado' => 'Cotizado por Martín', 'prometido' => 'Prometido por Martín'];
+        foreach ($etiquetas as $clave => $etiqueta) {
+            if (isset($ficha[$clave]) && trim((string) $ficha[$clave]) !== '') {
+                $lineas[] = $etiqueta . ': ' . trim((string) $ficha[$clave]);
+            }
+        }
+
         $lineas[] = 'Conversación: ' . $base . '/leads/' . (int) $lead->id . '/conversacion';
 
         return implode("\n", $lineas);
+    }
+
+    /**
+     * La cola del título según el motivo y lo que el lead pidió: «quiere ver la demo» o «pidió que lo llamen» (acepto_probar según
+     * `motivo_interes`), «pidió la implementación», «creó su prueba».
+     *
+     * @param Lead   $lead
+     * @param string $motivo Motivo de la tarea.
+     *
+     * @return string
+     */
+    private static function cola_del_titulo(Lead $lead, string $motivo): string
+    {
+        if ($motivo === self::MOTIVO_ACEPTO_PROBAR) {
+            $ficha = is_array($lead->ficha_vendedor) ? $lead->ficha_vendedor : [];
+
+            return isset($ficha['motivo_interes']) && $ficha['motivo_interes'] === 'llamada' ? 'pidió que lo llamen' : 'quiere ver la demo';
+        }
+
+        return self::MOTIVOS[$motivo]['titulo'];
+    }
+
+    /**
+     * La tarea de Juan ABIERTA del lead (de las tres vías del embudo), o null.
+     *
+     * @param Lead $lead
+     *
+     * @return AdminTask|null
+     */
+    private static function tarea_abierta_de_juan(Lead $lead): ?AdminTask
+    {
+        return AdminTask::query()
+            ->where('lead_id', (int) $lead->id)
+            ->whereIn('created_via', self::VIAS_DE_JUAN)
+            ->where('is_done', false)
+            ->orderBy('id')
+            ->first();
+    }
+
+    /**
+     * Reescribe título y contenido de una tarea abierta con el motivo y la ficha actuales del lead.
+     *
+     * @param AdminTask $tarea
+     * @param Lead      $lead
+     * @param string    $motivo Motivo con el que se redacta el título.
+     *
+     * @return void
+     */
+    private static function reescribir(AdminTask $tarea, Lead $lead, string $motivo): void
+    {
+        $tarea->title   = self::titulo($lead, self::cola_del_titulo($lead, $motivo));
+        $tarea->content = self::contenido($lead);
+        $tarea->save();
+    }
+
+    /**
+     * Mezcla en la ficha del lead lo que el agente devolvió (`ficha_para_juan` y `motivo_interes`): sólo valores no vacíos, de hasta
+     * {@see LARGO_DE_LA_FICHA} caracteres. Si hay una tarea abierta de Juan, la refresca. Escribe en memoria: lo persiste el save() del llamador.
+     *
+     * @param Lead                 $lead
+     * @param array<string, mixed> $parsed Paquete del agente.
+     *
+     * @return void
+     */
+    public static function guardar_ficha(Lead $lead, array $parsed): void
+    {
+        $nueva = [];
+
+        $recibida = isset($parsed['ficha_para_juan']) && is_array($parsed['ficha_para_juan']) ? $parsed['ficha_para_juan'] : [];
+        foreach (self::CLAVES_DE_LA_FICHA as $clave) {
+            if (isset($recibida[$clave]) && is_scalar($recibida[$clave]) && trim((string) $recibida[$clave]) !== '') {
+                $nueva[$clave] = mb_substr(trim((string) $recibida[$clave]), 0, self::LARGO_DE_LA_FICHA, 'UTF-8');
+            }
+        }
+
+        if (isset($parsed['motivo_interes']) && is_string($parsed['motivo_interes']) && in_array(trim($parsed['motivo_interes']), self::MOTIVOS_DE_INTERES, true)) {
+            $nueva['motivo_interes'] = trim($parsed['motivo_interes']);
+        }
+
+        if (empty($nueva)) {
+            return;
+        }
+
+        $actual = is_array($lead->ficha_vendedor) ? $lead->ficha_vendedor : [];
+        if (array_merge($actual, $nueva) === $actual) {
+            return;
+        }
+
+        $lead->ficha_vendedor = array_merge($actual, $nueva);
+
+        /* La tarea abierta lleva la ficha nueva (el título sigue al estado actual del lead). */
+        $abierta = self::tarea_abierta_de_juan($lead);
+        if ($abierta !== null) {
+            $motivo = (string) $lead->status === 'implementacion_pedida' ? self::MOTIVO_IMPLEMENTACION_PEDIDA : self::MOTIVO_ACEPTO_PROBAR;
+            if ($abierta->created_via === 'embudo_prueba_creada') {
+                $motivo = self::MOTIVO_PRUEBA_CREADA;
+            }
+            self::reescribir($abierta, $lead, $motivo);
+        }
+    }
+
+    /**
+     * Cierra las tareas de Juan abiertas de un lead que dejó de ser un prospecto (pasó a `en_pausa` o `cerrado_perdido`), con la nota de por
+     * qué. No toca las del compromiso (algo acordado con el lead) ni las alertas de intervención.
+     *
+     * @param Lead $lead Lead ya en su estado nuevo.
+     *
+     * @return int Cantidad de tareas cerradas.
+     */
+    public static function cerrar_las_abiertas_por_estado(Lead $lead): int
+    {
+        $cerradas = 0;
+
+        $tareas = AdminTask::query()
+            ->where('lead_id', (int) $lead->id)
+            ->whereIn('created_via', self::VIAS_DE_JUAN)
+            ->where('is_done', false)
+            ->get();
+
+        foreach ($tareas as $tarea) {
+            $tarea->content = trim((string) $tarea->content) . "\n\nCerrada sola: el lead pasó a " . (string) $lead->status . '.';
+            $tarea->is_done = true;
+            $tarea->save();
+            $cerradas++;
+        }
+
+        return $cerradas;
     }
 }

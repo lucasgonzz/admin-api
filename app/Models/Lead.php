@@ -366,6 +366,8 @@ class Lead extends Model
 
         // Flag persistido: Claude (o el admin) marcó que este lead requiere intervención humana.
         'requiere_intervencion_humana' => 'boolean',
+        // Ficha de Martín para Juan (dolor, horario pedido, cotizado, prometido, motivo de interés): misión simulacion-embudo-perfiles, U5.
+        'ficha_vendedor'               => 'array',
         // Toggle por lead: si true, todo mensaje de Claude se retiene para verificación humana antes
         // de salir (en cualquier estado). Si false, envío inmediato. Se auto-enciende (latch) al entrar
         // a la ventana solicita_disponibilidad → closer_activo. Default false. Consumido por LeadAiService (407).

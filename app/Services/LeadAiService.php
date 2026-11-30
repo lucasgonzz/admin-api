@@ -6519,6 +6519,7 @@ TXT;
         /* Embudo nuevo (E2 de embudo-whatsapp-precios): `implementacion_pedida` es la otra transición inmediata. El lead
          * quiere que se lo carguemos nosotros: pasa YA a ese estado, aunque el mensaje quede esperando aprobación, y se
          * crea la tarea del vendedor (una sola por lead). Sólo mueve desde los estados del embudo; no toca la demo. */
+        LeadTareaVendedorService::guardar_ficha($lead, $parsed);
         LeadFlujoEntradaService::aplicar_implementacion_pedida($lead, $estado);
         /* Charla antes de la demo: el «sí» (`acepto_probar`) es la otra transición inmediata; el servidor la valida. */
         LeadFlujoEntradaService::aplicar_acepto_probar($lead, $estado);
@@ -7137,6 +7138,7 @@ TXT;
             $pipeline_status       = LeadPipelineStatus::ensure_exists($estado);
             $suggested_lead_status = $estado !== $previous_status ? $estado : null;
         }
+        LeadTareaVendedorService::guardar_ficha($lead, $parsed); /* Ficha para Juan (U5): antes de crear la tarea, que la lleva. */
         LeadFlujoEntradaService::aplicar_acepto_probar($lead, $estado); /* Charla: el «sí» pasa ya a `acepto_probar` (idempotente; camino sin retención). */
         LeadFlujoEntradaService::aplicar_implementacion_pedida($lead, $estado); /* Idem para `implementacion_pedida` (camino sin retención; el sí ya lo validó el paquete). */
 

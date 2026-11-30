@@ -115,8 +115,9 @@ class TareaParaElVendedorTest extends BaseDePruebaGratuita
 
         LeadTareaVendedorService::crear($lead->fresh(), 'prueba_creada');
 
-        $this->assertSame(1, AdminTask::query()->where('lead_id', $lead->id)->where('created_via', 'embudo_prueba_creada')->count(), 'Un motivo distinto es otra tarea.');
-        $this->assertSame(2, AdminTask::query()->where('lead_id', $lead->id)->count());
+        /* U5 (29/11/2026, caso Alina): pasar por dos estados NO duplica la tarea de Juan: el segundo motivo actualiza la que está abierta. */
+        $this->assertSame(0, AdminTask::query()->where('lead_id', $lead->id)->where('created_via', 'embudo_prueba_creada')->count(), 'Un motivo distinto no crea otra tarea mientras la de Juan sigue abierta.');
+        $this->assertSame(1, AdminTask::query()->where('lead_id', $lead->id)->count());
     }
 
     /**
