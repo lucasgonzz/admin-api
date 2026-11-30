@@ -165,9 +165,19 @@ class ClaudeImplementationOpsController extends Controller
     const INCLUDES_DEL_ESTADO = ['contacto', 'formulario', 'logs'];
 
     /**
+     * Hitos de mail que NO aplican en el modo acompañamiento: anuncian una instalación que acá no existe.
+     *
+     * @var array<int, string>
+     */
+    const HITOS_QUE_NO_APLICAN_EN_ACOMPANAMIENTO = ['instalando', 'instalado'];
+
+    /**
      * Lista blanca del alta (`POST claude/implementations`). Cualquier otra clave es 422 y no se
      * escribe nada: un parámetro que el endpoint no entiende (un `force`, un `automation_mode`, un
-     * `phone`) suele ser alguien esperando que haga algo que no hace.
+     * `phone`) suele ser alguien esperando que haga algo que no hace. Suma `modo` y
+     * `confirm_acompanamiento` (misión acompanamiento-impl-sistema-vivo).
+     *
+     * @var array<int, string>
      */
     const PARAMETROS_DEL_ALTA = ['lead_id', 'client_id', 'subdominio', 'dry_run', 'confirm_nombre', 'modo', 'confirm_acompanamiento'];
 
@@ -581,6 +591,8 @@ class ClaudeImplementationOpsController extends Controller
             'current_stage'          => (int) $implementation->current_stage,
             'status'                 => (string) $implementation->status,
             'automation_mode'        => (string) $implementation->automation_mode,
+            // Modo de la implementación (aditivo): `acompanamiento` (sobre un sistema vivo, sin etapa 2) o `estandar`.
+            'modo'                   => $implementation->es_acompanamiento() ? Implementation::MODO_ACOMPANAMIENTO : 'estandar',
             'started_at'             => $this->instante($implementation->started_at),
             'completed_at'           => $this->instante($implementation->completed_at),
             'form_submitted_at'      => $this->instante($implementation->form_submitted_at),
@@ -720,7 +732,7 @@ class ClaudeImplementationOpsController extends Controller
                 ];
             }
 
-            $bloque[] = [
+            $fila_de_la_etapa = [
                 'numero'       => $numero,
                 'nombre'       => $nombres[$numero],
                 'estado'       => $etapa === null ? 'pending' : (string) $etapa->status,
@@ -728,6 +740,13 @@ class ClaudeImplementationOpsController extends Controller
                 'completed_at' => $etapa === null ? null : $this->instante($etapa->completed_at),
                 'acciones'     => $acciones,
             ];
+
+            // Aditivo: sólo la etapa omitida por el modo acompañamiento trae `omitida_por`.
+            if ($implementation->etapa_omitida($numero)) {
+                $fila_de_la_etapa['omitida_por'] = Implementation::MODO_ACOMPANAMIENTO;
+            }
+
+            $bloque[] = $fila_de_la_etapa;
         }
 
         return $bloque;
@@ -1570,6 +1589,24 @@ class ClaudeImplementationOpsController extends Controller
     }
 
     /**
+     * El 422 de "esta etapa se omite en el modo acompañamiento" (`etapa_omitida`), común a `actions` y `whatsapp`.
+     *
+     * @param Implementation $implementation La implementación.
+     * @param int            $etapa          La etapa pedida.
+     * @param string         $cierre         Frase final que aclara que no se hizo nada.
+     *
+     * @return \Illuminate\Http\JsonResponse
+     */
+    protected function error_etapa_omitida(Implementation $implementation, $etapa, $cierre)
+    {
+        return $this->error_422(
+            'La etapa ' . (int) $etapa . ' se omite en el modo acompañamiento (etapa_omitida): la implementación acompaña un sistema que ya opera '
+                . 'y la instalación y el user setup no aplican. ' . $cierre,
+            ['motivo' => 'etapa_omitida', 'implementation_id' => (int) $implementation->id, 'etapa' => (int) $etapa]
+        );
+    }
+
+    /**
      * Cuántos segundos espera el alta el lock global de promociones antes de rendirse.
      *
      * Es un método y no la constante pelada por una razón de tests: probar el camino "hay otra promoción
@@ -2312,6 +2349,11 @@ class ClaudeImplementationOpsController extends Controller
         $texto  = $this->texto_o_null($request->input('texto'));
         $etapa  = $this->entero_o_null($request->input('etapa'));
         $etapa  = $etapa === null ? (int) $implementation->current_stage : $etapa;
+
+        /* 🔴 Una etapa omitida por el modo acompañamiento no recibe acciones: no hay nada que registrar en ella. */
+        if ($implementation->etapa_omitida($etapa)) {
+            return $this->error_etapa_omitida($implementation, $etapa, 'No se registró nada.');
+        }
 
         /* El teléfono del mensaje, resuelto ANTES de abrir la transacción: sin teléfono no hay forma de
            que el hilo muestre a quién se le mandó, y es mejor decirlo ahora que escribir la mitad. */
@@ -4137,6 +4179,16 @@ class ClaudeImplementationOpsController extends Controller
         }
 
         $hito     = (string) $request->input('hito');
+
+        /* 🔴 `instalando` e `instalado` anuncian una instalación que en el modo acompañamiento no existe (el sistema ya está vivo). */
+        if ($implementation->es_acompanamiento() && in_array($hito, self::HITOS_QUE_NO_APLICAN_EN_ACOMPANAMIENTO, true)) {
+            return $this->error_422(
+                'El hito "' . $hito . '" no aplica en una implementación en modo acompañamiento (hito_no_aplica_en_acompanamiento): anuncia una '
+                    . 'instalación que no existe porque el sistema ya está vivo. No se mandó ni se registró nada.',
+                ['motivo' => 'hito_no_aplica_en_acompanamiento', 'hito' => $hito, 'implementation_id' => (int) $implementation->id]
+            );
+        }
+
         $datos    = is_array($request->input('datos')) ? $request->input('datos') : [];
         $email    = $this->texto_o_null($request->input('email'));
         $reenviar = $this->booleano_o_null($request, 'reenviar') === true;
@@ -4319,6 +4371,15 @@ class ClaudeImplementationOpsController extends Controller
             return $rechazo;
         }
 
+        /* 🔴 La etapa omitida por el modo acompañamiento se rechaza ANTES de la validación del resto del pedido: el motivo real
+           (`etapa_omitida`) no tiene que quedar tapado por un faltante de `operation_id` o de otro campo. */
+        $etapa_pedida_en_crudo = $this->entero_o_null($request->input('etapa'));
+        $implementacion_previa = $etapa_pedida_en_crudo === null ? null : Implementation::find((int) $id);
+
+        if ($implementacion_previa !== null && $implementacion_previa->etapa_omitida($etapa_pedida_en_crudo)) {
+            return $this->error_etapa_omitida($implementacion_previa, $etapa_pedida_en_crudo, 'No se mandó nada.');
+        }
+
         $invalido = $this->validar_o_422($request, [
             'texto'               => 'required|string|max:4000',
             'accion'              => 'required|string|in:' . implode(',', self::ACCIONES_DEL_WHATSAPP),
@@ -4360,6 +4421,10 @@ class ClaudeImplementationOpsController extends Controller
         $dry_run      = $this->resolver_dry_run($request);
         $etapa        = $this->entero_o_null($request->input('etapa'));
         $etapa        = $etapa === null ? (int) $implementation->current_stage : $etapa;
+
+        if ($implementation->etapa_omitida($etapa)) {
+            return $this->error_etapa_omitida($implementation, $etapa, 'No se mandó nada.');
+        }
 
         $tiene_la_etapa = ImplementationStage::where('implementation_id', $implementation->id)->where('stage_number', $etapa)->exists();
         if (! $tiene_la_etapa) {

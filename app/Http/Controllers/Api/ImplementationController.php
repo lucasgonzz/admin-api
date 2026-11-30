@@ -763,6 +763,14 @@ class ImplementationController extends Controller
      */
     public function update_automation_mode(Request $request, Implementation $implementation): JsonResponse
     {
+        // 🔴 Una implementación en modo acompañamiento no sale del modo desde el panel: pasarla a manual/auto reabriría la etapa 2 y
+        // con ella la instalación y el user setup (migrate:fresh) sobre un sistema que opera.
+        if ($implementation->es_acompanamiento()) {
+            return response()->json([
+                'message' => 'Esta implementación está en modo acompañamiento (sobre un sistema que ya opera): no se puede cambiar a manual ni a auto.',
+            ], 422);
+        }
+
         // Solo se aceptan los dos valores válidos; cualquier otro valor se rechaza.
         $mode = (string) $request->input('automation_mode', '');
 
