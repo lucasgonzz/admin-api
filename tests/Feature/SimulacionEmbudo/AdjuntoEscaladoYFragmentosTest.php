@@ -132,4 +132,66 @@ class AdjuntoEscaladoYFragmentosTest extends BaseDeLaSimulacionEmbudo
         }
         $this->assertStringContainsString('Perfecto, Vale.', $texto);
     }
+
+    /**
+     * Manda un `.xlsx` por el webhook real.
+     *
+     * @param Lead $lead
+     *
+     * @return void
+     */
+    private function mandar_planilla(Lead $lead): void
+    {
+        $body = json_encode([
+            'event'        => 'whatsapp.message.received',
+            'conversation' => ['phone_number' => (string) $lead->phone, 'contact_name' => 'Seba'],
+            'message'      => [
+                'id' => 'wamid.planilla.' . $lead->id, 'from' => (string) $lead->phone, 'type' => 'document',
+                'document' => ['id' => 'media-p', 'mime_type' => self::MIME_XLSX, 'link' => 'https://archivos.test/stock.xlsx'],
+                'timestamp' => (string) now()->getTimestamp(),
+            ],
+        ]);
+        $this->call('POST', '/api/webhook/whatsapp', [], [], [], [
+            'CONTENT_TYPE' => 'application/json', 'HTTP_X_KAPSO_SIGNATURE' => hash_hmac('sha256', $body, self::$SECRETO_DEL_FLUJO),
+        ], $body)->assertStatus(200);
+    }
+
+    /**
+     * Ronda 8, punto 8 (Seba #2548): el lead mandó una planilla, no tiene prueba y el mensaje no trae el link: se agrega el link de la
+     * prueba (el que usa el flujo, no uno escrito a mano).
+     *
+     * @return void
+     */
+    public function test_la_planilla_sin_prueba_lleva_el_link(): void
+    {
+        $lead = $this->lead_en_charla('contactado', 2);
+        $this->avanzar(60);
+        $this->mandar_planilla($lead);
+
+        $mensaje = $this->turno($lead->fresh(), $this->paquete_ia('Gracias por la planilla, ya quedó en manos del equipo. ¿Cuántos proveedores tenés?', 'contactado'));
+
+        $link = \App\Services\LeadOfertaDePruebaService::link();
+        $this->assertSame(1, substr_count((string) $mensaje->content, $link), 'El link de la prueba sale una vez: ' . $mensaje->content);
+    }
+
+    /**
+     * Punto 8. CONTROLES NEGATIVOS: sin planilla no se agrega el link, y si el mensaje ya lo trae no se repite.
+     *
+     * @return void
+     */
+    public function test_sin_planilla_o_con_el_link_ya_puesto_no_se_agrega(): void
+    {
+        $link = \App\Services\LeadOfertaDePruebaService::link();
+
+        $sin_planilla = $this->lead_en_charla('contactado', 2);
+        $this->avanzar(60);
+        $mensaje = $this->turno($sin_planilla->fresh(), $this->paquete_ia('Dale, contame cuántos proveedores tenés.', 'contactado'));
+        $this->assertStringNotContainsString($link, (string) $mensaje->content, 'Sin planilla no hay link.');
+
+        $con_planilla = $this->lead_en_charla('contactado', 2);
+        $this->avanzar(60);
+        $this->mandar_planilla($con_planilla);
+        $mensaje = $this->turno($con_planilla->fresh(), $this->paquete_ia('Gracias por la planilla. Mientras tanto creá tu prueba: ' . $link, 'contactado'));
+        $this->assertSame(1, substr_count((string) $mensaje->content, $link), 'Ya traía el link: no se repite.');
+    }
 }

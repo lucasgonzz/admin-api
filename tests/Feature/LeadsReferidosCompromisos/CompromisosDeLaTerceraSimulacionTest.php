@@ -234,4 +234,45 @@ class CompromisosDeLaTerceraSimulacionTest extends BaseDeReferidosYCompromisos
         $this->assertCount(1, $this->compromisos_de($lead, 'vigente'), 'Precondición: el compromiso se creó.');
         $this->assertSame('contactado', (string) $lead->status, $texto);
     }
+
+    /**
+     * Ronda 8, punto 7 (compromiso #31 de la cuarta simulación): «lo hablo con mi marido el finde y te aviso» dicho un jueves vence el
+     * lunes siguiente al fin de semana a media mañana, aunque la IA haya devuelto el martes: nunca antes del domingo.
+     *
+     * @return void
+     */
+    public function test_el_finde_vence_el_lunes_siguiente_a_media_manana(): void
+    {
+        $this->ir_a('2026-11-26 12:00:00');
+        $lead = $this->lead_de_ro(['phone' => self::TELEFONO_DE_GRACIELA, 'contact_name' => 'Graciela']);
+        $this->saliente_a_las($lead, 'El plan Intermedio son $42.700 por mes. ¿Querés que Juan te muestre la plataforma?', '2026-11-26 09:00:00');
+        $this->fakear_la_ia_de_compromisos([['hay_compromiso' => true, 'fecha' => '2026-12-01', 'accion' => 'esperar', 'cita' => 'lo hablo con mi marido el finde y te aviso']]);
+
+        $this->postear_kapso(self::TELEFONO_DE_GRACIELA, 'todavía no, lo hablo con mi marido el finde y te aviso')->assertStatus(200);
+        $jobs = $this->jobs_encolados(DetectarCompromisoEnMensajeJob::class);
+        $this->assertCount(1, $jobs);
+        $this->correr_job($jobs->last());
+
+        $compromisos = $this->compromisos_de($lead->fresh(), 'vigente');
+        $this->assertCount(1, $compromisos);
+        $this->assertSame('2026-11-30 10:30:00', $this->fecha_ar($compromisos->first()->vence_at), 'El lunes 30/11 a media mañana, no el martes a las 18.');
+    }
+
+    /**
+     * Ronda 8, punto 7. CONTROL NEGATIVO: sin «el finde», la fecha de la IA no se toca.
+     *
+     * @return void
+     */
+    public function test_sin_finde_la_fecha_de_la_ia_no_se_toca(): void
+    {
+        $this->ir_a('2026-11-26 12:00:00');
+        $lead = $this->lead_de_ro(['phone' => self::TELEFONO_DE_GRACIELA, 'contact_name' => 'Graciela']);
+        $this->saliente_a_las($lead, 'El plan Intermedio son $42.700 por mes. ¿Querés que Juan te muestre la plataforma?', '2026-11-26 09:00:00');
+        $this->fakear_la_ia_de_compromisos([['hay_compromiso' => true, 'fecha' => '2026-12-01', 'hora' => '18:00', 'accion' => 'esperar', 'cita' => 'el martes te aviso']]);
+
+        $this->postear_kapso(self::TELEFONO_DE_GRACIELA, 'lo hablo con mi socio y el martes te aviso')->assertStatus(200);
+        $this->correr_job($this->jobs_encolados(DetectarCompromisoEnMensajeJob::class)->last());
+
+        $this->assertSame('2026-12-01 18:00:00', $this->fecha_ar($this->compromisos_de($lead->fresh(), 'vigente')->first()->vence_at));
+    }
 }
