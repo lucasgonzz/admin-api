@@ -35,37 +35,35 @@ class LeadPideBajaDetector
     /** Texto del evento de estado que deja una autorrespuesta que no se contesta. */
     const EVENTO_AUTORRESPUESTA = 'Autorrespuesta automática: no se contesta';
 
+    /** Tope de palabras de un mensaje que el detector decide solo: más largo lo decide el modelo con `pide_baja`. */
+    private const PALABRAS_MAXIMAS = 8;
+
     /**
-     * Patrones sobre el texto normalizado (minúsculas, sin tildes ni signos).
+     * Patrones ANCLADOS sobre el texto normalizado (minúsculas, sin tildes ni signos): el mensaje entero es un pedido de baja dirigido a
+     * nosotros, sin sujeto tercero («mis clientes dejen de…»), sin tiempo, día, canal ni formato («los sábados», «hoy», «por audio») y sin
+     * pregunta. Admiten un encabezado («por favor», «hola», «quiero que», «les pido que») y un cierre («gracias», «por favor», «ya»).
      *
      * @var array<int, string>
      */
     private const PATRONES = [
-        /* «no me escriban más», «no me escribas más», «no me escriba mas», pero NO «no me escribas más tarde de las 18» ni «no me
-           escriban más temprano / después de…»: con una continuación temporal el lead pide un horario, no la baja. */
-        '/\bno\s+me\s+escrib(an|as|a|ais|is)\s+mas\b(?!\s+(tarde|temprano|despues|luego|antes|de\s|a\s+(la|las)\b|por\s+la\b|en\s+(la|el)\b|durante|fuera|hasta|cuando))/',
-        /* «dejen de escribirme», «deja de mandarme mensajes», «dejenme de escribir»: siempre dirigido a nosotros (con «me»). Nunca el
-           infinitivo suelto: «quiero dejar de escribir todo a mano» habla de su cuaderno, no de nosotros. */
-        '/\b(dejen|deja|dejame|dejenme|dejar)\s+de\s+(escribirme|mandarme|molestarme|enviarme)\b/',
-        '/\b(dejame|dejenme)\s+de\s+(escribir|molestar|mandar)\b/',
-        /* «no quiero recibir más mensajes / más nada / más publicidad», «no quiero que me manden más mensajes». */
-        '/\bno\s+quiero\s+(recibir|que\s+me\s+manden|que\s+me\s+envien)\s+mas\s+(mensajes|mensaje|whatsapp|wasap|wasaps|msj|nada|publicidad|propaganda|promociones|info|informacion|textos)\b/',
-        /* «no quiero que me escriban más» (con la misma salvedad temporal que arriba). */
-        '/\bno\s+quiero\s+que\s+me\s+escriban\s+mas\b(?!\s+(tarde|temprano|despues|luego|antes|de\s|a\s+(la|las)\b|por\s+la\b|en\s+(la|el)\b|durante|fuera|hasta|cuando))/',
-        /* «no me manden / envíen / molesten más» + mensajes o nada o el final de la frase. «No me llamen más» NO es una baja de WhatsApp
-           (pide que no los llamemos, y el lead puede querer que le escribamos). */
-        '/\bno\s+me\s+(manden|envien|molesten)\s+mas(\s+(mensajes|mensaje|whatsapp|wasap|wasaps|msj|nada|publicidad|propaganda|promociones|info|informacion|por\s+favor|gracias|ya)\b|\s*$)/',
-        /* «borrame / borrenme de la lista», «sacame de la lista». */
-        '/\b(borrame|borrenme|sacame|saquenme|eliminame|eliminenme)\s+de\s+(la|su|sus|esa|esta)\s+(lista|base|listas|contactos)\b/',
-        /* «dame de baja», «denme de baja», «quiero darme de baja» (sin otra cosa de la que darse de baja: «darme de baja de AFIP» no). */
-        '/\b(dame|denme)\s+de\s+baja\b/',
-        '/\bdarme\s+de\s+baja\s*$/',
-        '/\bdarme\s+de\s+baja\s+de\s+(la|esta|su|sus|esa)\s+(lista|base|listas|contactos|mensajes)\b/',
+        /* «no me escriban más», «no me escribas más», «no me molesten más», «no me manden más mensajes». */
+        '/^no me (escriban|escribas|escriba|escribis|molesten|manden|envien) mas( mensajes| mensaje| nada| whatsapp)?$/',
+        /* «dejen de escribirme», «deja de mandarme mensajes», «dejenme de escribir». */
+        '/^(dejen|deja|dejame|dejenme) de (escribirme|mandarme|molestarme|enviarme|escribir|molestar)( mensajes)?$/',
+        /* «dame de baja», «denme de baja», «quiero darme de baja», «dame de baja de la lista». */
+        '/^(dame|denme|darme) de baja( de la lista| de la base)?$/',
+        /* «sacame / borrame de la lista». */
+        '/^(borrame|borrenme|sacame|saquenme|eliminame|eliminenme) de (la|su|esa|esta) (lista|base|contactos)$/',
     ];
 
+    /** Encabezados y cierres permitidos alrededor del pedido (sobre texto normalizado). */
+    private const ENCABEZADO = '/^((por favor|hola|buenas|mira|che|quiero que|les pido que|te pido que|pido que|necesito que|quiero|necesito) )+/';
+    private const CIERRE = '/( (por favor|gracias|muchas gracias|ya|ahora|de una vez))+$/';
 
     /**
-     * ¿El texto pide que no le escribamos más?
+     * ¿El texto es, entero, un pedido corto de que no le escribamos más? Es deliberadamente estrecho (riesgo R5 del plan): un falso positivo
+     * le manda «no te escribimos más» a un lead interesado y lo marca no_recibe. Todo lo que no sea un pedido corto y completo (terceros,
+     * días, canales, formatos, preguntas, mensajes largos) lo decide el modelo con su clave `pide_baja`.
      *
      * @param string $texto Mensaje del lead.
      *
@@ -73,13 +71,23 @@ class LeadPideBajaDetector
      */
     public static function pide_baja(string $texto): bool
     {
+        if (strpos($texto, '?') !== false || strpos($texto, '¿') !== false) {
+            return false;
+        }
+
         $normalizado = LeadPidePersonaDetector::normalizar($texto);
-        if ($normalizado === '') {
+        if ($normalizado === '' || count(explode(' ', $normalizado)) > self::PALABRAS_MAXIMAS + 4) {
+            return false;
+        }
+
+        /* Sin encabezado ni cierre, lo que queda tiene que ser corto y ser el pedido entero. */
+        $nucleo = trim((string) preg_replace(self::CIERRE, '', (string) preg_replace(self::ENCABEZADO, '', $normalizado)));
+        if ($nucleo === '' || count(explode(' ', $nucleo)) > self::PALABRAS_MAXIMAS) {
             return false;
         }
 
         foreach (self::PATRONES as $patron) {
-            if (preg_match($patron, $normalizado) === 1) {
+            if (preg_match($patron, $nucleo) === 1) {
                 return true;
             }
         }
