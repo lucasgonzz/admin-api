@@ -33,6 +33,8 @@ class PruebaPlantillasService
 
     const ASISTENTE_LISTO = 'cc_prueba_asistente_listo';
 
+    const BIENVENIDA_PRIMER_RECORRIDO = 'cc_prueba_primer_recorrido_soporte';
+
     /**
      * La bienvenida que además explica los agentes (misión prueba-e2e-campana-imperio, 11/11/2026). Son plantillas
      * NUEVAS en Meta (las aprobadas no se editan): mientras no estén `APPROVED` sale la anterior.
@@ -66,6 +68,7 @@ class PruebaPlantillasService
     const BIENVENIDAS = [
         self::BIENVENIDA, self::BIENVENIDA_CON_ASISTENTE, self::BIENVENIDA_V2, self::BIENVENIDA_CON_ASISTENTE_V2, self::BIENVENIDA_CON_ASISTENTE_V3,
         self::BIENVENIDA_V4, self::BIENVENIDA_CON_ASISTENTE_V4, self::BIENVENIDA_V5, self::BIENVENIDA_CON_ASISTENTE_V5,
+        self::BIENVENIDA_PRIMER_RECORRIDO,
     ];
 
     /** Las bienvenidas que presentan el número del asistente personal. */
@@ -107,6 +110,10 @@ class PruebaPlantillasService
      * @var array<string, array{body: string, uso: string, ejemplo_2?: string}>
      */
     const PLANTILLAS = [
+        self::BIENVENIDA_PRIMER_RECORRIDO => [
+            'body' => '¡Hola, {{1}}! Soy Martín, de Soporte de ComercioCity. Si necesitás ayuda para usar el sistema, escribime a este número. Dentro del sistema también tenés el Centro de recursos, con guías y tutoriales. Para empezar, cuando ingreses abrí «Ver el primer recorrido».',
+            'uso'  => 'Prueba gratuita: bienvenida de Martín al recorrido en video.',
+        ],
         self::BIENVENIDA => [
             'body' => 'Hola {{1}}, soy Martín, del equipo de ComercioCity. Ya tenés tu sistema armado con datos de ejemplo para que lo pruebes tranquilo. Si querés, te cargamos tu información sin costo: mandame por acá el Excel de tus artículos o el catálogo de tu proveedor en PDF y lo dejamos listo en tu sistema. Cualquier duda, escribime por acá.',
             'uso'  => 'Prueba gratuita: bienvenida de Martín cuando el sistema del negocio queda listo (una sola vez).',
@@ -512,11 +519,15 @@ class PruebaPlantillasService
      *
      * @return array<int, array{plantilla: string, resultado: string, detalle: string|null, meta_status: string|null}>
      */
-    public function crear_las_que_faltan(MetaTemplateService $meta, bool $crear): array
+    public function crear_las_que_faltan(MetaTemplateService $meta, bool $crear, ?string $solo = null): array
     {
         $resultados = [];
 
         foreach (self::todas_para_crear() as $nombre => $definicion) {
+            if ($solo !== null && $nombre !== $solo) {
+                continue;
+            }
+
             $existente = FollowupTemplate::query()->where('template_name', $nombre)->first();
 
             if ($existente !== null) {
@@ -596,6 +607,20 @@ class PruebaPlantillasService
         }
 
         return $resultados;
+    }
+
+    /** Prepara los componentes posicionales del saludo para la WABA del asistente. */
+    public function definicion_primer_recorrido_del_asistente(): array
+    {
+        return [
+            'name' => \App\Services\Prueba\PrimerRecorridoWhatsappService::PLANTILLA,
+            'language' => self::IDIOMA,
+            'category' => self::CATEGORIA,
+            'components' => $this->componentes(
+                \App\Services\Prueba\PrimerRecorridoWhatsappService::CUERPO,
+                'https://videos.comerciocity.store/landing-prueba/comerciocity-primer-recorrido-v1.mp4'
+            ),
+        ];
     }
 
     /**

@@ -32,12 +32,7 @@ class PrimerRecorridoWhatsappTest extends BaseDeLaPrueba
         $client = $this->cliente_en_prueba();
         $lead = $this->lead_en_prueba($client);
         $lead->update(['demo_setup_status' => 'exitoso']);
-        TrialInstance::create([
-            'nombre' => 'prueba-' . Str::random(8), 'estado' => TrialInstance::ESTADO_ASIGNADA,
-            'erp_vps_path' => '/home/prueba/erp', 'ecommerce_vps_path' => '/home/prueba/tienda',
-            'client_id' => $client->id, 'lead_id' => $lead->id, 'user_id' => $client->user_id,
-            'primer_recorrido_url' => self::URL,
-        ]);
+        $this->instancia_con_recorrido($client, $lead);
         $ticket = $this->ticket_del_cliente($client, false);
         $this->fakear_http([
             '*/admin-sync/asistente/disponibilidad' => Http::response(['disponible' => true, 'user_id' => $client->user_id], 200),
@@ -46,13 +41,54 @@ class PrimerRecorridoWhatsappTest extends BaseDeLaPrueba
 
         $whatsapp = app(PruebaWhatsappService::class);
         $whatsapp->enviar_bienvenida_a($client, $lead);
+        $this->assertSame([self::SOPORTE], array_column($sender->plantillas, 'template_name'));
+        $this->postear_webhook([
+            'event' => 'whatsapp.message.delivered', 'message' => ['id' => 'wamid.plantilla.1'],
+        ])->assertOk();
+        $whatsapp->enviar_bienvenida_a($client, $lead);
         $whatsapp->enviar_bienvenida_a($client, $lead);
 
         $this->assertSame([$principal->phone_number_id, $asistente->phone_number_id], $sender->destinos);
         $this->assertSame([self::SOPORTE, self::ASISTENTE], array_column($sender->plantillas, 'template_name'));
+        $this->assertSame(self::URL, $sender->plantillas[1]['variables'][1]);
         $this->assertStringContainsString('Ver el primer recorrido', SupportMessage::where('support_ticket_id', $ticket->id)->latest('id')->value('body'));
         $this->assertDatabaseHas('prueba_whatsapp_envios', ['client_id' => $client->id, 'plantilla' => self::ASISTENTE, 'estado' => PruebaWhatsappEnvio::ESTADO_ENVIADO]);
+        $this->postear_webhook([
+            'event' => 'whatsapp.message.read', 'phone_number_id' => $asistente->phone_number_id,
+            'message' => ['id' => 'wamid.plantilla.2'],
+        ], self::SECRETO_DEL_ASISTENTE)->assertOk();
+        $this->assertDatabaseHas('prueba_whatsapp_envios', ['client_id' => $client->id, 'plantilla' => self::ASISTENTE, 'estado' => 'leido']);
         $this->assertSame('reemplazado', app(PruebaVideoSoporteService::class)->entregar_bienvenida($client, $ticket->id)['estado']);
+    }
+
+    /** Persiste un alta nueva con el mismo dato que llega a la instancia por demo-setup. */
+    private function instancia_con_recorrido(\App\Models\Client $client, \App\Models\Lead $lead): void
+    {
+        TrialInstance::create([
+            'nombre' => 'prueba-' . Str::random(8), 'estado' => TrialInstance::ESTADO_ASIGNADA,
+            'erp_vps_path' => '/home/prueba/erp', 'ecommerce_vps_path' => '/home/prueba/tienda',
+            'client_id' => $client->id, 'lead_id' => $lead->id, 'user_id' => $client->user_id,
+            'primer_recorrido_url' => self::URL,
+        ]);
+    }
+
+    public function test_copia_en_el_mismo_hilo_mientras_la_plantilla_de_soporte_esta_pendiente(): void
+    {
+        $this->crear_config_whatsapp();
+        $sender = $this->espiar_sender();
+        $this->admin();
+        $this->plantillas_de_la_prueba(false, [self::SOPORTE]);
+        $client = $this->cliente_en_prueba();
+        $lead = $this->lead_en_prueba($client);
+        $this->instancia_con_recorrido($client, $lead);
+        $ticket = $this->ticket_del_cliente($client, false);
+        $whatsapp = app(PruebaWhatsappService::class);
+        $whatsapp->enviar_bienvenida_a($client, $lead);
+        $whatsapp->enviar_bienvenida_a($client, $lead);
+        $this->assertSame([], $sender->plantillas);
+        $copia = SupportMessage::where('support_ticket_id', $ticket->id)->whereNotNull('synced_to_client_at')->sole();
+        $this->assertStringContainsString('Ver el primer recorrido', $copia->body);
+        $this->assertStringNotContainsString('.mp4', $copia->body);
     }
 
     public function test_solo_la_instancia_con_recorrido_recibe_la_url_en_c1(): void

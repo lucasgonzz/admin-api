@@ -148,6 +148,11 @@ class WhatsappWebhookController extends Controller
         // Afecta a LeadMessage y, si el wamid no es de un lead, a SupportMessage (ticks del hilo de
         // soporte); si no corresponde a ninguno, se ignora sin error.
         if (array_key_exists((string) $event_type, self::STATUS_EVENTS)) {
+            $wamid = $payload['message']['id'] ?? null;
+            if ($config->proposito === WhatsappConfig::PROPOSITO_ASISTENTE && is_string($wamid) && $wamid !== '') {
+                app(\App\Services\Prueba\PrimerRecorridoWhatsappService::class)
+                    ->registrar_entrega($wamid, self::STATUS_EVENTS[$event_type], $payload);
+            }
             $this->handle_outbound_status_event((string) $event_type, $payload);
             return response()->json(['ok' => true], 200);
         }

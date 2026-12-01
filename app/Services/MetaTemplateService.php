@@ -74,7 +74,18 @@ class MetaTemplateService
      */
     public function crear(array $plantilla): array
     {
-        $credenciales = $this->credenciales();
+        return $this->crear_con_credenciales($plantilla, $this->credenciales());
+    }
+
+    /** Crea la plantilla en la WABA del número dado, sin usar las credenciales del principal. */
+    public function crear_en_canal(array $plantilla, WhatsappConfig $canal): array
+    {
+        return $this->crear_con_credenciales($plantilla, $this->credenciales($canal));
+    }
+
+    /** Ejecuta el mismo contrato de creación para las dos WABA. */
+    private function crear_con_credenciales(array $plantilla, array $credenciales): array
+    {
         if ($credenciales['ok'] !== true) {
             return $credenciales;
         }
@@ -122,9 +133,9 @@ class MetaTemplateService
      * @return array{ok: bool, motivo: string|null, mensaje: string|null, http: int|null, datos: array}
      *                `datos` es la lista de plantillas (array de arrays), no la respuesta cruda.
      */
-    public function listar(array $filtros = []): array
+    public function listar(array $filtros = [], ?WhatsappConfig $canal = null): array
     {
-        $credenciales = $this->credenciales();
+        $credenciales = $this->credenciales($canal);
         if ($credenciales['ok'] !== true) {
             return $credenciales;
         }
@@ -343,9 +354,9 @@ class MetaTemplateService
      *
      * @return array{ok: bool, motivo: string|null, mensaje: string|null, http: int|null, datos: array, api_key?: string, waba_id?: string}
      */
-    public function credenciales(): array
+    public function credenciales(?WhatsappConfig $canal = null): array
     {
-        $config = WhatsappConfig::getActive();
+        $config = $canal ?? WhatsappConfig::getActive();
 
         $api_key = $config !== null ? trim((string) $config->kapso_api_key) : '';
         if ($config === null || $api_key === '') {

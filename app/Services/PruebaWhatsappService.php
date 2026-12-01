@@ -14,6 +14,7 @@ use App\Models\Lead;
 use App\Models\PruebaWhatsappEnvio;
 use App\Models\SupportMessage;
 use App\Models\SupportTicket;
+use App\Models\WhatsappConfig;
 use App\Services\ImplementationFollowups\DiasHabiles;
 use App\Services\ImplementationFollowups\LecturaDelSeguimientoService;
 use Carbon\Carbon;
@@ -64,6 +65,9 @@ class PruebaWhatsappService
      * sistema del negocio cuando el WhatsApp no pudo salir. Ver {@see self::asegurar_bienvenida_en_el_sistema()}.
      */
     const MARCA_BIENVENIDA_SISTEMA = 'prueba_bienvenida_sistema';
+
+    /** Permite que el ERP ubique la bienvenida en el mismo hilo aunque el ticket tuviera otro nombre. */
+    const MARCA_PRIMER_RECORRIDO = 'prueba_primer_recorrido';
 
     /** Dentro del alcance de las novedades: cuántas veces sale, como mucho, el WhatsApp de un mismo paso. */
     const TOPE_POR_PASO = 1;
@@ -220,13 +224,53 @@ class PruebaWhatsappService
         }
 
         try {
-            $resultado = $this->bienvenida_por_whatsapp($client, $lead);
+            $primer_recorrido = Prueba\PrimerRecorridoWhatsappService::habilitado_para($client);
+            $resultado = $primer_recorrido
+                ? $this->bienvenida_del_primer_recorrido($client, $lead)
+                : $this->bienvenida_por_whatsapp($client, $lead);
             $this->asegurar_bienvenida_en_el_sistema($client, $lead, $resultado);
 
             return $resultado;
         } finally {
             $reserva->release();
         }
+    }
+
+    /** Envía primero el saludo de Martín y espera la entrega antes de presentar al asistente. */
+    protected function bienvenida_del_primer_recorrido(Client $client, ?Lead $lead): array
+    {
+        $plantilla = PruebaPlantillasService::BIENVENIDA_PRIMER_RECORRIDO;
+        $previo = PruebaWhatsappEnvio::query()->where('client_id', $client->id)
+            ->where('plantilla', $plantilla)->latest('id')->first();
+        if ($previo !== null && $previo->estado !== PruebaWhatsappEnvio::ESTADO_EN_COLA) {
+            $resultado = $previo->estado === PruebaWhatsappEnvio::ESTADO_ENVIADO
+                ? ['estado' => 'ya_enviada', 'detalle' => null]
+                : ['estado' => 'fallido', 'detalle' => $previo->detalle];
+        } else {
+            $resultado = $this->enviar_plantilla_por_ticket($client, $lead, $plantilla, null, true);
+        }
+
+        if (! in_array($resultado['estado'], ['enviado', 'ya_enviada'], true) || $lead === null) {
+            return $resultado;
+        }
+
+        $instancia = Prueba\PruebaAsistenteService::instancia_vigente($client);
+        if ($instancia !== null && ! Prueba\PruebaEnsayoSinWhatsappService::es_ensayo($client)) {
+            $estado_entrega = $previo === null || $previo->support_message_id === null ? null
+                : SupportMessage::query()->whereKey($previo->support_message_id)->value('whatsapp_delivery_status');
+            try {
+                app(Prueba\PrimerRecorridoWhatsappService::class)->presentar(
+                    $this->sender, $client, $lead, $instancia, $this->primer_nombre($client, $lead, ''),
+                    in_array($estado_entrega, ['entregado', 'leido'], true)
+                );
+            } catch (\Throwable $e) {
+                Log::warning('PruebaWhatsapp: no se pudo presentar al asistente del primer recorrido.', [
+                    'client_id' => $client->id, 'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return $resultado;
     }
 
     /**
@@ -325,6 +369,7 @@ class PruebaWhatsappService
     {
         try {
             $estado = isset($resultado['estado']) ? (string) $resultado['estado'] : '';
+            $primer_recorrido = Prueba\PrimerRecorridoWhatsappService::habilitado_para($client);
 
             /* Cliente de ensayo (12/11/2026): la bienvenida ya se dejó en la conversación del sistema por
                `enviar_plantilla_por_ticket()`; esta copia abriría un ticket de WhatsApp, que el ensayo no usa. */
@@ -332,7 +377,7 @@ class PruebaWhatsappService
                 return;
             }
 
-            if ($estado === 'enviado') {
+            if ($estado === 'enviado' || ($primer_recorrido && $estado === 'ya_enviada')) {
                 $copia = $this->bienvenida_del_sistema($client);
                 if ($copia !== null) {
                     $copia->delete();
@@ -341,7 +386,7 @@ class PruebaWhatsappService
                 return;
             }
 
-            if (! in_array($estado, ['en_cola', 'fallido'], true) || ! Prueba\PruebaSettings::novedades_para($client)
+            if (! in_array($estado, ['en_cola', 'fallido'], true) || (! $primer_recorrido && ! Prueba\PruebaSettings::novedades_para($client))
                 || $this->bienvenida_del_sistema($client) !== null) {
                 return;
             }
@@ -370,8 +415,10 @@ class PruebaWhatsappService
 
             $url   = Prueba\PruebaCorreoService::url_del_sistema($client);
             /* E3: la copia para el sistema usa el texto sin carga gratis (v5), con la dirección del sistema. */
-            $texto = PruebaPlantillasService::cuerpo_de(PruebaPlantillasService::BIENVENIDA_V5);
-            if ($url === null) {
+            $texto = $primer_recorrido
+                ? PruebaPlantillasService::cuerpo_de(PruebaPlantillasService::BIENVENIDA_PRIMER_RECORRIDO)
+                : PruebaPlantillasService::cuerpo_de(PruebaPlantillasService::BIENVENIDA_V5);
+            if (! $primer_recorrido && $url === null) {
                 $texto = str_replace(PruebaPlantillasService::COMO_ENTRAR . ' ', '', $texto);
             }
             $texto = strtr($texto, [
@@ -381,7 +428,7 @@ class PruebaWhatsappService
 
             $catalogo = app(Prueba\PruebaVideoCatalogoService::class)->videos();
             $clave    = 'prueba:' . Prueba\PruebaVideoSoporteService::CODIGO_BIENVENIDA;
-            if (isset($catalogo[$clave])) {
+            if (! $primer_recorrido && isset($catalogo[$clave])) {
                 $texto .= "\n\n" . app(Prueba\PruebaVideoSoporteService::class)->texto_del_video($catalogo[$clave]);
             }
 
@@ -395,7 +442,7 @@ class PruebaWhatsappService
                 /* Sin wamid: no salió por WhatsApp. Lo que lo hace visible en el sistema es esta marca. */
                 'synced_to_client_at'    => now(),
                 'is_trial_import_notice' => true,
-                'erp_auto_reply'         => [self::MARCA_BIENVENIDA_SISTEMA => true],
+                'erp_auto_reply'         => [self::MARCA_BIENVENIDA_SISTEMA => true, self::MARCA_PRIMER_RECORRIDO => $primer_recorrido],
             ]);
 
             try {
@@ -1439,18 +1486,41 @@ class PruebaWhatsappService
             }
         }
 
-        $mensaje = DB::transaction(function () use ($ticket, $client, $contacto, $plantilla, $variables, $idioma, $admin, $primer_nombre, $numero_asistente) {
+        // En el saludo nuevo se reserva antes del HTTP para no repetir un envío con estado incierto.
+        $reserva = null;
+        if ($plantilla === PruebaPlantillasService::BIENVENIDA_PRIMER_RECORRIDO) {
+            $principal = WhatsappConfig::canalListo(WhatsappConfig::PROPOSITO_PRINCIPAL);
+            if ($principal === null) {
+                return ['estado' => 'en_cola', 'detalle' => 'Falta el número de WhatsApp de Soporte.'];
+            }
+            $this->sender->para($principal);
+            $reserva = $this->registrar(
+                $client, $lead, $plantilla, $hito, PruebaWhatsappEnvio::ESTADO_ENVIANDO,
+                (int) $ticket->id, null, null, 'Esperando confirmación del proveedor.'
+            );
+        }
+
+        $mensaje = DB::transaction(function () use ($ticket, $client, $contacto, $plantilla, $variables, $idioma, $admin, $primer_nombre, $numero_asistente, $reserva) {
             $actual = SupportTicket::lockForUpdate()->find($ticket->id);
             if ($actual === null || $actual->source !== 'whatsapp') {
                 return null;
             }
-            $wamid = $this->sender->send_template(
-                (string) $contacto['phone'],
-                $plantilla,
-                $variables,
-                $idioma,
-                'Prueba gratuita - ' . $plantilla . ' - cliente #' . $client->id
-            );
+            if ($reserva !== null) {
+                $this->sender->sin_reintentos();
+            }
+            try {
+                $wamid = $this->sender->send_template(
+                    (string) $contacto['phone'],
+                    $plantilla,
+                    $variables,
+                    $idioma,
+                    'Prueba gratuita - ' . $plantilla . ' - cliente #' . $client->id
+                );
+            } finally {
+                if ($reserva !== null) {
+                    $this->sender->sin_reintentos(false);
+                }
+            }
 
             return SupportMessage::create([
                 'support_ticket_id'      => $ticket->id,
@@ -1464,9 +1534,13 @@ class PruebaWhatsappService
                 'delivered_at'           => now(),
                 'whatsapp_message_id'    => $wamid,
                 'remote_delivery_status' => $wamid === null ? 'not_received' : null,
+                'erp_auto_reply'         => $reserva !== null ? [self::MARCA_PRIMER_RECORRIDO => true] : null,
             ]);
         });
         if ($mensaje === null) {
+            if ($reserva !== null) {
+                $reserva->update(['estado' => PruebaWhatsappEnvio::ESTADO_FALLIDO, 'detalle' => 'La conversación continúa en el sistema.']);
+            }
             return ['estado' => 'fallido', 'detalle' => 'La conversación continúa en el sistema.'];
         }
         $wamid = $mensaje->whatsapp_message_id;
@@ -1479,12 +1553,23 @@ class PruebaWhatsappService
 
         if ($wamid === null) {
             $detalle = (string) $this->sender->last_send_error;
-            $this->registrar($client, $lead, $plantilla, $hito, PruebaWhatsappEnvio::ESTADO_FALLIDO, (int) $ticket->id, (int) $mensaje->id, null, $detalle);
+            if ($reserva === null) {
+                $this->registrar($client, $lead, $plantilla, $hito, PruebaWhatsappEnvio::ESTADO_FALLIDO, (int) $ticket->id, (int) $mensaje->id, null, $detalle);
+            } else {
+                $reserva->update(['estado' => PruebaWhatsappEnvio::ESTADO_REVISAR, 'support_message_id' => $mensaje->id, 'detalle' => mb_substr($detalle, 0, 1000)]);
+            }
 
             return ['estado' => 'fallido', 'detalle' => $detalle, 'whatsapp_message_id' => null, 'support_ticket_id' => (int) $ticket->id];
         }
 
-        $this->registrar($client, $lead, $plantilla, $hito, PruebaWhatsappEnvio::ESTADO_ENVIADO, (int) $ticket->id, (int) $mensaje->id, $wamid, null);
+        if ($reserva === null) {
+            $this->registrar($client, $lead, $plantilla, $hito, PruebaWhatsappEnvio::ESTADO_ENVIADO, (int) $ticket->id, (int) $mensaje->id, $wamid, null);
+        } else {
+            $reserva->update([
+                'estado' => PruebaWhatsappEnvio::ESTADO_ENVIADO, 'support_message_id' => $mensaje->id,
+                'whatsapp_message_id' => $wamid, 'enviado_at' => now(), 'detalle' => null,
+            ]);
+        }
 
         /* Si salió la bienvenida completa, también se descarta la bienvenida anterior en cola. */
         PruebaWhatsappEnvio::query()
@@ -1821,7 +1906,9 @@ class PruebaWhatsappService
     {
         $texto = $this->plantillas->cuerpo_renderizado($plantilla, $this->primer_nombre($client, $lead, ''), $numero_asistente);
         if ($hito !== null && strpos($plantilla, PruebaPlantillasService::PASO_PREFIJO) === 0) {
-            $texto = self::paso_con_su_video($texto, $hito);
+            $texto = Prueba\PrimerRecorridoWhatsappService::habilitado_para($client)
+                ? PruebaPlantillasService::sin_promesa_de_video($texto)
+                : self::paso_con_su_video($texto, $hito);
         }
         $envio = app(Prueba\PruebaEnsayoSinWhatsappService::class)->dejar($client, $texto);
 
