@@ -1486,6 +1486,16 @@ return [
                 ['nombre' => 'dry_run', 'obligatorio' => false, 'validacion' => 'nullable|boolean — 🔴 DEFAULT true', 'que_es' => 'Sin dry_run=false explícito no se escribe nada.'],
             ],
         ],
+        /* La cualificación real del lead (misión seguimiento-implementacion-contextual, 1/12/2026). */
+        'GET api/claude/leads/{id}/cualificacion' => [
+            'para_que'     => 'La CUALIFICACIÓN REAL de un lead, con la definición de Lucas del 1/12/2026: CUALIFICADO = negocio o necesidad (rubro o dolor en la ficha del vendedor) + interés explícito (motivo de interés o un estado del pipeline de interés) o acuerdo de retomar (un compromiso vivo de los últimos 30 días o una corrección registrada). Un saludo único NO cualifica (descarte saludo_unico) y un referido sin interés NO cualifica (referido_sin_interes); también sin_negocio y sin_interes. Respuesta {lead_id, cualificado, criterios {negocio_o_necesidad, interes_explicito, acuerdo_de_retomar}, descarte, consultar_antes_de_vender (hay acuerdo de retomar: primero se consulta cómo está o si retoma, no se vende), no_reenviar (hay un compromiso esperando o en revisión, que escribe Lucas, una corrección registrada o un saliente posterior: no se reenvía lo que ya se habló), motivos_de_no_reenviar, acuerdos [{compromiso_id, tipo, status, fecha, resumen, fuente, entrega, correccion}]}. Sólo LEE: no manda nada, no escribe mensajes y NO cambia el estado del lead ni el estado calificado del embudo.',
+            'escribe'      => false,
+            'peligrosidad' => 'lectura',
+            'frenos'       => [],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico', 'que_es' => 'El lead.'],
+            ],
+        ],
         'POST api/claude/lead-compromisos/{id}/cancelar' => [
             'para_que'     => 'Cancela un compromiso de contacto (el lead ya no lo necesita o se arregló por otro lado). Los seguimientos genéricos del lead vuelven a poder correr.',
             'escribe'      => true,

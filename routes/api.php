@@ -678,6 +678,10 @@ Route::middleware('claude.task.key')
             ->whereNumber('id');
         Route::post('lead-compromisos/{id}/cancelar', 'Api\ClaudeLeadsExternosController@compromiso_cancelar_json')
             ->whereNumber('id');
+        /* La CUALIFICACIÓN real del lead (misión seguimiento-implementacion-contextual, 1/12/2026): negocio o necesidad + interés explícito o
+           acuerdo de retomar. Sólo LEE: no manda nada ni cambia el estado del lead. */
+        Route::get('leads/{id}/cualificacion', 'Api\ClaudeLeadCualificacionController@show_json')
+            ->whereNumber('id');
         /* Entrega real de los compromisos (misión entrega-real-compromisos, 1/12/2026): corregir el estado de un compromiso y reintentar un
            envío que Meta no entregó. Los dos con motivo y solicitante obligatorios, auditoría en `correcciones_auditadas` y `dry_run` por
            defecto TRUE. */

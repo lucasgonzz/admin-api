@@ -8,6 +8,7 @@ use App\Models\Implementation;
 use App\Models\ImplementationStage;
 use App\Models\ImplementationStageConfig;
 use App\Models\SupportMessage;
+use App\Services\ClientMemory\DetectorDeDatosDeSalud;
 use App\Services\ImplementationFollowups\SeguimientoException;
 use Illuminate\Support\Facades\DB;
 
@@ -316,6 +317,8 @@ class ImplementationPlanService
             $evidencia = $this->validar_la_evidencia($implementation, $evidencia);
         }
 
+        $this->exigir_que_no_sea_de_salud([(string) $motivo]);
+
         if ($estado === 'no_aplica' && ($motivo === null || $motivo === '')) {
             throw new SeguimientoException(422, 'sin_motivo', 'Un hito que no aplica necesita el motivo. No se hizo nada.');
         }
@@ -378,6 +381,9 @@ class ImplementationPlanService
                 . ') y una ref de hasta ' . self::LARGO_DE_LA_REFERENCIA . ' caracteres. No se hizo nada.', ['tipos_de_evidencia' => self::TIPOS_DE_EVIDENCIA]);
         }
 
+        /* La salud no se guarda: la evidencia queda en la etapa y la lee quien sigue, así que no lleva detalles de salud. */
+        $this->exigir_que_no_sea_de_salud([$ref, $detalle]);
+
         if ($tipo === 'mensaje_entregado') {
             $this->exigir_un_mensaje_entregado($implementation, $ref);
         }
@@ -388,6 +394,26 @@ class ImplementationPlanService
         }
 
         return $limpia;
+    }
+
+    /**
+     * 422 `dato_de_salud` si alguno de los textos cuenta un dato de salud (misión seguimiento-implementacion-contextual, alcance 4).
+     *
+     * @param array<int, string> $textos Los textos que se van a guardar.
+     *
+     * @return void
+     *
+     * @throws SeguimientoException
+     */
+    protected function exigir_que_no_sea_de_salud(array $textos): void
+    {
+        $detector = app(DetectorDeDatosDeSalud::class);
+
+        foreach ($textos as $texto) {
+            if ($detector->detectar($texto)) {
+                throw new SeguimientoException(422, 'dato_de_salud', 'El texto cuenta un dato de salud: no se guardan detalles de salud, anotá sólo lo que importa para el negocio. No se hizo nada.');
+            }
+        }
     }
 
     /**
