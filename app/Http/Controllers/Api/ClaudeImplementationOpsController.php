@@ -33,6 +33,7 @@ use App\Services\ImplementationBroadcastService;
 use App\Services\ImplementationFollowups\ImplementationFollowupService;
 use App\Services\ImplementationFollowups\SeguimientoException;
 use App\Services\ImplementationFormMapper;
+use App\Services\ImplementationPlan\FlujoDesdeLaPruebaService;
 use App\Services\ImplementationPlan\ImplementationPlanService;
 use App\Services\ImplementationSettings;
 use App\Services\ImplementationStartService;
@@ -763,9 +764,9 @@ class ClaudeImplementationOpsController extends Controller
                 'acciones'     => $acciones,
             ];
 
-            // Aditivo: sólo la etapa omitida por el modo acompañamiento trae `omitida_por`.
+            // Aditivo: sólo la etapa omitida (por el modo acompañamiento o por el flujo desde la prueba) trae `omitida_por`.
             if ($implementation->etapa_omitida($numero)) {
-                $fila_de_la_etapa['omitida_por'] = Implementation::MODO_ACOMPANAMIENTO;
+                $fila_de_la_etapa['omitida_por'] = $implementation->omitida_por($numero);
             }
 
             $bloque[] = $fila_de_la_etapa;
@@ -1601,10 +1602,17 @@ class ClaudeImplementationOpsController extends Controller
                 }
 
                 $servicio_de_inicio = app(ImplementationStartService::class);
+                $nueva              = $acompanamiento ? $servicio_de_inicio->start_en_acompanamiento($cliente) : $servicio_de_inicio->start($cliente, true);
+
+                /* Flujo nuevo desde la prueba (1/12/2026): sólo el alta en acompañamiento de un cliente que viene de la prueba y nace después del
+                   corte lleva el marcador; cualquier otro nacimiento queda como siempre. */
+                if ($acompanamiento && app(FlujoDesdeLaPruebaService::class)->marcar_al_nacer($nueva, $cliente)) {
+                    $nueva = $nueva->fresh();
+                }
 
                 return [
                     'client'         => $cliente,
-                    'implementation' => $acompanamiento ? $servicio_de_inicio->start_en_acompanamiento($cliente) : $servicio_de_inicio->start($cliente, true),
+                    'implementation' => $nueva,
                     'promovido'      => $promovido,
                 ];
             });
@@ -2237,8 +2245,14 @@ class ClaudeImplementationOpsController extends Controller
         }
 
         /* Modo acompañamiento: se avisa que la etapa omitida no se pisa y a cuál se pasa. */
-        if ($implementation->es_acompanamiento() && $implementation->etapa_omitida($etapa + 1)) {
+        if ($implementation->es_acompanamiento() && $implementation->omitida_por($etapa + 1) === Implementation::MODO_ACOMPANAMIENTO) {
             $avisos[] = 'Modo acompañamiento: la etapa ' . ($etapa + 1) . ' (instalación y user setup) se omite; se pasa a la etapa '
+                . $implementation->siguiente_etapa_aplicable((int) $etapa) . '.';
+        }
+
+        /* Flujo nuevo desde la prueba (1/12/2026): la etapa 5 «Entrega» ya no existe y las demás se bifurcan por contratación. */
+        if ($implementation->omitida_por($etapa + 1) === 'flujo_desde_la_prueba') {
+            $avisos[] = 'Flujo desde la prueba: la etapa ' . ($etapa + 1) . ' se omite (la 5 «Entrega» ya no existe: el sistema está en manos del dueño desde el registro); se pasa a la etapa '
                 . $implementation->siguiente_etapa_aplicable((int) $etapa) . '.';
         }
 
@@ -4490,6 +4504,15 @@ class ClaudeImplementationOpsController extends Controller
             return $this->error_422(
                 'La implementación ' . (int) $implementation->id . ' no tiene la etapa ' . $etapa . ' cargada. No se mandó nada.',
                 ['motivo' => 'sin_etapa', 'implementation_id' => (int) $implementation->id, 'etapa' => $etapa]
+            );
+        }
+
+        /* 🔴 A quien viene de la prueba no se le manda el formulario (misión seguimiento-implementacion-contextual, 1/12/2026): sus datos ya están
+           en su sistema. Este freno va ANTES de los de ventana, plantilla y Martín, para que el motivo real no quede tapado. */
+        if ($accion === 'form_link' && app(FlujoDesdeLaPruebaService::class)->viene_de_la_prueba($client)) {
+            return $this->error_422(
+                'Este cliente viene de la prueba: los datos ya están en su sistema; no se le manda el formulario. No se mandó nada.',
+                ['motivo' => 'viene_de_la_prueba', 'client_id' => (int) $client->id]
             );
         }
 
