@@ -122,12 +122,17 @@ class PruebaCorreoService
         /* El video de bienvenida y recorrido (04), si está configurado, va en el mismo correo. */
         /* Dentro del alcance de las novedades, el correo explica además los agentes y lleva el video 04. */
         $novedades = PruebaSettings::novedades_para($client);
-        $video     = $novedades ? self::video_del_paso('ingreso') : null;
+        $recorrido = $instancia->primer_recorrido_url;
+        $video     = $recorrido !== null
+            ? ['titulo' => 'ComercioCity: Primer recorrido', 'url' => $recorrido]
+            : ($novedades ? self::video_del_paso('ingreso') : null);
         $parrafos  = [
             'Tu sistema está listo para que lo pruebes con datos de ejemplo.',
             'Tu asistente personal te atiende por WhatsApp en el ' . $asistente['numero'] . '. ' . PruebaAsistenteService::USO,
         ];
-        if ($novedades) {
+        if ($recorrido !== null) {
+            $parrafos[] = 'Para empezar, abrí «Ver el primer recorrido» al entrar en el sistema. En el Centro de recursos tenés más guías y tutoriales.';
+        } elseif ($novedades) {
             $parrafos[] = 'Adentro del sistema, en Agentes, tenés dos ayudas: Soporte, que soy yo, Martín (te contesto y te paso los videos; pedime un recorrido guiado y te lo muestro en tu pantalla), y tu Asistente personal, al que le preguntás por tu negocio.';
         }
         $mail = new ComercioCityMail(new ComercioCityMailPayload([
@@ -253,10 +258,11 @@ class PruebaCorreoService
         }
 
         $paso  = self::PASOS[$hito];
-        $video = self::video_del_paso($hito);
+        $recorrido = PrimerRecorridoWhatsappService::habilitado_para($client);
+        $video = $recorrido ? null : self::video_del_paso($hito);
 
         /* Un paso sin video dice el paso y nada más. */
-        $parrafos = [self::saludo($client, $lead) . ', soy Martín, del equipo de ComercioCity.', $paso['texto']];
+        $parrafos = [self::saludo($client, $lead) . ', soy Martín, del equipo de ComercioCity.', self::texto_del_paso($hito, $recorrido)];
         if ($video !== null) {
             $parrafos[] = self::FRASE_DEL_VIDEO;
         }
@@ -292,6 +298,14 @@ class PruebaCorreoService
         return isset($catalogo[$clave]) ? $catalogo[$clave] : null;
     }
 
+    /** Los nuevos correos conservan la ayuda sobre cada paso sin prometer clips cortos. */
+    private static function texto_del_paso(string $hito, bool $recorrido): string
+    {
+        return $recorrido && $hito === 'importo'
+            ? 'Para probar con tus productos podés subir tu Excel de artículos. Encontrás la guía en el Centro de recursos del sistema.'
+            : self::PASOS[$hito]['texto'];
+    }
+
     /**
      * El correo «tu prueba termina en 2 días» (desde el día 5, una sola vez por cliente).
      *
@@ -305,18 +319,21 @@ class PruebaCorreoService
      */
     public function enviar_por_terminar(Client $client, ?Lead $lead, string $falta, ?string $paso = null): array
     {
+        $recorrido = PrimerRecorridoWhatsappService::habilitado_para($client);
         $parrafos = [
             self::saludo($client, $lead) . ', soy Martín, del equipo de ComercioCity.',
             'Te aviso con tiempo: tu prueba gratuita termina en ' . $falta . '.',
-            'Si te quedó algo por probar, entrá a tu sistema, abrí Agentes y elegí Soporte: ahí te contesto, te paso los videos y, si me pedís un recorrido guiado, te lo muestro en tu pantalla.',
+            $recorrido
+                ? 'Si te quedó algo por probar, entrá a tu sistema y retomá el primer recorrido en Soporte. Si tenés dudas sobre cómo usarlo, escribime por WhatsApp.'
+                : 'Si te quedó algo por probar, entrá a tu sistema, abrí Agentes y elegí Soporte: ahí te contesto, te paso los videos y, si me pedís un recorrido guiado, te lo muestro en tu pantalla.',
             'Y si ya sabés que querés seguir, respondé este correo o escribime por WhatsApp y te cuento cómo. Todo lo que cargaste queda como está.',
         ];
 
         /* Debajo del aviso, el paso que le tocaba hoy (ese día el WhatsApp es solo el aviso), con su video si lo tiene. */
         $video = null;
         if ($paso !== null && isset(self::PASOS[$paso])) {
-            $parrafos[] = 'Mientras tanto, lo próximo para probar: ' . self::PASOS[$paso]['texto'];
-            $video      = self::video_del_paso($paso);
+            $parrafos[] = 'Mientras tanto, lo próximo para probar: ' . self::texto_del_paso($paso, $recorrido);
+            $video      = $recorrido ? null : self::video_del_paso($paso);
             if ($video !== null) {
                 $parrafos[] = self::FRASE_DEL_VIDEO;
             }

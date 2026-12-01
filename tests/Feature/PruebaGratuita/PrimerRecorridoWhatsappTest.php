@@ -2,10 +2,14 @@
 
 namespace Tests\Feature\PruebaGratuita;
 
+use App\Mail\ComercioCityMail;
+use App\Models\AdminSetting;
 use App\Models\PruebaWhatsappEnvio;
 use App\Models\SupportMessage;
 use App\Models\TrialInstance;
 use App\Services\Prueba\PruebaDemoSetupService;
+use App\Services\Prueba\PruebaCorreoService;
+use App\Services\Prueba\PruebaVideoCatalogoService;
 use App\Services\Prueba\PruebaVideoSoporteService;
 use App\Services\PruebaDelClienteService;
 use App\Services\PruebaWhatsappService;
@@ -50,6 +54,7 @@ class PrimerRecorridoWhatsappTest extends BaseDeLaPrueba
 
         $this->assertSame([$principal->phone_number_id, $asistente->phone_number_id], $sender->destinos);
         $this->assertSame([self::SOPORTE, self::ASISTENTE], array_column($sender->plantillas, 'template_name'));
+        $this->assertSame('https://ferreteria-test.comerciocity.com', $sender->plantillas[0]['variables'][1]);
         $this->assertSame(self::URL, $sender->plantillas[1]['variables'][1]);
         $this->assertStringContainsString('Ver el primer recorrido', SupportMessage::where('support_ticket_id', $ticket->id)->latest('id')->value('body'));
         $this->assertDatabaseHas('prueba_whatsapp_envios', ['client_id' => $client->id, 'plantilla' => self::ASISTENTE, 'estado' => PruebaWhatsappEnvio::ESTADO_ENVIADO]);
@@ -68,6 +73,7 @@ class PrimerRecorridoWhatsappTest extends BaseDeLaPrueba
             'nombre' => 'prueba-' . Str::random(8), 'estado' => TrialInstance::ESTADO_ASIGNADA,
             'erp_vps_path' => '/home/prueba/erp', 'ecommerce_vps_path' => '/home/prueba/tienda',
             'client_id' => $client->id, 'lead_id' => $lead->id, 'user_id' => $client->user_id,
+            'alias_slug' => 'ferreteria-test',
             'primer_recorrido_url' => self::URL,
         ]);
     }
@@ -88,6 +94,7 @@ class PrimerRecorridoWhatsappTest extends BaseDeLaPrueba
         $this->assertSame([], $sender->plantillas);
         $copia = SupportMessage::where('support_ticket_id', $ticket->id)->whereNotNull('synced_to_client_at')->sole();
         $this->assertStringContainsString('Ver el primer recorrido', $copia->body);
+        $this->assertStringContainsString('https://ferreteria-test.comerciocity.com', $copia->body);
         $this->assertStringNotContainsString('.mp4', $copia->body);
     }
 
@@ -114,5 +121,21 @@ class PrimerRecorridoWhatsappTest extends BaseDeLaPrueba
         $pruebas = app(PruebaDelClienteService::class);
         $this->assertNull($pruebas->resumen($client, $lead, true)['primer_recorrido']);
         $this->assertSame($progreso, $pruebas->resumen($client, $lead, true)['primer_recorrido']);
+    }
+
+    public function test_el_correo_de_un_paso_no_adjunta_clips_en_el_recorrido_nuevo(): void
+    {
+        Mail::fake();
+        AdminSetting::set(PruebaVideoCatalogoService::key('07'), PruebaVideoCatalogoService::URLS_APROBADAS['07']);
+        $client = $this->cliente_en_prueba();
+        $client->update(['email' => 'recorrido@test.local']);
+        $lead = $this->lead_en_prueba($client);
+        $this->instancia_con_recorrido($client, $lead);
+
+        $resultado = app(PruebaCorreoService::class)->enviar_paso($client, $lead, 'compra');
+        $this->assertSame('enviado', $resultado['estado']);
+        Mail::assertSent(ComercioCityMail::class, function (ComercioCityMail $correo): bool {
+            return $correo->payload->links === [];
+        });
     }
 }

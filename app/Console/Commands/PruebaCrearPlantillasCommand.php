@@ -50,7 +50,7 @@ class PruebaCrearPlantillasCommand extends Command
         $resultados = $plantillas->crear_las_que_faltan($meta, $crear, $primer_recorrido ? PruebaPlantillasService::BIENVENIDA_PRIMER_RECORRIDO : null);
         if ($primer_recorrido) {
             if (! $crear) {
-                $this->line('WhatsApp de Soporte · ' . PruebaPlantillasService::IDIOMA . ' · {{1}} nombre');
+                $this->line('WhatsApp de Soporte · ' . PruebaPlantillasService::IDIOMA . ' · {{1}} nombre, {{2}} dirección de ingreso');
                 $this->line(PruebaPlantillasService::cuerpo_de(PruebaPlantillasService::BIENVENIDA_PRIMER_RECORRIDO));
             }
             $resultados[] = $this->plantilla_del_asistente($plantillas, $meta, $crear);

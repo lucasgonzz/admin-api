@@ -247,10 +247,13 @@ class PruebaWhatsappService
                 ? ['estado' => 'ya_enviada', 'detalle' => null]
                 : ['estado' => 'fallido', 'detalle' => $previo->detalle];
         } else {
-            $resultado = $this->enviar_plantilla_por_ticket($client, $lead, $plantilla, null, true);
+            $url = Prueba\PruebaCorreoService::url_del_sistema($client);
+            $resultado = $url === null
+                ? ['estado' => 'en_cola', 'detalle' => 'La dirección de ingreso todavía no está disponible.']
+                : $this->enviar_plantilla_por_ticket($client, $lead, $plantilla, null, true, $url);
         }
 
-        if (! in_array($resultado['estado'], ['enviado', 'ya_enviada'], true) || $lead === null) {
+        if ($lead === null) {
             return $resultado;
         }
 
@@ -418,7 +421,7 @@ class PruebaWhatsappService
             $texto = $primer_recorrido
                 ? PruebaPlantillasService::cuerpo_de(PruebaPlantillasService::BIENVENIDA_PRIMER_RECORRIDO)
                 : PruebaPlantillasService::cuerpo_de(PruebaPlantillasService::BIENVENIDA_V5);
-            if (! $primer_recorrido && $url === null) {
+            if ($url === null) {
                 $texto = str_replace(PruebaPlantillasService::COMO_ENTRAR . ' ', '', $texto);
             }
             $texto = strtr($texto, [
@@ -1219,13 +1222,16 @@ class PruebaWhatsappService
             return $hoy;
         }
 
+        $primer_recorrido = Prueba\PrimerRecorridoWhatsappService::habilitado_para($client);
         $con_bienvenida = PruebaWhatsappEnvio::query()
             ->where('client_id', (int) $client->id)
             ->whereIn('plantilla', array_merge(PruebaPlantillasService::BIENVENIDAS, [PruebaPlantillasService::ASISTENTE_LISTO]))
             ->where('estado', PruebaWhatsappEnvio::ESTADO_ENVIADO)
             ->exists();
         if (! $con_bienvenida) {
-            $hoy['plantilla']       = $this->plantillas->bienvenida_vigente(false, $client);
+            $hoy['plantilla']       = $primer_recorrido
+                ? PruebaPlantillasService::BIENVENIDA_PRIMER_RECORRIDO
+                : $this->plantillas->bienvenida_vigente(false, $client);
             $hoy['motivo_sin_paso'] = 'Primero sale la bienvenida.';
 
             return $hoy;
@@ -1240,7 +1246,7 @@ class PruebaWhatsappService
             $correos = app(Prueba\PruebaCorreoService::class);
             if (filter_var(trim((string) $client->email), FILTER_VALIDATE_EMAIL) && ! $correos->ya_salio($client, Prueba\PruebaCorreoService::CORREO_DIA_5)) {
                 $hoy['paso_en_el_correo'] = $this->paso_que_tocaba($client, null, $datos, $hitos);
-                if ($hoy['paso_en_el_correo'] !== null && isset(Prueba\PruebaCorreoService::VIDEO_DEL_PASO[$hoy['paso_en_el_correo']])) {
+                if (! $primer_recorrido && $hoy['paso_en_el_correo'] !== null && isset(Prueba\PruebaCorreoService::VIDEO_DEL_PASO[$hoy['paso_en_el_correo']])) {
                     $hoy['video_codigo'] = Prueba\PruebaCorreoService::VIDEO_DEL_PASO[$hoy['paso_en_el_correo']];
                 }
             }
@@ -1271,7 +1277,7 @@ class PruebaWhatsappService
         $hoy['plantilla'] = $eleccion['plantilla'];
         if ($eleccion['paso'] === null) {
             $hoy['motivo_sin_paso'] = $eleccion['detalle'];
-        } elseif ($alcance && isset(Prueba\PruebaCorreoService::VIDEO_DEL_PASO[$eleccion['paso']])) {
+        } elseif (! $primer_recorrido && $alcance && isset(Prueba\PruebaCorreoService::VIDEO_DEL_PASO[$eleccion['paso']])) {
             $hoy['video_codigo'] = Prueba\PruebaCorreoService::VIDEO_DEL_PASO[$eleccion['paso']];
         }
 
@@ -1459,7 +1465,7 @@ class PruebaWhatsappService
         $telefono = trim((string) $client->telefono_personal());
         $contacto = $telefono === '' ? null : $this->directorio->resolve_for_client($client, $telefono);
 
-        if ($contacto === null) {
+        if ($contacto === null || ($plantilla === PruebaPlantillasService::BIENVENIDA_PRIMER_RECORRIDO && $contacto['client_employee_id'] !== null)) {
             $this->registrar($client, $lead, $plantilla, $hito, PruebaWhatsappEnvio::ESTADO_FALLIDO, null, null, null, 'El cliente no tiene un teléfono válido en la ficha.');
 
             return ['estado' => 'sin_contacto', 'detalle' => 'El cliente no tiene un teléfono válido en la ficha.'];

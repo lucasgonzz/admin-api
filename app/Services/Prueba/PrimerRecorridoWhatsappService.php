@@ -65,12 +65,6 @@ class PrimerRecorridoWhatsappService
             return;
         }
 
-        if (! $soporte_entregado) {
-            $this->actualizar_envio($envio, PruebaWhatsappEnvio::ESTADO_EN_COLA, 'Esperando la entrega de la bienvenida de Soporte.');
-
-            return;
-        }
-
         $asistente = app(PruebaAsistenteService::class)->habilitar($client, $lead, $instancia);
         if ($asistente === null) {
             $this->actualizar_envio($envio, PruebaWhatsappEnvio::ESTADO_EN_COLA, 'El WhatsApp del asistente todavía no está listo.');
@@ -80,6 +74,12 @@ class PrimerRecorridoWhatsappService
 
         if ($instancia->correo_bienvenida_at === null && filter_var((string) $client->email, FILTER_VALIDATE_EMAIL)) {
             app(PruebaCorreoService::class)->enviar($client, $instancia, $asistente);
+        }
+
+        if (! $soporte_entregado) {
+            $this->actualizar_envio($envio, PruebaWhatsappEnvio::ESTADO_EN_COLA, 'Esperando la entrega de la bienvenida de Soporte.');
+
+            return;
         }
 
         $canal = WhatsappConfig::canalListo(WhatsappConfig::PROPOSITO_ASISTENTE);

@@ -111,8 +111,9 @@ class PruebaPlantillasService
      */
     const PLANTILLAS = [
         self::BIENVENIDA_PRIMER_RECORRIDO => [
-            'body' => '¡Hola, {{1}}! Soy Martín, de Soporte de ComercioCity. Si necesitás ayuda para usar el sistema, escribime a este número. Dentro del sistema también tenés el Centro de recursos, con guías y tutoriales. Para empezar, cuando ingreses abrí «Ver el primer recorrido».',
+            'body' => '¡Hola, {{1}}! Soy Martín, de Soporte de ComercioCity. ' . self::COMO_ENTRAR . ' Si necesitás ayuda para usar el sistema, escribime a este número. Dentro del sistema también tenés el Centro de recursos, con guías y tutoriales. Para empezar, cuando ingreses abrí «Ver el primer recorrido».',
             'uso'  => 'Prueba gratuita: bienvenida de Martín al recorrido en video.',
+            'ejemplo_2' => 'https://ferreteria-lopez.comerciocity.com',
         ],
         self::BIENVENIDA => [
             'body' => 'Hola {{1}}, soy Martín, del equipo de ComercioCity. Ya tenés tu sistema armado con datos de ejemplo para que lo pruebes tranquilo. Si querés, te cargamos tu información sin costo: mandame por acá el Excel de tus artículos o el catálogo de tu proveedor en PDF y lo dejamos listo en tu sistema. Cualquier duda, escribime por acá.',
