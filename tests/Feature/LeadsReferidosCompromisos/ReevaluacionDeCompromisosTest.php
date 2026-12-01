@@ -174,6 +174,8 @@ class ReevaluacionDeCompromisosTest extends BaseDeReferidosYCompromisos
      * tarea para Juan; un `escribir` con la ventana abierta usa una segunda llamada a la IA para redactar y queda como
      * sugerencia.
      *
+     * Superado por entrega-real-compromisos (1/12/2026): aceptado por la API no es ejecutado; el `escribir` queda `esperando` la confirmación de Meta (punto 1). El `llamar` no cambia.
+     *
      * @return void
      */
     public function test_ejecutar(): void
@@ -193,7 +195,7 @@ class ReevaluacionDeCompromisosTest extends BaseDeReferidosYCompromisos
         ]);
         $this->llegar_la_hora();
 
-        $this->assertSame('ejecutado', $this->compromiso((int) $escribir->id)->status);
+        $this->assertSame('esperando', $this->compromiso((int) $escribir->id)->status);
         $this->assertSame(2, $this->llamadas_a_la_ia(), 'Una para decidir y otra para redactar.');
         $mensajes = $this->mensajes_del_motor($para_escribir);
         $this->assertCount(1, $mensajes);
