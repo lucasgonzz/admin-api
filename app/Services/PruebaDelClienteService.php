@@ -698,6 +698,7 @@ class PruebaDelClienteService
             'bienvenida_enviada'  => $bienvenida !== null,
             'bienvenida_en_cola'  => $bienvenida_en_cola,
             'bienvenida_at'       => $bienvenida !== null && $bienvenida->enviado_at !== null ? $bienvenida->enviado_at->toIso8601String() : null,
+            'omisiones'           => Prueba\GuardaDeContextoDelEmpujeService::omisiones_de((int) $client->id, 10),
             'ultimo_empujon_at'   => $ultimo_empujon !== null && $ultimo_empujon->enviado_at !== null ? $ultimo_empujon->enviado_at->toIso8601String() : null,
             'envios'              => $envios->map(function ($envio) {
                 return [

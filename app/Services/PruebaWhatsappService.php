@@ -471,8 +471,8 @@ class PruebaWhatsappService
             }
 
             try {
-                /* La misma guarda que el empujón: con un seguimiento contextual en curso, o hablando ya con el equipo, no se le manda encima. */
-                if ($this->guarda_del_seguimiento_contextual($client) !== null) {
+                /* La misma guarda que el empujón: con un seguimiento contextual en curso, hablando ya con el equipo o con un acuerdo vigente («Juan llama primero»), no se le manda encima. */
+                if ($this->guarda_del_seguimiento_contextual($client) !== null || app(Prueba\GuardaDeContextoDelEmpujeService::class)->acuerdo_vigente($client) !== null) {
                     continue;
                 }
 
@@ -557,11 +557,15 @@ class PruebaWhatsappService
      */
     public function empujar(Client $client, ?Lead $lead, ?array $datos = null): array
     {
-        /* Sin empujón genérico encima de un seguimiento contextual o de un contacto reciente (misión
-           seguimiento-implementacion-contextual, 1/12/2026): antes de TODO, también del recordatorio de archivos y de la bienvenida. */
-        $guarda = $this->guarda_del_seguimiento_contextual($client);
+        /* Guarda de contexto (misión seguimiento-implementacion-contextual, 1/12/2026): antes de TODO —también del recordatorio de archivos, de la
+           bienvenida y del aviso de que termina— se lee el contexto del negocio: acuerdo vigente («Juan llama primero», «escribe Lucas», pausa),
+           seguimiento contextual, contacto reciente y último contacto humano. Si hay un motivo, se calla y deja la omisión registrada. */
+        $contexto = app(Prueba\GuardaDeContextoDelEmpujeService::class);
+        $guarda   = $contexto->antes_de_escribir($client, $lead);
         if ($guarda !== null) {
-            return $guarda;
+            $contexto->registrar_omision($client, $lead, $guarda);
+
+            return ['estado' => $guarda['estado'], 'detalle' => $guarda['detalle']];
         }
 
         $datos = $datos !== null ? $datos : $this->pruebas->datos($client);
@@ -627,6 +631,11 @@ class PruebaWhatsappService
         $eleccion = $this->elegir_paso($client, $hitos);
 
         if ($eleccion['paso'] === null) {
+            /* Si el empujón se calló por el contexto (acompañamiento activo, paso superado, tope de repetición), queda el motivo asentado. */
+            if (isset($eleccion['omision']) && is_array($eleccion['omision'])) {
+                $contexto->registrar_omision($client, $lead, $eleccion['omision'], isset($eleccion['omision']['paso']) ? $eleccion['omision']['paso'] : null, $eleccion['plantilla']);
+            }
+
             /* Si ningún paso tiene la plantilla aprobada, el primero que tocaba le llega igual por correo (una vez). */
             if ($eleccion['sin_plantilla'] !== null) {
                 $this->correo_del_paso($client, $lead, $eleccion['sin_plantilla']);
@@ -653,7 +662,8 @@ class PruebaWhatsappService
      *  - el cliente tiene un seguimiento contextual (`ImplementationFollowup` activo, pausado o frenado: lo lleva Martín), o
      *  - tiene una implementación en curso (o pausada) y, en los últimos 2 días hábiles, el equipo le escribió (soporte o implementación,
      *    sin contar los mensajes del propio empujón) o el cliente escribió.
-     * No escribe nada: ni envía, ni deja filas.
+     * No escribe nada: ni envía, ni deja filas. Desde la guarda de contexto (1/12/2026) la regla vive en
+     * {@see Prueba\GuardaDeContextoDelEmpujeService::seguimiento_o_contacto_reciente()}; acá queda para la bienvenida y el aviso del día 5.
      *
      * @param Client $client El cliente en prueba.
      *
@@ -661,30 +671,9 @@ class PruebaWhatsappService
      */
     protected function guarda_del_seguimiento_contextual(Client $client): ?array
     {
-        $con_seguimiento = ImplementationFollowup::query()
-            ->where('client_id', (int) $client->id)
-            ->where('status', '!=', ImplementationFollowup::STATUS_TERMINADO)
-            ->exists();
+        $guarda = app(Prueba\GuardaDeContextoDelEmpujeService::class)->seguimiento_o_contacto_reciente($client);
 
-        if ($con_seguimiento) {
-            return ['estado' => 'seguimiento_contextual', 'detalle' => 'El cliente tiene un seguimiento de implementación en curso: lo lleva Martín y no se le manda el empujón genérico.'];
-        }
-
-        $con_implementacion = Implementation::query()->where('client_id', (int) $client->id)->whereIn('status', ['in_progress', 'paused'])->exists();
-        if (! $con_implementacion) {
-            return null;
-        }
-
-        $lectura = app(LecturaDelSeguimientoService::class);
-        $ahora   = AppTime::now();
-
-        foreach ([$lectura->ultimo_contacto_del_equipo((int) $client->id, true), $lectura->ultimo_contacto_del_cliente((int) $client->id)] as $contacto) {
-            if ($contacto !== null && DiasHabiles::sumar($contacto['at'], self::DIAS_HABILES_DE_CONTACTO_RECIENTE)->greaterThan($ahora)) {
-                return ['estado' => 'contacto_reciente', 'detalle' => 'Hubo contacto con el cliente por la implementación en los últimos ' . self::DIAS_HABILES_DE_CONTACTO_RECIENTE . ' días hábiles: no se le manda el empujón genérico.'];
-            }
-        }
-
-        return null;
+        return $guarda === null ? null : ['estado' => $guarda['estado'], 'detalle' => $guarda['detalle']];
     }
 
     /** Días calendario desde el pago de la mitad en los que se recuerdan los archivos de la implementación (E2). */
@@ -798,7 +787,12 @@ class PruebaWhatsappService
      * @param Client               $client
      * @param array<string, mixed> $hitos  Lo que devuelve `PruebaDelClienteService::hitos()` para este cliente.
      *
-     * @return array{paso: string|null, plantilla: string|null, estado: string, detalle: string|null, sin_plantilla: string|null}
+     * Misión seguimiento-implementacion-contextual (1/12/2026): cada candidato pasa por la guarda de contexto
+     * ({@see Prueba\GuardaDeContextoDelEmpujeService::paso_permitido()}): con una implementación en curso no sale ninguno, un paso que el
+     * estado real ya superó se saltea (se avanza al siguiente, o se calla) y el mismo paso con dos intentos sin respuesta no sale una
+     * tercera vez. Cuando termina en silencio por eso, el resultado trae `omision` para que el empujón la asiente.
+     *
+     * @return array{paso: string|null, plantilla: string|null, estado: string, detalle: string|null, sin_plantilla: string|null, omision?: array}
      *   `sin_plantilla` = dentro del alcance, el primer paso pendiente que se salteó por no tener plantilla aprobada,
      *   cuando al final no quedó ninguno para mandar.
      */
@@ -807,15 +801,26 @@ class PruebaWhatsappService
         $orden  = $this->pruebas->orden_del_recorrido($client);
         $omitir = isset($hitos['sin_soporte']) ? $hitos['sin_soporte'] : [];
 
+        /* La guarda de contexto de cada paso (acompañamiento activo, hito superado, tope de repetición). */
+        $contexto = app(Prueba\GuardaDeContextoDelEmpujeService::class);
+
         /* Misión entrega-real-compromisos (etapa B): un hito que la API aceptó pero Meta no entregó queda en `revisar`. Mientras
            siga ahí no sale ESE hito ni ningún otro: con la cuenta caída cada empujón nuevo fallaría igual (cadena de mensajes) y
            repetir el mismo en cada corrida sería un bucle. Se destraba sólo con una persona (carril de corrección). */
-        $en_revision = PruebaWhatsappEnvio::query()
+        /* Misión seguimiento-implementacion-contextual: un hito en `revisar` que YA llegó al tope de repetición (dos intentos sin respuesta del
+           dueño, contando la fila en revisión) deja de trabar a los demás: queda topeado y el empujón sigue con el próximo paso. */
+        $en_revision = null;
+        foreach (PruebaWhatsappEnvio::query()
             ->where('client_id', (int) $client->id)
             ->where('plantilla', 'like', PruebaPlantillasService::PASO_PREFIJO . '%')
             ->where('estado', PruebaWhatsappEnvio::ESTADO_REVISAR)
             ->orderByDesc('id')
-            ->first();
+            ->get() as $fila_en_revision) {
+            if (count($contexto->intentos_sin_respuesta($client, (string) $fila_en_revision->hito)) < Prueba\GuardaDeContextoDelEmpujeService::INTENTOS_QUE_TOPEAN_UN_PASO) {
+                $en_revision = $fila_en_revision;
+                break;
+            }
+        }
         if ($en_revision !== null) {
             return ['paso' => null, 'plantilla' => null, 'estado' => 'hito_en_revision',
                 'detalle' => 'El empujón del hito ' . (string) $en_revision->hito . ' no llegó (' . (trim((string) $en_revision->detalle) !== '' ? trim((string) $en_revision->detalle) : 'Meta no lo entregó') . '): se revisa a mano.',
@@ -823,9 +828,36 @@ class PruebaWhatsappService
         }
 
         if (! Prueba\PruebaSettings::novedades_para($client)) {
-            $proximo = PruebaDelClienteService::proximo_hito_faltante($hitos['hitos'], $omitir, $orden);
+            /* El primer hito que falta y que el contexto deja salir. Los que el contexto saltea (superados por el estado real, topeados por
+               repetición) se anotan para decir por qué se calla si no queda ninguno. */
+            $saltados = [];
+            $proximo  = null;
+            foreach ($orden as $candidato) {
+                if (in_array($candidato, $omitir, true) || in_array($candidato, PruebaDelClienteService::HITOS_SIN_PASO, true)
+                    || (isset($hitos['hitos'][$candidato]) && $hitos['hitos'][$candidato] !== null)) {
+                    continue;
+                }
+
+                $guarda = $contexto->paso_permitido($client, $hitos, $candidato);
+                if ($guarda === null) {
+                    $proximo = $candidato;
+                    break;
+                }
+
+                /* Con un acompañamiento activo no sale ningún paso: se calla en el primero que tocaba. Y si no entró nunca (`ingreso` con dos
+                   intentos sin respuesta) tampoco se le pide nada más: seguir con otro paso no tendría sentido (misma regla que `tope_de_ingreso`). */
+                if ($guarda['motivo'] === \App\Models\PruebaEmpujeOmitido::MOTIVO_ACOMPANAMIENTO_ACTIVO
+                    || ($candidato === 'ingreso' && $guarda['motivo'] === \App\Models\PruebaEmpujeOmitido::MOTIVO_TOPE_DE_REPETICION)) {
+                    return $this->silencio_por_contexto($guarda, $candidato);
+                }
+
+                $saltados[] = ['paso' => $candidato, 'guarda' => $guarda];
+            }
+
             if ($proximo === null) {
-                return ['paso' => null, 'plantilla' => null, 'estado' => 'sin_hito_faltante', 'detalle' => 'Pasó por todos los hitos.', 'sin_plantilla' => null];
+                return $saltados === []
+                    ? ['paso' => null, 'plantilla' => null, 'estado' => 'sin_hito_faltante', 'detalle' => 'Pasó por todos los hitos.', 'sin_plantilla' => null]
+                    : $this->silencio_por_pasos_saltados($saltados);
             }
 
             /* E3: «importó» va siempre con la v2 (la vieja prometía cargar sin costo y está retirada). */
@@ -852,6 +884,7 @@ class PruebaWhatsappService
 
         $sin_plantilla = null;
         $plantilla_que_falta = null;
+        $saltados = [];
 
         foreach ($orden as $hito) {
             /* Los hitos de seguimiento (`agente_trabajo`) no tienen plantilla ni correo: el empujón nunca los pide. */
@@ -861,6 +894,20 @@ class PruebaWhatsappService
 
             if (in_array($hito, $omitir, true) || (isset($hitos['hitos'][$hito]) && $hitos['hitos'][$hito] !== null)) {
                 continue;
+            }
+
+            /* El contexto (misión seguimiento-implementacion-contextual): acompañamiento activo, paso superado por el estado real o tope. */
+            $guarda = $contexto->paso_permitido($client, $hitos, $hito);
+            if ($guarda !== null) {
+                if ($guarda['motivo'] === \App\Models\PruebaEmpujeOmitido::MOTIVO_ACOMPANAMIENTO_ACTIVO) {
+                    return $this->silencio_por_contexto($guarda, $hito);
+                }
+
+                /* `ingreso` topeado lo resuelve más abajo su propia regla (`tope_de_ingreso`, que frena TODO el recorrido). */
+                if (! ($hito === 'ingreso' && $guarda['motivo'] === \App\Models\PruebaEmpujeOmitido::MOTIVO_TOPE_DE_REPETICION)) {
+                    $saltados[] = ['paso' => $hito, 'guarda' => $guarda];
+                    continue;
+                }
             }
 
             if ((isset($veces[$hito]) ? (int) $veces[$hito] : 0) >= ($hito === 'ingreso' ? self::TOPE_DE_INGRESO : self::TOPE_POR_PASO)) {
@@ -889,7 +936,59 @@ class PruebaWhatsappService
                 'detalle' => 'Ningún paso pendiente tiene su plantilla aprobada (falta ' . $plantilla_que_falta . ').', 'sin_plantilla' => $sin_plantilla];
         }
 
+        if ($saltados !== []) {
+            return $this->silencio_por_pasos_saltados($saltados);
+        }
+
         return ['paso' => null, 'plantilla' => null, 'estado' => 'sin_hito_faltante', 'detalle' => 'No queda ningún paso sin mandar: ya cumplió o ya se le nombró todo.', 'sin_plantilla' => null];
+    }
+
+    /**
+     * El resultado de `elegir_paso()` cuando el contexto lo calla en seco (acompañamiento activo): sin paso, con la omisión para asentar.
+     *
+     * @param array<string, mixed> $guarda La guarda que aplicó (`paso_permitido()`).
+     * @param string               $paso   El paso candidato que tocaba.
+     *
+     * @return array<string, mixed>
+     */
+    protected function silencio_por_contexto(array $guarda, string $paso): array
+    {
+        $guarda['paso'] = $paso;
+
+        return ['paso' => null, 'plantilla' => null, 'estado' => $guarda['estado'], 'detalle' => $guarda['detalle'], 'sin_plantilla' => null, 'omision' => $guarda];
+    }
+
+    /**
+     * El resultado de `elegir_paso()` cuando todos los pasos que faltaban quedaron saltados por el contexto: si alguno quedó topeado por
+     * repetición el estado es `tope_de_repeticion`; si sólo estaban superados por el estado real, `sin_hito_faltante` («se calla»).
+     * Se asienta una sola omisión: la del tope si la hay, si no la del primer paso superado.
+     *
+     * @param array<int, array{paso: string, guarda: array<string, mixed>}> $saltados Los pasos saltados, en el orden del recorrido.
+     *
+     * @return array<string, mixed>
+     */
+    protected function silencio_por_pasos_saltados(array $saltados): array
+    {
+        $elegido = $saltados[0];
+        foreach ($saltados as $saltado) {
+            if ($saltado['guarda']['motivo'] === \App\Models\PruebaEmpujeOmitido::MOTIVO_TOPE_DE_REPETICION) {
+                $elegido = $saltado;
+                break;
+            }
+        }
+
+        $omision         = $elegido['guarda'];
+        $omision['paso'] = $elegido['paso'];
+        $topeado         = $omision['motivo'] === \App\Models\PruebaEmpujeOmitido::MOTIVO_TOPE_DE_REPETICION;
+
+        return [
+            'paso'          => null,
+            'plantilla'     => null,
+            'estado'        => $topeado ? 'tope_de_repeticion' : 'sin_hito_faltante',
+            'detalle'       => $omision['detalle'],
+            'sin_plantilla' => null,
+            'omision'       => $omision,
+        ];
     }
 
     /**

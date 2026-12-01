@@ -98,8 +98,8 @@ class LecturaDelSeguimientoService
      *
      * @param int  $client_id                 El cliente.
      * @param bool $sin_empujes_de_la_prueba  true = no cuenta lo que mandó `prueba:empujar` (sus mensajes de soporte salen
-     *                                        referenciados en `prueba_whatsapp_envios.support_message_id`): el empujón no se frena
-     *                                        a sí mismo.
+     *                                        referenciados en `prueba_whatsapp_envios.support_message_id`) ni los avisos automáticos
+     *                                        de la prueba (`is_trial_import_notice`): el empujón no se frena a sí mismo.
      *
      * @return array{at: Carbon, canal: string, entrega: string|null}|null
      */
@@ -123,6 +123,12 @@ class LecturaDelSeguimientoService
         if ($sin_empujes_de_la_prueba) {
             $consulta->whereNotIn('support_messages.id', PruebaWhatsappEnvio::query()
                 ->where('client_id', (int) $client_id)->whereNotNull('support_message_id')->select('support_message_id'));
+
+            /* Los avisos automáticos de la prueba (`is_trial_import_notice`: bienvenida, pasos, videos, respaldo) los manda el sistema, no una
+               persona: tampoco son contacto humano, aunque su fila de `prueba_whatsapp_envios` ya no esté. */
+            $consulta->where(function ($persona) {
+                $persona->whereNull('support_messages.is_trial_import_notice')->orWhere('support_messages.is_trial_import_notice', false);
+            });
         }
 
         $de_soporte = $consulta->orderByDesc('support_messages.created_at')->orderByDesc('support_messages.id')
@@ -286,7 +292,7 @@ class LecturaDelSeguimientoService
      *
      * @return array<int, ClientSupportMemoryEntry>
      */
-    protected function entradas_de_acuerdo(Client $client): array
+    public function entradas_de_acuerdo(Client $client): array
     {
         $hoy = Carbon::now(DiasHabiles::ZONA_HORARIA)->format('Y-m-d');
 
