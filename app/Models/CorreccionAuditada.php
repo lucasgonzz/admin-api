@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Model;
  * {@see \App\Services\LeadCompromisoCorreccionService}; el modelo sólo guarda los datos.
  *
  * @property int                 $id
- * @property string              $objeto       `lead_compromiso` o `prueba_envio`.
+ * @property string              $objeto       `lead_compromiso`, `prueba_envio` o `support_message`.
  * @property int                 $objeto_id
  * @property string              $accion       `corregir` o `reintentar`.
  * @property string|null         $antes        JSON del estado anterior.
@@ -27,6 +27,9 @@ class CorreccionAuditada extends Model
 
     /** Objeto: una fila de hito de la prueba gratuita (`prueba_whatsapp_envios`). */
     const OBJETO_PRUEBA_ENVIO = 'prueba_envio';
+
+    /** Objeto: un mensaje saliente del hilo de soporte (`support_messages`) cuya entrega real no coincide con lo que quedó guardado. */
+    const OBJETO_SUPPORT_MESSAGE = 'support_message';
 
     /** Acción: se corrigió el estado. */
     const ACCION_CORREGIR = 'corregir';

@@ -1813,13 +1813,15 @@ return [
          --------------------------------------------------------------- */
         'support_message' => [
             'tabla'           => 'support_messages',
-            'descripcion'     => 'Mensajes de un ticket de soporte: quién lo mandó, de qué tipo es y en qué estado de entrega quedó. El cuerpo viaja sólo con include=cuerpo.',
+            'descripcion'     => 'Mensajes de un ticket de soporte: quién lo mandó, de qué tipo es y en qué estado de entrega quedó. El cuerpo viaja sólo con include=cuerpo. 🔴 ACEPTADO NO ES ENTREGADO: `delivered_at` es la hora en que la API aceptó/sincronizó el mensaje, NO una entrega de WhatsApp. La entrega REAL es `whatsapp_delivery_status` (entregado | leido | fallido) con `whatsapp_delivered_at` y `whatsapp_seen_at`; sin eso (nulo) sólo se sabe que Meta lo aceptó. Un mensaje puede tener `delivered_at` y estar `fallido`.',
             'columnas'        => [
                 'id', 'uuid', 'support_ticket_id',
                 'sender_type', 'sender_admin_id', 'sender_admin_uuid', 'kind',
                 'is_ai_suggestion_draft', 'ai_auto_send_at', 'ai_generated_at',
                 'delivered_at', 'read_at', 'synced_to_client_at',
                 'remote_delivery_status', 'whatsapp_message_id', 'whatsapp_send_error',
+                /* Entrega REAL de WhatsApp (webhook de Kapso). `delivered_at` NO es esto: es «aceptado/sincronizado». */
+                'whatsapp_delivery_status', 'whatsapp_delivered_at', 'whatsapp_seen_at',
                 'created_at', 'updated_at',
             ],
             'columnas_opt_in' => [
@@ -1855,8 +1857,12 @@ return [
                 'kind'                   => ['columna' => 'kind',                   'tipo' => 'texto_exacto'],
                 'is_ai_suggestion_draft' => ['columna' => 'is_ai_suggestion_draft', 'tipo' => 'booleano'],
                 'sin_leer'               => ['columna' => 'read_at',                'tipo' => 'nulo'],
+                /* ⚠️ `sin_entregar` mira `delivered_at` = «sin ACEPTAR/sincronizar», no «sin entrega de WhatsApp». Para la entrega real, `sin_entrega_real`. */
                 'sin_entregar'           => ['columna' => 'delivered_at',           'tipo' => 'nulo'],
                 'sin_sincronizar'        => ['columna' => 'synced_to_client_at',    'tipo' => 'nulo'],
+                /* Entrega real (aceptado no es entregado): el estado que informó Meta por el webhook y «sin entrega real» = nunca llegó un `delivered`. */
+                'whatsapp_delivery_status' => ['columna' => 'whatsapp_delivery_status', 'tipo' => 'en', 'valores' => ['entregado', 'leido', 'fallido']],
+                'sin_entrega_real'       => ['columna' => 'whatsapp_delivered_at',  'tipo' => 'nulo'],
                 'sin_escribir_el_agente' => ['columna' => 'ai_generated_at',        'tipo' => 'nulo'],
                 /* 🔴 Enumeración de UN solo valor, y no es un error: 'not_received' es la ÚNICA marca
                    que el código escribe en esta columna (verificado el 3/9/2026 sobre los diez puntos

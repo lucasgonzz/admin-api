@@ -688,6 +688,10 @@ Route::middleware('claude.task.key')
         /* Etapa B: corregir la fila de un hito de la prueba gratuita que Meta no entregó (revisar | fallido | enviado). Mismos frenos. */
         Route::post('prueba-envios/{id}/corregir', 'Api\ClaudeCorreccionesDeEntregaController@corregir_prueba_envio_json')
             ->whereNumber('id');
+        /* Ronda 3: corregir la entrega REAL de un mensaje de soporte histórico (aceptado por la API, pero Meta informó `failed`). Sin SQL, con
+           motivo, solicitante, auditoría y `dry_run` por defecto TRUE. No envía nada. */
+        Route::post('support-messages/{id}/corregir-entrega', 'Api\ClaudeCorreccionesDeEntregaController@corregir_entrega_de_soporte_json')
+            ->whereNumber('id');
         Route::post('leads/status-batch', 'Api\ClaudeLeadsPipelineController@update_status_batch_json');
         Route::post('leads/{id}/status', 'Api\ClaudeLeadsPipelineController@update_status_json');
 
