@@ -4,6 +4,7 @@ namespace App\Services\Prueba;
 
 use App\Helpers\AppTime;
 use App\Helpers\WhatsappNormalizer;
+use App\Models\AdminTask;
 use App\Models\Client;
 use App\Models\ClientSupportMemoryEntry;
 use App\Models\Implementation;
@@ -18,6 +19,7 @@ use App\Models\WhatsappPersonalMessage;
 use App\Services\ImplementationFollowups\DiasHabiles;
 use App\Services\ImplementationFollowups\LecturaDelSeguimientoService;
 use App\Services\LeadCompromisoService;
+use App\Services\LeadTareaVendedorService;
 use App\Services\PruebaDelClienteService;
 use App\Services\PruebaPlantillasService;
 use Carbon\Carbon;
@@ -53,6 +55,9 @@ class GuardaDeContextoDelEmpujeService
 
     /** Cuántos intentos aceptados del mismo paso, sin respuesta del dueño, topean al paso. */
     const INTENTOS_QUE_TOPEAN_UN_PASO = 2;
+
+    /** Días de gracia tras la fecha pactada de la llamada de Juan: pasados, la llamada se da por vencida y deja de frenar el empujón. */
+    const GRACIA_DE_LA_LLAMADA_DIAS = 2;
 
     /** Estados de un compromiso del lead que mandan sobre lo que se le escribe (con el motor de compromisos prendido o no). */
     const COMPROMISOS_QUE_BLOQUEAN = [
@@ -188,6 +193,17 @@ class GuardaDeContextoDelEmpujeService
             }
         }
 
+        /* (a2) Tarea de LLAMADA pendiente de Juan. Cuando el compromiso `llamar` se ejecuta pasa a `ejecutado` y el acuerdo queda vivo en
+           la tarea de Juan (`admin_tasks`); sin esto el empujón volvía a escribir mientras Juan todavía tenía que llamar. */
+        if ($lead !== null) {
+            $tarea = $this->tarea_de_llamada_pendiente($lead);
+            if ($tarea !== null) {
+                return $this->guarda(PruebaEmpujeOmitido::MOTIVO_ACUERDO_VIGENTE, 'juan_llama_primero',
+                    'Juan tiene una llamada pendiente con el lead (tarea abierta): ' . mb_substr((string) $tarea->title, 0, 160),
+                    ['admin_task_id' => (int) $tarea->id]);
+            }
+        }
+
         /* (b) Entrada vigente de la ficha (compromiso o decisión) que dice que no se le escriba todavía. */
         foreach ($this->lectura->entradas_de_acuerdo($client) as $entrada) {
             $submotivo = $this->submotivo_de_la_ficha((string) $entrada->texto);
@@ -209,6 +225,63 @@ class GuardaDeContextoDelEmpujeService
             return $this->guarda(PruebaEmpujeOmitido::MOTIVO_ACUERDO_VIGENTE, 'pausa',
                 'El seguimiento del cliente está pausado hasta el ' . $pausado->paused_until->format('Y-m-d') . '.',
                 ['seguimiento_id' => (int) $pausado->id]);
+        }
+
+        return null;
+    }
+
+    /**
+     * La tarea de LLAMADA pendiente de Juan para el lead, o null. Es la que Juan ve en su lista y la que el compromiso `llamar` deja al
+     * ejecutarse. Cuenta una tarea ABIERTA (`is_done = false`) DEL LEAD que sea:
+     *  - la enlazada por un compromiso `llamar` (`lead_compromisos.admin_task_id`), o
+     *  - la tarea del embudo de Juan con la línea «Llamada pactada: …» (la que fija el compromiso `llamar` sobre una tarea ya abierta).
+     * No cuenta (sale a empujar de nuevo): la tarea cumplida; la de un compromiso `cumplido`, `cancelado` o `reemplazado`; ni la llamada
+     * VENCIDA, es decir con la fecha pactada pasada hace más de {@see self::GRACIA_DE_LA_LLAMADA_DIAS} días sin que nadie la haga. Una
+     * tarea de otro lead o una del embudo sin llamada pactada (p. ej. «creó su prueba») no frena nada.
+     *
+     * @param Lead $lead El lead del cliente.
+     *
+     * @return AdminTask|null
+     */
+    protected function tarea_de_llamada_pendiente(Lead $lead): ?AdminTask
+    {
+        /* Compromisos `llamar` del lead que ya dejaron su tarea: id de tarea => compromiso. */
+        $compromisos = LeadCompromiso::query()
+            ->where('lead_id', (int) $lead->id)
+            ->where('accion', LeadCompromiso::ACCION_LLAMAR)
+            ->whereNotNull('admin_task_id')
+            ->orderBy('id')
+            ->get()
+            ->keyBy('admin_task_id');
+
+        /* La tarea del embudo de Juan abierta, si trae la llamada pactada. */
+        $del_embudo = LeadTareaVendedorService::tarea_abierta_de_juan($lead);
+        $candidatas = AdminTask::query()
+            ->where('lead_id', (int) $lead->id)
+            ->where('is_done', false)
+            ->whereIn('id', array_merge([0], $compromisos->keys()->all(), $del_embudo !== null ? [(int) $del_embudo->id] : []))
+            ->orderBy('id')
+            ->get();
+
+        $hoy = Carbon::now(DiasHabiles::ZONA_HORARIA);
+        foreach ($candidatas as $tarea) {
+            $compromiso = $compromisos->get($tarea->id);
+
+            /* Sin compromiso enlazado, sólo vale la tarea del embudo con la llamada pactada. */
+            if ($compromiso === null && strpos("\n" . (string) $tarea->content, "\n" . LeadTareaVendedorService::MARCA_LLAMADA_PACTADA) === false) {
+                continue;
+            }
+
+            if ($compromiso !== null) {
+                if (in_array((string) $compromiso->status, [LeadCompromiso::STATUS_CUMPLIDO, LeadCompromiso::STATUS_CANCELADO, LeadCompromiso::STATUS_REEMPLAZADO], true)) {
+                    continue;
+                }
+                if ($compromiso->vence_at !== null && Carbon::parse($compromiso->vence_at)->addDays(self::GRACIA_DE_LA_LLAMADA_DIAS)->lessThan($hoy)) {
+                    continue;
+                }
+            }
+
+            return $tarea;
         }
 
         return null;
