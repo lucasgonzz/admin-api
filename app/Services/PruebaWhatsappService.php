@@ -8,10 +8,14 @@ use App\Helpers\WhatsappNormalizer;
 use App\Models\Admin;
 use App\Models\AdminSetting;
 use App\Models\Client;
+use App\Models\Implementation;
+use App\Models\ImplementationFollowup;
 use App\Models\Lead;
 use App\Models\PruebaWhatsappEnvio;
 use App\Models\SupportMessage;
 use App\Models\SupportTicket;
+use App\Services\ImplementationFollowups\DiasHabiles;
+use App\Services\ImplementationFollowups\LecturaDelSeguimientoService;
 use Carbon\Carbon;
 use Database\Seeders\PipelineLeadSeeder;
 use Illuminate\Support\Facades\Cache;
@@ -467,6 +471,11 @@ class PruebaWhatsappService
             }
 
             try {
+                /* La misma guarda que el empujón: con un seguimiento contextual en curso, o hablando ya con el equipo, no se le manda encima. */
+                if ($this->guarda_del_seguimiento_contextual($client) !== null) {
+                    continue;
+                }
+
                 $instancia = Prueba\PruebaAsistenteService::instancia_vigente($client);
                 if ($instancia === null || $instancia->lead_id === null) {
                     continue;
@@ -509,8 +518,12 @@ class PruebaWhatsappService
                 $lead  = $this->pruebas->lead_del_cliente($client);
                 $datos = $this->pruebas->datos($client);
 
-                /* E2: una prueba pausada (se está implementando) no tiene día 5 ni hitos. */
-                $tomas = ! empty($datos['pausada']) ? null : $this->avisar_a_tomas_si_es_el_dia_5($client, $lead, $datos);
+                /* E2: una prueba pausada (se está implementando) no tiene día 5 ni hitos. Con un seguimiento contextual en curso (lo lleva
+                   Martín, el closer ya sabe de este cliente) tampoco se manda el aviso del día 5: no deja ni una fila (1/12/2026). */
+                $con_seguimiento = $this->guarda_del_seguimiento_contextual($client);
+                $tomas = (! empty($datos['pausada']) || ($con_seguimiento !== null && $con_seguimiento['estado'] === 'seguimiento_contextual'))
+                    ? null
+                    : $this->avisar_a_tomas_si_es_el_dia_5($client, $lead, $datos);
                 $paso  = $this->empujar($client, $lead, $datos);
 
                 $resultados[] = [
@@ -544,6 +557,13 @@ class PruebaWhatsappService
      */
     public function empujar(Client $client, ?Lead $lead, ?array $datos = null): array
     {
+        /* Sin empujón genérico encima de un seguimiento contextual o de un contacto reciente (misión
+           seguimiento-implementacion-contextual, 1/12/2026): antes de TODO, también del recordatorio de archivos y de la bienvenida. */
+        $guarda = $this->guarda_del_seguimiento_contextual($client);
+        if ($guarda !== null) {
+            return $guarda;
+        }
+
         $datos = $datos !== null ? $datos : $this->pruebas->datos($client);
 
         /* E2: pausada por la implementación. No se empuja ningún hito: sólo el recordatorio de los archivos (días 1, 3 y 6). */
@@ -622,6 +642,49 @@ class PruebaWhatsappService
         }
 
         return ['estado' => $envio['estado'] === 'enviado' ? 'enviado' : $envio['estado'], 'detalle' => $envio['detalle'] !== null ? $envio['detalle'] : $eleccion['plantilla']];
+    }
+
+    /** Días hábiles sin contacto del equipo ni del cliente por la implementación a partir de los cuales el empujón genérico vuelve a salir. */
+    const DIAS_HABILES_DE_CONTACTO_RECIENTE = 2;
+
+    /**
+     * La guarda del empujón genérico frente a lo que ya está pasando con el cliente (misión `seguimiento-implementacion-contextual`,
+     * 1/12/2026, alcance 2): el empujón de la prueba NO sale si
+     *  - el cliente tiene un seguimiento contextual (`ImplementationFollowup` activo, pausado o frenado: lo lleva Martín), o
+     *  - tiene una implementación en curso (o pausada) y, en los últimos 2 días hábiles, el equipo le escribió (soporte o implementación,
+     *    sin contar los mensajes del propio empujón) o el cliente escribió.
+     * No escribe nada: ni envía, ni deja filas.
+     *
+     * @param Client $client El cliente en prueba.
+     *
+     * @return array{estado: string, detalle: string}|null El resultado del empujón si hay que frenarlo; null si sigue como siempre.
+     */
+    protected function guarda_del_seguimiento_contextual(Client $client): ?array
+    {
+        $con_seguimiento = ImplementationFollowup::query()
+            ->where('client_id', (int) $client->id)
+            ->where('status', '!=', ImplementationFollowup::STATUS_TERMINADO)
+            ->exists();
+
+        if ($con_seguimiento) {
+            return ['estado' => 'seguimiento_contextual', 'detalle' => 'El cliente tiene un seguimiento de implementación en curso: lo lleva Martín y no se le manda el empujón genérico.'];
+        }
+
+        $con_implementacion = Implementation::query()->where('client_id', (int) $client->id)->whereIn('status', ['in_progress', 'paused'])->exists();
+        if (! $con_implementacion) {
+            return null;
+        }
+
+        $lectura = app(LecturaDelSeguimientoService::class);
+        $ahora   = AppTime::now();
+
+        foreach ([$lectura->ultimo_contacto_del_equipo((int) $client->id, true), $lectura->ultimo_contacto_del_cliente((int) $client->id)] as $contacto) {
+            if ($contacto !== null && DiasHabiles::sumar($contacto['at'], self::DIAS_HABILES_DE_CONTACTO_RECIENTE)->greaterThan($ahora)) {
+                return ['estado' => 'contacto_reciente', 'detalle' => 'Hubo contacto con el cliente por la implementación en los últimos ' . self::DIAS_HABILES_DE_CONTACTO_RECIENTE . ' días hábiles: no se le manda el empujón genérico.'];
+            }
+        }
+
+        return null;
     }
 
     /** Días calendario desde el pago de la mitad en los que se recuerdan los archivos de la implementación (E2). */

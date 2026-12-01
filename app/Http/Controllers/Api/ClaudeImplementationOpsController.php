@@ -18,6 +18,7 @@ use App\Models\ClientSshCredential;
 use App\Models\DeploymentLog;
 use App\Models\EnvTemplate;
 use App\Models\Implementation;
+use App\Models\ImplementationFollowup;
 use App\Models\ImplementationMail;
 use App\Models\ImplementationMessage;
 use App\Models\ImplementationStage;
@@ -29,6 +30,7 @@ use App\Services\HostingProvisioningStructure;
 use App\Services\ImplementacionMailService;
 use App\Services\ImplementationActionService;
 use App\Services\ImplementationBroadcastService;
+use App\Services\ImplementationFollowups\ImplementationFollowupService;
 use App\Services\ImplementationFollowups\SeguimientoException;
 use App\Services\ImplementationFormMapper;
 use App\Services\ImplementationPlan\ImplementationPlanService;
@@ -4556,6 +4558,17 @@ class ClaudeImplementationOpsController extends Controller
                 ],
                 'nota'             => $nota,
             ]), 200);
+        }
+
+        /* 🔴 Martín es el ejecutor ÚNICO del seguimiento (misión seguimiento-implementacion-contextual, 1/12/2026). Con el seguimiento del
+           cliente en curso, ninguna otra sesión manda un «seguimiento» por acá: se pisaría con el de Martín o con lo que él ya sabe. El
+           simulacro, las demás acciones y `actions` (que sólo registra lo que ya se hizo) no cambian. */
+        if ($accion === ImplementationFollowupService::ACCION
+            && ImplementationFollowup::where('client_id', (int) $client->id)->where('status', '!=', ImplementationFollowup::STATUS_TERMINADO)->exists()) {
+            return $this->error_422(
+                'El seguimiento de este cliente lo manda Martín: pedíselo por el seguimiento, o registrá tu contacto con POST claude/implementations/{id}/actions. No se mandó nada.',
+                ['motivo' => 'seguimiento_lo_manda_martin', 'client_id' => (int) $client->id]
+            );
         }
 
         /* --- Freno 5: confirmación por nombre. --- */

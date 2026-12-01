@@ -3,6 +3,7 @@
 namespace App\Services\Prueba;
 
 use App\Models\Client;
+use App\Models\Implementation;
 use App\Models\Lead;
 use App\Models\LeadMessage;
 use App\Models\LeadPipelineStatus;
@@ -392,9 +393,13 @@ class PruebaCicloService
         $ahora  = $ahora ?: Carbon::now();
         $limite = $ahora->copy()->subDays(PruebaSettings::dias_gracia_borrado());
 
+        /* 🔴 Borrar la instancia de un cliente con una implementación EN CURSO (o pausada) destruiría el sistema que se le está
+           implementando («sin reinstalar ni borrar», misión seguimiento-implementacion-contextual, 1/12/2026). No cambia fechas ni el
+           estado comercial: sólo no se borran los datos mientras la implementación siga abierta. Al cerrarla o cancelarla vuelve a valer. */
         $clientes = Client::whereIn('estado', self::ESTADOS_EN_PRUEBA)
             ->whereNotNull('trial_ends_at')
             ->where('trial_ends_at', '<=', $limite)
+            ->whereNotIn('id', Implementation::query()->whereIn('status', ['in_progress', 'paused'])->select('client_id'))
             ->pluck('id')
             ->all();
 
