@@ -63,18 +63,27 @@ class PruebaDelClienteService
         'venta'           => 'Hizo una venta',
         'cliente_creado'  => 'Cargó un cliente',
         'venta_cc'        => 'Vendió en cuenta corriente',
-        'pago_cc'         => 'Registró un pago de cuenta corriente',
+        'pago_cc'         => 'Cobró a un cliente en cuenta corriente',
         'compra'          => 'Cargó una compra',
         'gasto'           => 'Cargó un gasto',
         'tienda_pedido'   => 'Recibió un pedido de la tienda',
-        'agente'          => 'Habló con su agente personal',
+        'agente'          => 'Consultó a su agente personal',
+        'agente_trabajo'  => 'Hizo trabajar a su agente',
     ];
 
     /**
      * Los hitos que sumó la misión prueba-e2e-campana-imperio (11/11/2026). Mientras el alcance de las novedades
      * sea `ensayo`, solo se le muestran y se le piden a un cliente de ensayo ({@see self::hitos()}).
      */
-    const HITOS_NUEVOS = ['articulo_actualizado', 'venta_cc'];
+    const HITOS_NUEVOS = ['articulo_actualizado', 'venta_cc', 'agente_trabajo'];
+
+    /**
+     * Hitos de SEGUIMIENTO que el empujón nunca pide: no tienen plantilla de Meta aprobada ni correo (misión
+     * seguimiento-implementacion-contextual, 1/12/2026). Se muestran y se cuentan, pero ningún paso los ofrece.
+     *
+     * @var array<int, string>
+     */
+    const HITOS_SIN_PASO = ['agente_trabajo'];
 
     /**
      * El orden del RECORRIDO dentro del alcance de las novedades (revisión del 11/11/2026): en siete días tiene que
@@ -85,12 +94,21 @@ class PruebaDelClienteService
      * @var array<int, string>
      */
     const RECORRIDO = [
-        'ingreso', 'importo', 'articulo_creado', 'articulo_actualizado', 'venta', 'agente',
+        'ingreso', 'importo', 'articulo_creado', 'articulo_actualizado', 'venta', 'agente', 'agente_trabajo',
         'tienda_pedido', 'venta_cc', 'pago_cc', 'compra', 'cliente_creado', 'gasto',
     ];
 
-    /** Versión del sistema del negocio desde la que su instancia informa los {@see self::HITOS_NUEVOS}. */
+    /** Versión del sistema del negocio desde la que su instancia informa los hitos nuevos de la primera tanda (se conserva por compatibilidad). */
     const VERSION_DE_LOS_HITOS_NUEVOS = '4.3.52';
+
+    /**
+     * Versión mínima del sistema del negocio desde la que su instancia informa cada hito nuevo. `null` = todavía no hay release que lo
+     * informe: sin consultar la instancia se lo trata como sin soporte, salvo que su evento ya haya llegado. Cuando se publique el release
+     * de empresa con `prueba.agente_trabajo`, una `mision-rapida` fija acá el número.
+     *
+     * @var array<string, string|null>
+     */
+    const VERSION_MINIMA_POR_HITO = ['articulo_actualizado' => '4.3.52', 'venta_cc' => '4.3.52', 'agente_trabajo' => null];
 
     /** El hito de C2 que cierra la prueba. No es un paso: es el fin. */
     const HITO_VENCIDA = 'vencida';
@@ -296,11 +314,11 @@ class PruebaDelClienteService
      *
      * @param Client $client
      *
-     * @return array{disponible: bool, motivo: string|null, vence_at: string|null, vencida: bool|null, semilla_presente: bool|null, hitos: array<string, string|null>, imagenes: array|null}
+     * @return array{disponible: bool, motivo: string|null, vence_at: string|null, vencida: bool|null, semilla_presente: bool|null, hitos: array<string, string|null>, imagenes: array|null, estado_real: array|null}
      */
     public function estado_remoto(Client $client): array
     {
-        $vacio = ['disponible' => false, 'motivo' => null, 'vence_at' => null, 'vencida' => null, 'semilla_presente' => null, 'hitos' => [], 'imagenes' => null];
+        $vacio = ['disponible' => false, 'motivo' => null, 'vence_at' => null, 'vencida' => null, 'semilla_presente' => null, 'hitos' => [], 'imagenes' => null, 'estado_real' => null];
 
         try {
             $resultado = $this->puente->reenviar($client, 'GET', self::RUTA_ESTADO_REMOTO, null);
@@ -347,7 +365,27 @@ class PruebaDelClienteService
             'semilla_presente' => isset($cuerpo['semilla_presente']) ? (bool) $cuerpo['semilla_presente'] : null,
             'hitos'            => $hitos,
             'imagenes'         => PruebaVencimientoService::leer_cupo_imagenes($cuerpo),
+            'estado_real'      => self::leer_estado_real($cuerpo),
         ];
+    }
+
+    /**
+     * El `estado_real` que informa la instancia por C3 (misión seguimiento-implementacion-contextual, 1/12/2026): hoy sólo
+     * `articulos`, la cantidad de artículos PROPIOS del dueño (sin la semilla de la prueba). Es una clave opcional: una instancia
+     * vieja no la manda.
+     *
+     * @param array<string, mixed> $cuerpo El cuerpo de C3 ya decodificado.
+     *
+     * @return array{articulos: int}|null null si la instancia no lo informa (o lo informa mal).
+     */
+    public static function leer_estado_real(array $cuerpo): ?array
+    {
+        if (! isset($cuerpo['estado_real']) || ! is_array($cuerpo['estado_real']) || ! isset($cuerpo['estado_real']['articulos'])
+            || ! is_numeric($cuerpo['estado_real']['articulos'])) {
+            return null;
+        }
+
+        return ['articulos' => max(0, (int) $cuerpo['estado_real']['articulos'])];
     }
 
     /**
@@ -404,7 +442,9 @@ class PruebaDelClienteService
      * `sin_soporte` son los hitos del catálogo que la instancia NO informa (una versión del sistema anterior a
      * ese hito no trae su clave): no se le pueden pedir al negocio porque nunca figurarían como hechos.
      *
-     * @return array{fuente: string, hitos: array<string, string|null>, sin_soporte: array<int, string>, semilla_presente: bool|null, vence_at: string|null, vencida: bool|null, imagenes: array|null, cupo_imagenes_estado: string|null}
+     * `estado_real` = `{articulos: int}` si la instancia lo informa por C3, null si no (instancia vieja o C3 caído).
+     *
+     * @return array{fuente: string, hitos: array<string, string|null>, sin_soporte: array<int, string>, semilla_presente: bool|null, vence_at: string|null, vencida: bool|null, imagenes: array|null, cupo_imagenes_estado: string|null, estado_real: array|null}
      */
     public function hitos(Client $client, ?Lead $lead, bool $consultar_instancia = true, bool $completo = false): array
     {
@@ -462,8 +502,8 @@ class PruebaDelClienteService
 
     /**
      * Los hitos nuevos que el sistema del negocio todavía NO informa, deducido de su versión (para cuando no se le
-     * consulta en vivo). Un hito nuevo que ya llegó por el canal de eventos se da por informado. Sin versión
-     * conocida no se descarta nada.
+     * consulta en vivo) y de {@see self::VERSION_MINIMA_POR_HITO}. Un hito nuevo que ya llegó por el canal de eventos se
+     * da por informado. Sin versión conocida no se descarta nada, salvo los hitos sin release que los informe.
      *
      * @param Client                     $client
      * @param array<string, string|null> $hitos
@@ -478,14 +518,28 @@ class PruebaDelClienteService
             : (string) optional($client->current_version)->version;
         $version = (string) preg_replace('/^[vV]|\+[a-zA-Z0-9.-]+$/D', '', trim($version));
 
-        if (! VersionNumberComparator::isValid($version)
-            || VersionNumberComparator::compare($version, self::VERSION_DE_LOS_HITOS_NUEVOS) >= 0) {
-            return [];
+        /* Sin versión conocida no se descarta nada (salvo los hitos sin release que los informe, que no dependen de la versión). */
+        $version_valida = VersionNumberComparator::isValid($version);
+
+        $sin_soporte = [];
+        foreach (self::VERSION_MINIMA_POR_HITO as $tipo => $minima) {
+            /* Un hito cuyo evento ya llegó por el canal de eventos se da por informado. */
+            if (isset($hitos[$tipo]) && $hitos[$tipo] !== null) {
+                continue;
+            }
+
+            /* `null` = todavía no hay release que lo informe: sin soporte, sepamos o no la versión. */
+            if ($minima === null) {
+                $sin_soporte[] = $tipo;
+                continue;
+            }
+
+            if ($version_valida && VersionNumberComparator::compare($version, $minima) < 0) {
+                $sin_soporte[] = $tipo;
+            }
         }
 
-        return array_values(array_filter(self::HITOS_NUEVOS, function ($tipo) use ($hitos) {
-            return ! isset($hitos[$tipo]) || $hitos[$tipo] === null;
-        }));
+        return $sin_soporte;
     }
 
     /**
@@ -514,6 +568,7 @@ class PruebaDelClienteService
                 'vencida'          => $remoto['vencida'],
                 'imagenes'         => $remoto['imagenes'],
                 'cupo_imagenes_estado' => $remoto['imagenes'] === null ? 'version_vieja' : 'ok',
+                'estado_real'      => $remoto['estado_real'],
             ];
         }
 
@@ -526,6 +581,7 @@ class PruebaDelClienteService
             'vencida'          => null,
             'imagenes'         => null,
             'cupo_imagenes_estado' => $remoto['motivo'] ?? null,
+            'estado_real'      => null,
         ];
     }
 
@@ -541,7 +597,7 @@ class PruebaDelClienteService
     public static function proximo_hito_faltante(array $hitos, array $omitir = [], ?array $orden = null): ?string
     {
         foreach ($orden !== null ? $orden : array_keys(self::HITOS) as $tipo) {
-            if (in_array($tipo, $omitir, true)) {
+            if (in_array($tipo, $omitir, true) || in_array($tipo, self::HITOS_SIN_PASO, true)) {
                 continue;
             }
             if (! isset($hitos[$tipo]) || $hitos[$tipo] === null) {

@@ -854,6 +854,11 @@ class PruebaWhatsappService
         $plantilla_que_falta = null;
 
         foreach ($orden as $hito) {
+            /* Los hitos de seguimiento (`agente_trabajo`) no tienen plantilla ni correo: el empujón nunca los pide. */
+            if (in_array($hito, PruebaDelClienteService::HITOS_SIN_PASO, true)) {
+                continue;
+            }
+
             if (in_array($hito, $omitir, true) || (isset($hitos['hitos'][$hito]) && $hitos['hitos'][$hito] !== null)) {
                 continue;
             }
