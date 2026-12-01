@@ -28,6 +28,13 @@ class PruebaWhatsappEnvio extends Model
     /** Reservado antes de mandar: puede haber salido, así que nunca se reintenta. */
     const ESTADO_ENVIANDO = 'enviando';
 
+    /**
+     * Misión entrega-real-compromisos, etapa B (1/12/2026): el hito lo aceptó la API pero Meta informó que NO lo entregó.
+     * No se da por avisado (no cuenta como `enviado`) y tampoco se reintenta solo: espera a una persona (carril
+     * `POST claude/prueba-envios/{id}/corregir`). Sólo lo usan las filas de hitos (`cc_prueba_paso_*`).
+     */
+    const ESTADO_REVISAR = 'revisar';
+
     /** `canal` (misión prueba-e2e-campana-imperio, 11/11/2026): por dónde salió. Lo anterior es todo `whatsapp`. */
     const CANAL_WHATSAPP = 'whatsapp';
     const CANAL_CORREO   = 'correo';

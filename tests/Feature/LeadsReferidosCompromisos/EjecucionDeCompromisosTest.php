@@ -329,6 +329,8 @@ class EjecucionDeCompromisosTest extends BaseDeReferidosYCompromisos
      * `sugerido`, con verificación, `system_message_kind = lead_compromiso` y `ai_reasoning` que empieza con «Compromiso #».
      * Nada sale a WhatsApp. La IA se llamó una sola vez y recibió el hilo completo y la cita del lead.
      *
+     * Superado por entrega-real-compromisos (1/12/2026): aceptado por la API no es ejecutado; el compromiso queda `esperando` la confirmación de Meta (punto 1).
+     *
      * @return void
      */
     public function test_escribir_sugerido_ventana_abierta(): void
@@ -354,7 +356,7 @@ class EjecucionDeCompromisosTest extends BaseDeReferidosYCompromisos
         $this->assertStringContainsString('Retomar lo del local y la carga doble.', $this->pedidos_a_la_ia[0], 'Y el resumen del compromiso.');
 
         $ejecutado = $this->compromiso((int) $fila->id);
-        $this->assertSame('ejecutado', $ejecutado->status);
+        $this->assertSame('esperando', $ejecutado->status);
         $this->assertSame((int) $mensaje->id, (int) $ejecutado->lead_message_id);
     }
 
@@ -362,6 +364,8 @@ class EjecucionDeCompromisosTest extends BaseDeReferidosYCompromisos
      * CA12. `escribir` con la ventana CERRADA y la plantilla `cc_coord_dia_acordado` aprobada: queda una sugerencia que es un
      * seguimiento por plantilla (`is_followup` y `followup_template_id` de esa plantilla), sin llamar a la IA y sin
      * mandar nada a WhatsApp.
+     *
+     * Superado por entrega-real-compromisos (1/12/2026): aceptado por la API no es ejecutado; el compromiso queda `esperando` la confirmación de Meta (punto 1).
      *
      * @return void
      */
@@ -384,7 +388,7 @@ class EjecucionDeCompromisosTest extends BaseDeReferidosYCompromisos
         $this->assertSame(0, $this->llamadas_a_la_ia(), 'Con la ventana cerrada no hace falta redactar nada.');
         $this->assertSame([], $this->envios->textos);
         $this->assertSame([], $this->envios->plantillas, 'La sugerencia no sale sola.');
-        $this->assertSame('ejecutado', $this->compromiso((int) $fila->id)->status);
+        $this->assertSame('esperando', $this->compromiso((int) $fila->id)->status);
     }
 
     /**
@@ -447,6 +451,8 @@ class EjecucionDeCompromisosTest extends BaseDeReferidosYCompromisos
      * CA12. Un compromiso `esperar` vencido SIN mensaje del lead se ejecuta igual que `escribir`: se le da el día al lead
      * (vence a las 18:00 del día pactado) y, como no escribió, Martín lo retoma.
      *
+     * Superado por entrega-real-compromisos (1/12/2026): aceptado por la API no es ejecutado; el compromiso queda `esperando` la confirmación de Meta (punto 1).
+     *
      * @return void
      */
     public function test_esperar_vencido(): void
@@ -463,7 +469,7 @@ class EjecucionDeCompromisosTest extends BaseDeReferidosYCompromisos
         $this->assertCount(1, $mensajes, 'Pasó el día y no avisó: Martín lo retoma.');
         $this->assertSame('sugerido', (string) $mensajes->first()->status);
         $this->assertSame([], $this->envios->textos);
-        $this->assertSame('ejecutado', $this->compromiso((int) $fila->id)->status);
+        $this->assertSame('esperando', $this->compromiso((int) $fila->id)->status);
     }
 
     // ------------------------------------------------------------------------------------------
@@ -474,6 +480,8 @@ class EjecucionDeCompromisosTest extends BaseDeReferidosYCompromisos
      * CA13. Con el envío automático PRENDIDO: con la ventana abierta sale el texto de la IA por `send_text` (una vez) y el
      * mensaje queda `enviado`; con la ventana cerrada y la plantilla aprobada sale por `send_template` (una vez), con el
      * nombre del lead como variable.
+     *
+     * Superado por entrega-real-compromisos (1/12/2026): aceptado por la API no es ejecutado; el compromiso queda `esperando` la confirmación de Meta (punto 1).
      *
      * @return void
      */
@@ -494,7 +502,7 @@ class EjecucionDeCompromisosTest extends BaseDeReferidosYCompromisos
         $this->assertNotNull($enviado);
         $this->assertSame('enviado', (string) $enviado->status, 'El mensaje queda enviado.');
         $this->assertNotEmpty((string) $enviado->whatsapp_message_id);
-        $this->assertSame('ejecutado', $this->compromiso((int) $fila_abierta->id)->status);
+        $this->assertSame('esperando', $this->compromiso((int) $fila_abierta->id)->status);
 
         list($cerrada, $fila_cerrada) = $this->armar_un_escribir(false);
         $this->fakear_la_ia_de_compromisos([]);
@@ -506,12 +514,14 @@ class EjecucionDeCompromisosTest extends BaseDeReferidosYCompromisos
         $this->assertSame(['Ro'], $this->envios->plantillas[0]['variables'], 'La variable es el primer nombre del lead.');
         $this->assertSame(preg_replace('/\D/', '', (string) $cerrada->phone), preg_replace('/\D/', '', $this->envios->plantillas[0]['to']));
         $this->assertSame('enviado', (string) $this->mensajes_del_motor($cerrada)->first()->status);
-        $this->assertSame('ejecutado', $this->compromiso((int) $fila_cerrada->id)->status);
+        $this->assertSame('esperando', $this->compromiso((int) $fila_cerrada->id)->status);
     }
 
     /**
      * CA13. Un compromiso que vence a las 22:30 (fuera de la franja de 9 a 21 h) NO sale de noche: el compromiso sigue
      * `vigente` con el `vence_at` corrido a las 9:00 del día siguiente (con el margen de la franja), y sale entonces.
+     *
+     * Superado por entrega-real-compromisos (1/12/2026): aceptado por la API no es ejecutado; el compromiso queda `esperando` la confirmación de Meta (punto 1).
      *
      * @return void
      */
@@ -534,7 +544,7 @@ class EjecucionDeCompromisosTest extends BaseDeReferidosYCompromisos
         $this->llegar_la_hora('2026-11-27 09:06:00');
 
         $this->assertCount(1, $this->envios->textos, 'A primera hora sale.');
-        $this->assertSame('ejecutado', $this->compromiso((int) $fila->id)->status);
+        $this->assertSame('esperando', $this->compromiso((int) $fila->id)->status);
     }
 
     // ------------------------------------------------------------------------------------------
