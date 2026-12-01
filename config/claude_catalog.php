@@ -1545,6 +1545,27 @@ return [
             ],
         ],
 
+        'POST api/claude/prueba-envios/{id}/corregir' => [
+            'para_que'     => 'Corrige la fila de un hito de la prueba gratuita (prueba_whatsapp_envios) cuyo estado no dice la verdad: por ejemplo, un empujón que la API aceptó (quedó «enviado») pero que Meta no entregó (131042, problema de pago). Es el carril AUDITADO: reemplaza al SQL y al tinker. Lleva la fila a revisar (no se da por avisado y no se reintenta solo), a fallido (se re-arma: la próxima corrida de prueba:empujar puede mandar el hito UNA vez, en una fila nueva) o a enviado (se da por avisado con evidencia). NO envía nada.',
+            'escribe'      => true,
+            'peligrosidad' => 'media',
+            'frenos'       => [
+                '🔴 dry_run por defecto TRUE: sin dry_run=false explícito NO se escribe nada y devuelve lo que haría.',
+                'Sólo filas de hitos (plantilla cc_prueba_paso_*): la bienvenida, la encuesta, los archivos o el video dan 422. Una fila en_cola o enviando es 409.',
+                'Motivo (mín. 10 caracteres) y solicitante obligatorios; cada corrección deja una fila en correcciones_auditadas con el antes y el después.',
+                'Idempotente: repetir el mismo pedido sobre una fila ya corregida responde ya_estaba=true y no deja otra fila.',
+                'Con estado=fallido NO se manda nada en el momento: sólo habilita que la corrida siguiente lo mande una vez.',
+                'La fila se nombra por id, de a una, y el {id} está restringido a dígitos.',
+            ],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL, sólo dígitos', 'que_es' => 'Fila de prueba_whatsapp_envios (legible por claude/query prueba_whatsapp_envio).'],
+                ['nombre' => 'estado', 'obligatorio' => true, 'validacion' => 'required|in:revisar,fallido,enviado', 'que_es' => 'revisar = Meta no lo entregó, que lo mire una persona; fallido = re-armar con OK humano; enviado = dar por avisado con evidencia.'],
+                ['nombre' => 'motivo', 'obligatorio' => true, 'validacion' => 'required|string|min:10|max:1000', 'que_es' => 'Por qué se corrige. Queda en la auditoría y en el detalle de la fila.'],
+                ['nombre' => 'solicitante', 'obligatorio' => true, 'validacion' => 'required|string|max:60', 'que_es' => 'Quién lo pide (operador, claude, lucas…). Queda en la auditoría.'],
+                ['nombre' => 'dry_run', 'obligatorio' => false, 'validacion' => 'nullable|boolean — 🔴 DEFAULT true', 'que_es' => 'Sin dry_run=false explícito no se escribe nada.'],
+            ],
+        ],
+
         /* --------------------------------------------- Leads: agenda (lectura) y evento del closer */
 
         'GET api/claude/leads/{id}/availability' => [
