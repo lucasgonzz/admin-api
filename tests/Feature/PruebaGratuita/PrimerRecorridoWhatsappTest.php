@@ -7,6 +7,7 @@ use App\Models\AdminSetting;
 use App\Models\PruebaWhatsappEnvio;
 use App\Models\SupportMessage;
 use App\Models\TrialInstance;
+use App\Models\WhatsappConfig;
 use App\Services\Prueba\PruebaDemoSetupService;
 use App\Services\Prueba\PruebaCorreoService;
 use App\Services\Prueba\PruebaVideoCatalogoService;
@@ -28,6 +29,7 @@ class PrimerRecorridoWhatsappTest extends BaseDeLaPrueba
     public function test_soporte_y_asistente_salen_en_orden_por_sus_numeros_una_sola_vez(): void
     {
         Mail::fake();
+        WhatsappConfig::query()->where('proposito', WhatsappConfig::PROPOSITO_PRINCIPAL)->update(['is_active' => false]);
         $principal = $this->crear_config_whatsapp();
         $asistente = $this->crear_config_asistente(['display_phone' => '+5493414555555', 'waba_id' => '1234567']);
         $sender = $this->espiar_sender();
@@ -47,7 +49,8 @@ class PrimerRecorridoWhatsappTest extends BaseDeLaPrueba
         $whatsapp->enviar_bienvenida_a($client, $lead);
         $this->assertSame([self::SOPORTE], array_column($sender->plantillas, 'template_name'));
         $this->postear_webhook([
-            'event' => 'whatsapp.message.delivered', 'message' => ['id' => 'wamid.plantilla.1'],
+            'event' => 'whatsapp.message.delivered', 'phone_number_id' => $principal->phone_number_id,
+            'message' => ['id' => 'wamid.plantilla.1'],
         ])->assertOk();
         $whatsapp->enviar_bienvenida_a($client, $lead);
         $whatsapp->enviar_bienvenida_a($client, $lead);
