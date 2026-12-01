@@ -685,6 +685,9 @@ Route::middleware('claude.task.key')
             ->whereNumber('id');
         Route::post('lead-compromisos/{id}/reintentar', 'Api\ClaudeCorreccionesDeEntregaController@reintentar_compromiso_json')
             ->whereNumber('id');
+        /* Etapa B: corregir la fila de un hito de la prueba gratuita que Meta no entregó (revisar | fallido | enviado). Mismos frenos. */
+        Route::post('prueba-envios/{id}/corregir', 'Api\ClaudeCorreccionesDeEntregaController@corregir_prueba_envio_json')
+            ->whereNumber('id');
         Route::post('leads/status-batch', 'Api\ClaudeLeadsPipelineController@update_status_batch_json');
         Route::post('leads/{id}/status', 'Api\ClaudeLeadsPipelineController@update_status_json');
 
