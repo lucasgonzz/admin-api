@@ -187,11 +187,13 @@ class SinEmpujonGenericoDuplicadoTest extends BaseDeLaImplementacion
     public function test_prueba_sin_implementacion_sigue_igual(): void
     {
         [$client, $lead] = $this->negocio_en_prueba(false);
-        $this->fakear_http(['*/admin-sync/prueba/estado' => Http::response($this->estado_de_la_instancia(['ingreso', 'importo']), 200)]);
+        /* Superado por la ampliación del 1/12/2026 (CA19 c): con la importación hecha pedir «cargá un artículo» está superado, así que el
+           control del paso se prueba con `articulo_creado` también hecho y el paso que sale es el siguiente, la venta. */
+        $this->fakear_http(['*/admin-sync/prueba/estado' => Http::response($this->estado_de_la_instancia(['ingreso', 'importo', 'articulo_creado']), 200)]);
 
         $resultado = app(PruebaWhatsappService::class)->empujar($client, $lead);
 
         $this->assertSame('enviado', $resultado['estado'], (string) $resultado['detalle']);
-        $this->assertSame(1, $this->plantillas_enviadas('cc_prueba_paso_articulo_creado'));
+        $this->assertSame(1, $this->plantillas_enviadas('cc_prueba_paso_venta'));
     }
 }
