@@ -1340,9 +1340,18 @@ class LeadCompromisoService
      */
     private function dejar_el_mensaje(LeadCompromiso $compromiso, Lead $lead): void
     {
-        /* Una corrida anterior ya dejó el mensaje: no se duplica. */
+        /* Una corrida anterior ya dejó el mensaje: no se duplica ni se reenvía, y tampoco se da por ejecutado sin entrega real. El
+           compromiso pasa por la misma máquina de entrega: se sincroniza con el estado verdadero del mensaje (entregado/leído =
+           ejecutado; fallido o rechazado = revisar con tarea; sugerido, enviado u otro = esperando). */
         if ($compromiso->lead_message_id !== null) {
-            $this->cerrar($compromiso, LeadCompromiso::STATUS_EJECUTADO, 'El mensaje ya estaba creado.');
+            $existente = LeadMessage::query()->find((int) $compromiso->lead_message_id);
+            if ($existente === null) {
+                $this->mandar_a_revisar($compromiso, $lead, 'El mensaje del compromiso ya no existe y no se puede confirmar su entrega.');
+
+                return;
+            }
+
+            app(LeadCompromisoEntregaService::class)->dejar_esperando($compromiso->fresh(), $existente, 'El mensaje ya estaba creado: se espera la confirmación de entrega.', false);
 
             return;
         }

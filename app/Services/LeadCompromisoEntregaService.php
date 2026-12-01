@@ -221,10 +221,11 @@ class LeadCompromisoEntregaService
      * @param LeadCompromiso $compromiso El compromiso `procesando` que dejó su mensaje.
      * @param LeadMessage    $mensaje    El mensaje, releído después del envío.
      * @param string         $resultado  Texto para `resultado` si queda esperando.
+     * @param bool           $cuenta_intento Si suma un intento de envío (false cuando sólo se re-sincroniza un mensaje que ya existía).
      *
      * @return void
      */
-    public function dejar_esperando(LeadCompromiso $compromiso, LeadMessage $mensaje, string $resultado): void
+    public function dejar_esperando(LeadCompromiso $compromiso, LeadMessage $mensaje, string $resultado, bool $cuenta_intento = true): void
     {
         $ahora = AppTime::now();
 
@@ -237,7 +238,7 @@ class LeadCompromisoEntregaService
             'entrega_at'        => $ahora,
             'resultado'         => mb_substr($resultado, 0, 1000),
             'procesando_desde'  => null,
-            'intentos_de_envio' => (int) $compromiso->intentos_de_envio + 1,
+            'intentos_de_envio' => (int) $compromiso->intentos_de_envio + ($cuenta_intento ? 1 : 0),
             'entrega_error'     => null,
             'entrega_codigo'    => null,
             'entrega_reintentable' => false,

@@ -5,7 +5,7 @@ namespace App\Services;
 use App\Helpers\AppTime;
 use App\Models\AdminTask;
 use App\Models\WhatsappFalloDeEntrega;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -42,6 +42,12 @@ class WhatsappFallosDeEntregaService
     /** Prefijo del `created_via` de la tarea de alerta (varchar(20): `alerta_meta_131042` = 18). */
     const PREFIJO_CREATED_VIA = 'alerta_meta_';
 
+    /** Cuánto se espera el candado de la alerta o del registro antes de dar el turno por tomado por otro proceso. */
+    const ESPERA_DEL_CANDADO_SEGUNDOS = 2;
+
+    /** Cuánto dura un candado si el proceso que lo tomó muere sin soltarlo. */
+    const VIDA_DEL_CANDADO_SEGUNDOS = 15;
+
     /**
      * Registra el fallo de un mensaje (una sola vez por canal + id) y, si ya hay una racha con el mismo código, crea la alerta.
      *
@@ -60,25 +66,14 @@ class WhatsappFallosDeEntregaService
             $codigo = isset($motivo['codigo']) && $motivo['codigo'] !== null ? (int) $motivo['codigo'] : null;
             $texto  = isset($motivo['texto']) ? (string) $motivo['texto'] : '';
 
-            $nuevo = DB::transaction(function () use ($canal, $mensaje_id, $codigo, $texto) {
-                $ya_estaba = WhatsappFalloDeEntrega::query()->where('canal', $canal)->where('mensaje_id', $mensaje_id)->lockForUpdate()->exists();
-                if ($ya_estaba) {
-                    return false;
-                }
-
-                WhatsappFalloDeEntrega::create([
-                    'canal'       => $canal,
-                    'mensaje_id'  => $mensaje_id,
-                    'codigo'      => $codigo,
-                    'motivo'      => $texto !== '' ? mb_substr($texto, 0, 500) : null,
-                    'ocurrido_at' => AppTime::now(),
-                ]);
-
-                return true;
-            });
+            $nuevo = $this->registrar_una_vez($canal, $mensaje_id, $codigo, $texto);
 
             if ($nuevo && $codigo !== null) {
-                $this->alertar_si_hay_racha($codigo);
+                /* Un candado por código: dos `failed` simultáneos no evalúan la racha a la vez (dos tareas iguales). Si otro proceso
+                   la está evaluando, este no crea nada: el otro ve este mismo fallo (ya está registrado). */
+                $this->con_candado('whatsapp_alerta_meta_' . $codigo, function () use ($codigo) {
+                    return $this->alertar_si_hay_racha($codigo);
+                });
             }
 
             return $nuevo;
@@ -88,6 +83,101 @@ class WhatsappFallosDeEntregaService
             ]);
 
             return false;
+        }
+    }
+
+    /**
+     * Guarda el fallo si no estaba (canal + id del mensaje), sin perderlo ante un deadlock ni duplicarlo con webhooks repetidos
+     * simultáneos.
+     *
+     * No usa `lockForUpdate()` sobre una fila que todavía no existe (eso toma un gap-lock y dos webhooks a la vez se traban en un
+     * deadlock): la unicidad la da un candado por mensaje y, si el motor igual aborta por deadlock, el insert se reintenta.
+     *
+     * @param string      $canal      `lead` o `soporte`.
+     * @param int         $mensaje_id Id del mensaje.
+     * @param int|null    $codigo     Código de Meta.
+     * @param string      $texto      Motivo legible.
+     *
+     * @return bool true si lo registró ahora; false si ya estaba.
+     */
+    private function registrar_una_vez(string $canal, int $mensaje_id, $codigo, string $texto): bool
+    {
+        $registrar = function () use ($canal, $mensaje_id, $codigo, $texto) {
+            if (WhatsappFalloDeEntrega::query()->where('canal', $canal)->where('mensaje_id', $mensaje_id)->exists()) {
+                return false;
+            }
+
+            WhatsappFalloDeEntrega::create([
+                'canal'       => $canal,
+                'mensaje_id'  => $mensaje_id,
+                'codigo'      => $codigo,
+                'motivo'      => $texto !== '' ? mb_substr($texto, 0, 500) : null,
+                'ocurrido_at' => AppTime::now(),
+            ]);
+
+            return true;
+        };
+
+        return $this->con_candado('whatsapp_fallo_' . $canal . '_' . $mensaje_id, function () use ($registrar) {
+            /* Hasta 3 intentos cortos: un deadlock del motor no puede hacer que el fallo se pierda. */
+            for ($intento = 1; ; $intento++) {
+                try {
+                    return $registrar();
+                } catch (\Illuminate\Database\QueryException $e) {
+                    if ($intento >= 3) {
+                        throw $e;
+                    }
+                    usleep(50000 * $intento);
+                }
+            }
+        }, true);
+    }
+
+    /**
+     * Corre la función con un candado de caché (`Cache::lock`) con espera corta.
+     *
+     * Si el candado no se consigue en {@see self::ESPERA_DEL_CANDADO_SEGUNDOS}: con `$seguir_igual` la función corre igual (el
+     * registro de un fallo no se puede perder; sus pasos son idempotentes); sin él se devuelve null (otro proceso está haciendo
+     * lo mismo). Si el driver de caché no soporta candados, se corre sin candado.
+     *
+     * @param string   $nombre       Nombre del candado.
+     * @param callable $funcion      Qué hacer con el candado tomado.
+     * @param bool     $seguir_igual Si corre aun sin conseguirlo.
+     *
+     * @return mixed El resultado de la función, o null si no se consiguió y no se podía seguir.
+     */
+    private function con_candado(string $nombre, callable $funcion, bool $seguir_igual = false)
+    {
+        try {
+            $candado = Cache::lock($nombre, self::VIDA_DEL_CANDADO_SEGUNDOS);
+        } catch (\Throwable $e) {
+            return $funcion();
+        }
+
+        /* La espera se mide con el reloj real (`microtime`), no con Carbon: `Lock::block()` usa Carbon, que en los tests está
+           congelado y nunca vencería. */
+        try {
+            $limite     = microtime(true) + self::ESPERA_DEL_CANDADO_SEGUNDOS;
+            $conseguido = $candado->get();
+            while (! $conseguido && microtime(true) < $limite) {
+                usleep(100000);
+                $conseguido = $candado->get();
+            }
+        } catch (\Throwable $e) {
+            return $funcion();
+        }
+        if (! $conseguido) {
+            return $seguir_igual ? $funcion() : null;
+        }
+
+        try {
+            return $funcion();
+        } finally {
+            try {
+                $candado->release();
+            } catch (\Throwable $e) {
+                // El candado vence solo.
+            }
         }
     }
 

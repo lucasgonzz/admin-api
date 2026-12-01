@@ -205,6 +205,7 @@ class LeadCompromisoCorreccionService
             'entrega_error'     => $compromiso->entrega_error,
             'entrega_codigo'    => $compromiso->entrega_codigo,
             'lead_message_id'   => $compromiso->lead_message_id,
+            'admin_task_id'     => $compromiso->admin_task_id,
             'intentos_de_envio' => (int) $compromiso->intentos_de_envio,
         ];
     }
@@ -350,6 +351,9 @@ class LeadCompromisoCorreccionService
                 'status'           => LeadCompromiso::STATUS_PROCESANDO,
                 'procesando_desde' => AppTime::now(),
                 'lead_message_id'  => null,
+                /* La tarea del primer fallo queda guardada en la auditoría (`antes`) y se suelta del compromiso: si el reintento
+                   también falla o vence, Juan tiene que recibir una tarea NUEVA (las guardas de «una por intento» miran este campo). */
+                'admin_task_id'    => null,
                 'resultado'        => mb_substr('Reintento autorizado: ' . trim((string) $datos['motivo']), 0, 1000),
                 'updated_at'       => AppTime::now(),
             ]);
@@ -359,7 +363,7 @@ class LeadCompromisoCorreccionService
                 'objeto_id'   => (int) $bloqueado->id,
                 'accion'      => CorreccionAuditada::ACCION_REINTENTAR,
                 'antes'       => json_encode($antes, JSON_UNESCAPED_UNICODE),
-                'despues'     => json_encode(['status' => LeadCompromiso::STATUS_PROCESANDO, 'lead_message_id' => null], JSON_UNESCAPED_UNICODE),
+                'despues'     => json_encode(['status' => LeadCompromiso::STATUS_PROCESANDO, 'lead_message_id' => null, 'admin_task_id' => null], JSON_UNESCAPED_UNICODE),
                 'motivo'      => trim((string) $datos['motivo']),
                 'solicitante' => mb_substr((string) $datos['solicitante'], 0, 60),
                 'clave'       => sha1('lead_compromiso|' . (int) $bloqueado->id . '|reintentar|' . (int) $bloqueado->lead_message_id),
