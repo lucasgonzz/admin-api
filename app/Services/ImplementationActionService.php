@@ -293,6 +293,15 @@ class ImplementationActionService
 
         $implementation->loadMissing(['client', 'stages']);
 
+        // A quien viene de la prueba no se le manda el formulario (1/12/2026): sus datos ya están en su sistema. Va ANTES del freno de ventana.
+        if ($action === 'form_link' && $implementation->client !== null && app(ImplementationPlan\FlujoDesdeLaPruebaService::class)->viene_de_la_prueba($implementation->client)) {
+            return [
+                'ok'      => false,
+                'codigo'  => 'viene_de_la_prueba',
+                'message' => 'viene_de_la_prueba: este cliente viene de la prueba, los datos ya están en su sistema; no se le manda el formulario.',
+            ];
+        }
+
         // 'user_setup' no manda WhatsApp: pasa por el candado (los duros, lo forzable y la confirmación) y delega en el servicio de setup remoto.
         if ($action === 'user_setup') {
             return $this->execute_user_setup($implementation, $force, $confirm_client_name, $confirm_live_system);

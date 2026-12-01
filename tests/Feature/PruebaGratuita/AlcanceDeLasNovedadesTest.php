@@ -177,7 +177,8 @@ class AlcanceDeLasNovedadesTest extends BaseDeLaPrueba
         $this->assertSame([PruebaPlantillasService::DIA_5, 'cc_prueba_paso_articulo_actualizado'], $del_sistema());
         $this->assertSame([], $espia->plantillas);
         Mail::assertSent(ComercioCityMail::class, 2);
-        $this->assertCount(12, app(PruebaDelClienteService::class)->resumen($client, $lead, true)['hitos_lista']);
+        /* Superado por seguimiento-implementacion-contextual (1/12/2026): `agente_trabajo` suma el hito 13 al catálogo. */
+        $this->assertCount(13, app(PruebaDelClienteService::class)->resumen($client, $lead, true)['hitos_lista']);
 
         /* Y la encuesta, cuando se la manda el reloj de ensayo (el barrido real saltea a las cuentas de ensayo). */
         $this->assertSame('enviada', app(\App\Services\Prueba\PruebaEncuestaService::class)->enviar($client, PruebaEncuesta::MOTIVO_VENCIDA)['estado']);
@@ -226,7 +227,8 @@ class AlcanceDeLasNovedadesTest extends BaseDeLaPrueba
         $respuesta = $this->getJson('/api/claude/prueba/resumen?client_id=' . $client->id, $this->headers_de_claude())->assertOk();
         $this->assertSame('ensayo', $respuesta->json('novedades_alcance'));
         $this->assertFalse($respuesta->json('pruebas.0.recibe_novedades'));
-        $this->assertSame(12, $respuesta->json('pruebas.0.hitos_total'));
+        /* Superado por seguimiento-implementacion-contextual (1/12/2026): `agente_trabajo` suma el hito 13 al catálogo. */
+        $this->assertSame(13, $respuesta->json('pruebas.0.hitos_total'));
         $this->assertNotNull($respuesta->json('pruebas.0.hitos.venta_cc'));
     }
 }

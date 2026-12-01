@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Api\Concerns\RespuestasParaClaude;
 use App\Http\Controllers\Controller;
 use App\Models\ImplementationFollowup;
+use App\Services\ImplementationFollowups\AlertasDelCoordinadorService;
 use App\Services\ImplementationFollowups\ImplementationFollowupService;
 use App\Services\ImplementationFollowups\SeguimientoException;
 use Illuminate\Http\Request;
@@ -309,6 +310,41 @@ class ClaudeImplementationFollowupController extends Controller
         return $this->responder(function () use ($request) {
             return ['seguimiento' => $this->servicio->alta_manual((int) $request->input('client_id'))];
         }, 201);
+    }
+
+    /**
+     * `GET claude/implementation-followups/alertas`: los avisos a Lucas del seguimiento que el Coordinador todavía no verificó
+     * (misión `seguimiento-implementacion-contextual`, 1/12/2026).
+     *
+     * @param AlertasDelCoordinadorService $alertas El servicio.
+     *
+     * @return \Illuminate\Http\JsonResponse `{alertas: [{evento_id, client_id, seguimiento_id, motivo, texto, ...}]}`.
+     */
+    public function alertas(AlertasDelCoordinadorService $alertas)
+    {
+        return response()->json(['alertas' => $alertas->pendientes()]);
+    }
+
+    /**
+     * `POST claude/implementation-followups/alertas/{evento}/verificar` `{nota}`: el Coordinador deja asentado que miró la alerta.
+     * Idempotente: repetirlo devuelve la verificación que ya había.
+     *
+     * @param Request                      $request Body: nota.
+     * @param AlertasDelCoordinadorService $alertas El servicio.
+     * @param int|string                   $evento  El evento de la alerta.
+     *
+     * @return \Illuminate\Http\JsonResponse
+     */
+    public function verificar_alerta(Request $request, AlertasDelCoordinadorService $alertas, $evento)
+    {
+        $invalido = $this->validar_o_422($request, ['nota' => 'required|string|min:1|max:500']);
+        if ($invalido !== null) {
+            return $invalido;
+        }
+
+        return $this->responder(function () use ($alertas, $evento, $request) {
+            return $alertas->verificar((int) $evento, (string) $request->input('nota'));
+        });
     }
 
     /**

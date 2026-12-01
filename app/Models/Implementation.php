@@ -134,7 +134,7 @@ class Implementation extends Model
     }
 
     /**
-     * Indica si la etapa dada se omite en esta implementación (sólo ocurre en acompañamiento).
+     * Indica si la etapa dada se omite en esta implementación (en acompañamiento, o por el flujo nuevo desde la prueba).
      *
      * @param int $numero_de_etapa Número de etapa.
      *
@@ -142,7 +142,45 @@ class Implementation extends Model
      */
     public function etapa_omitida(int $numero_de_etapa): bool
     {
-        return $this->es_acompanamiento() && in_array($numero_de_etapa, self::ETAPAS_OMITIDAS_EN_ACOMPANAMIENTO, true);
+        return $this->omitida_por($numero_de_etapa) !== null;
+    }
+
+    /**
+     * Por qué se omite una etapa en esta implementación, o null si corre: `acompanamiento` (la 2, sistema vivo) o
+     * `flujo_desde_la_prueba` (el flujo nuevo del 1/12/2026: la etapa 5 «Entrega» ya no existe y las demás se bifurcan por contratación,
+     * según el marcador que se escribe una sola vez al nacer). Es el ÚNICO lugar donde vive «qué etapa se saltea».
+     *
+     * @param int $numero_de_etapa Número de etapa.
+     *
+     * @return string|null
+     */
+    public function omitida_por(int $numero_de_etapa): ?string
+    {
+        if ($this->es_acompanamiento() && in_array($numero_de_etapa, self::ETAPAS_OMITIDAS_EN_ACOMPANAMIENTO, true)) {
+            return self::MODO_ACOMPANAMIENTO;
+        }
+
+        return in_array($numero_de_etapa, $this->etapas_omitidas_por_el_flujo_desde_la_prueba(), true) ? 'flujo_desde_la_prueba' : null;
+    }
+
+    /**
+     * Las etapas que omite el marcador del flujo nuevo desde la prueba (`data.flujo_desde_prueba.omitidas` de la etapa 1). Vacío para toda
+     * implementación sin marcador (todas las existentes).
+     *
+     * @return array<int, int>
+     */
+    public function etapas_omitidas_por_el_flujo_desde_la_prueba(): array
+    {
+        if (! $this->exists) {
+            return [];
+        }
+
+        $fila  = ImplementationStage::where('implementation_id', (int) $this->id)->where('stage_number', 1)->first();
+        $datos = $fila !== null && is_array($fila->data) ? $fila->data : [];
+
+        return isset($datos['flujo_desde_prueba']['omitidas']) && is_array($datos['flujo_desde_prueba']['omitidas'])
+            ? array_map('intval', $datos['flujo_desde_prueba']['omitidas'])
+            : [];
     }
 
     /**

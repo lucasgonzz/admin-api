@@ -18,6 +18,7 @@ use App\Models\ClientSshCredential;
 use App\Models\DeploymentLog;
 use App\Models\EnvTemplate;
 use App\Models\Implementation;
+use App\Models\ImplementationFollowup;
 use App\Models\ImplementationMail;
 use App\Models\ImplementationMessage;
 use App\Models\ImplementationStage;
@@ -29,7 +30,11 @@ use App\Services\HostingProvisioningStructure;
 use App\Services\ImplementacionMailService;
 use App\Services\ImplementationActionService;
 use App\Services\ImplementationBroadcastService;
+use App\Services\ImplementationFollowups\ImplementationFollowupService;
+use App\Services\ImplementationFollowups\SeguimientoException;
 use App\Services\ImplementationFormMapper;
+use App\Services\ImplementationPlan\FlujoDesdeLaPruebaService;
+use App\Services\ImplementationPlan\ImplementationPlanService;
 use App\Services\ImplementationSettings;
 use App\Services\ImplementationStartService;
 use App\Services\ImplementationSupportWhatsappService;
@@ -241,6 +246,15 @@ class ClaudeImplementationOpsController extends Controller
      * salte etapas o dispare lo que el panel dispara, y no lo hace.
      */
     const PARAMETROS_DEL_AVANCE = ['etapa_actual', 'saltar', 'nota', 'dry_run'];
+
+    /**
+     * Parámetros de `advance` que se suman a `PARAMETROS_DEL_AVANCE` desde el plan por etapas con evidencia (misión
+     * `seguimiento-implementacion-contextual`, 1/12/2026). 🔴 Constante APARTE a propósito: `PARAMETROS_DEL_AVANCE` es la lista que
+     * publica el catálogo y que fija `CatalogoDeLasImplementacionesCoincideConSusListasBlancasTest`; la evidencia se documenta en los
+     * frenos de la entrada del catálogo, no en su lista de parámetros.
+     * @var array<int, string>
+     */
+    const PARAMETROS_DE_EVIDENCIA_DEL_AVANCE = ['evidencia'];
 
     /**
      * Lista blanca de `POST claude/implementations/{id}/actions`. Cualquier otra clave es 422: un
@@ -750,9 +764,9 @@ class ClaudeImplementationOpsController extends Controller
                 'acciones'     => $acciones,
             ];
 
-            // Aditivo: sólo la etapa omitida por el modo acompañamiento trae `omitida_por`.
+            // Aditivo: sólo la etapa omitida (por el modo acompañamiento o por el flujo desde la prueba) trae `omitida_por`.
             if ($implementation->etapa_omitida($numero)) {
-                $fila_de_la_etapa['omitida_por'] = Implementation::MODO_ACOMPANAMIENTO;
+                $fila_de_la_etapa['omitida_por'] = $implementation->omitida_por($numero);
             }
 
             $bloque[] = $fila_de_la_etapa;
@@ -1588,10 +1602,17 @@ class ClaudeImplementationOpsController extends Controller
                 }
 
                 $servicio_de_inicio = app(ImplementationStartService::class);
+                $nueva              = $acompanamiento ? $servicio_de_inicio->start_en_acompanamiento($cliente) : $servicio_de_inicio->start($cliente, true);
+
+                /* Flujo nuevo desde la prueba (1/12/2026): sólo el alta en acompañamiento de un cliente que viene de la prueba y nace después del
+                   corte lleva el marcador; cualquier otro nacimiento queda como siempre. */
+                if ($acompanamiento && app(FlujoDesdeLaPruebaService::class)->marcar_al_nacer($nueva, $cliente)) {
+                    $nueva = $nueva->fresh();
+                }
 
                 return [
                     'client'         => $cliente,
-                    'implementation' => $acompanamiento ? $servicio_de_inicio->start_en_acompanamiento($cliente) : $servicio_de_inicio->start($cliente, true),
+                    'implementation' => $nueva,
                     'promovido'      => $promovido,
                 ];
             });
@@ -2018,16 +2039,20 @@ class ClaudeImplementationOpsController extends Controller
      */
     public function advance_json(Request $request, $id)
     {
-        $rechazo = $this->rechazar_parametros_de_mas($request, self::PARAMETROS_DEL_AVANCE, 'POST claude/implementations/{id}/advance');
+        $rechazo = $this->rechazar_parametros_de_mas($request, array_merge(self::PARAMETROS_DEL_AVANCE, self::PARAMETROS_DE_EVIDENCIA_DEL_AVANCE), 'POST claude/implementations/{id}/advance');
         if ($rechazo !== null) {
             return $rechazo;
         }
 
         $invalido = $this->validar_o_422($request, [
-            'etapa_actual' => 'required|integer|between:1,' . Implementation::ETAPA_HEREDADA,
-            'saltar'       => 'nullable|boolean',
-            'nota'         => 'nullable|string|max:500',
-            'dry_run'      => 'nullable|boolean',
+            'etapa_actual'      => 'required|integer|between:1,' . Implementation::ETAPA_HEREDADA,
+            'saltar'            => 'nullable|boolean',
+            'nota'              => 'nullable|string|max:500',
+            'dry_run'           => 'nullable|boolean',
+            'evidencia'         => 'nullable|array',
+            'evidencia.tipo'    => 'nullable|string|max:40',
+            'evidencia.ref'     => 'nullable|string|max:500',
+            'evidencia.detalle' => 'nullable|string|max:500',
         ]);
         if ($invalido !== null) {
             return $invalido;
@@ -2049,6 +2074,16 @@ class ClaudeImplementationOpsController extends Controller
             return $conflicto;
         }
 
+        /* El plan por etapas con evidencia (1/12/2026): con el plan ACTIVADO, completar una etapa sin evidencia, o cerrar la 4 y la 5
+           sin su hito, es 422 y no se avanza nada. Sin el plan activado no se exige nada (la evidencia que venga se guarda). */
+        try {
+            $evidencia = app(ImplementationPlanService::class)->exigir_para_avanzar(
+                $implementation, $etapa_pedida, $saltar, is_array($request->input('evidencia')) ? $request->input('evidencia') : null
+            );
+        } catch (SeguimientoException $e) {
+            return response()->json($e->cuerpo(), $e->status());
+        }
+
         $nombres = $this->nombres_de_etapas();
         $cierra  = $etapa_pedida >= Implementation::ULTIMA_ETAPA;
         $avisos  = $this->avisos_del_avance($implementation, $etapa_pedida, $saltar);
@@ -2062,13 +2097,15 @@ class ClaudeImplementationOpsController extends Controller
                 'a'                        => $cierra ? null : ['numero' => $implementation->siguiente_etapa_aplicable($etapa_pedida), 'nombre' => $nombres[$implementation->siguiente_etapa_aplicable($etapa_pedida)]],
                 'cierra_la_implementacion' => $cierra,
                 'guarda_nota'              => $nota !== null,
+                'guarda_evidencia'         => $evidencia !== null,
+                'plan_contextual'          => app(ImplementationPlanService::class)->esta_activo($implementation),
                 'avisos'                   => $avisos,
                 'nota'                     => 'Simulacro: no se avanzó nada. Repetí con dry_run=false para avanzar. Avanzar por acá NO crea la '
                     . 'instalación ni manda ningún mensaje: la instalación es POST claude/implementations/{id}/install.',
             ], 200);
         }
 
-        $resultado = DB::transaction(function () use ($implementation, $etapa_pedida, $saltar, $nota) {
+        $resultado = DB::transaction(function () use ($implementation, $etapa_pedida, $saltar, $nota, $evidencia) {
             $bloqueada = Implementation::query()->whereKey($implementation->id)->lockForUpdate()->first();
 
             $conflicto = $this->conflicto_de_avance($bloqueada, $etapa_pedida);
@@ -2076,7 +2113,14 @@ class ClaudeImplementationOpsController extends Controller
                 return $conflicto;
             }
 
-            return $this->aplicar_el_avance($bloqueada, $etapa_pedida, $saltar, $nota);
+            /* Se vuelve a mirar adentro del lock: el plan o un hito pudieron cambiar mientras tanto. */
+            try {
+                app(ImplementationPlanService::class)->exigir_para_avanzar($bloqueada, $etapa_pedida, $saltar, $evidencia);
+            } catch (SeguimientoException $e) {
+                return response()->json($e->cuerpo(), $e->status());
+            }
+
+            return $this->aplicar_el_avance($bloqueada, $etapa_pedida, $saltar, $nota, $evidencia);
         });
 
         if ($resultado instanceof \Illuminate\Http\JsonResponse) {
@@ -2201,8 +2245,14 @@ class ClaudeImplementationOpsController extends Controller
         }
 
         /* Modo acompañamiento: se avisa que la etapa omitida no se pisa y a cuál se pasa. */
-        if ($implementation->es_acompanamiento() && $implementation->etapa_omitida($etapa + 1)) {
+        if ($implementation->es_acompanamiento() && $implementation->omitida_por($etapa + 1) === Implementation::MODO_ACOMPANAMIENTO) {
             $avisos[] = 'Modo acompañamiento: la etapa ' . ($etapa + 1) . ' (instalación y user setup) se omite; se pasa a la etapa '
+                . $implementation->siguiente_etapa_aplicable((int) $etapa) . '.';
+        }
+
+        /* Flujo nuevo desde la prueba (1/12/2026): la etapa 5 «Entrega» ya no existe y las demás se bifurcan por contratación. */
+        if ($implementation->omitida_por($etapa + 1) === 'flujo_desde_la_prueba') {
+            $avisos[] = 'Flujo desde la prueba: la etapa ' . ($etapa + 1) . ' se omite (la 5 «Entrega» ya no existe: el sistema está en manos del dueño desde el registro); se pasa a la etapa '
                 . $implementation->siguiente_etapa_aplicable((int) $etapa) . '.';
         }
 
@@ -2237,10 +2287,12 @@ class ClaudeImplementationOpsController extends Controller
      *                                       flujo de siete etapas), ya verificada contra la real.
      * @param bool           $saltar         true = la etapa queda skipped.
      * @param string|null    $nota           Nota a guardar en `data.notas` de la etapa que se cierra.
+     * @param array<string, mixed>|null $evidencia La evidencia (ya validada) con la que se completa la etapa: se guarda en
+     *                                       `data.evidencia` de la etapa que se cierra (plan por etapas, 1/12/2026).
      *
      * @return array<string, mixed> `implementation`, `cerrada` (bool) y `siguiente` (la etapa que quedó en curso, o null).
      */
-    protected function aplicar_el_avance(Implementation $implementation, $etapa, $saltar, $nota)
+    protected function aplicar_el_avance(Implementation $implementation, $etapa, $saltar, $nota, $evidencia = null)
     {
         $actual = ImplementationStage::where('implementation_id', $implementation->id)
             ->where('stage_number', $etapa)
@@ -2256,6 +2308,13 @@ class ClaudeImplementationOpsController extends Controller
                 $datos['notas']  = isset($datos['notas']) && is_array($datos['notas']) ? $datos['notas'] : [];
                 $datos['notas'][] = ['texto' => $nota, 'at' => now()->toISOString(), 'origen' => 'claude'];
                 $actual->data    = $datos;
+            }
+
+            /* La evidencia con la que se completó la etapa: es lo que deja al plan declararla entregada. */
+            if ($evidencia !== null) {
+                $datos              = is_array($actual->data) ? $actual->data : [];
+                $datos['evidencia'] = array_merge($evidencia, ['at' => now()->toISOString(), 'origen' => 'claude']);
+                $actual->data       = $datos;
             }
 
             $actual->save();
@@ -4448,6 +4507,15 @@ class ClaudeImplementationOpsController extends Controller
             );
         }
 
+        /* 🔴 A quien viene de la prueba no se le manda el formulario (misión seguimiento-implementacion-contextual, 1/12/2026): sus datos ya están
+           en su sistema. Este freno va ANTES de los de ventana, plantilla y Martín, para que el motivo real no quede tapado. */
+        if ($accion === 'form_link' && app(FlujoDesdeLaPruebaService::class)->viene_de_la_prueba($client)) {
+            return $this->error_422(
+                'Este cliente viene de la prueba: los datos ya están en su sistema; no se le manda el formulario. No se mandó nada.',
+                ['motivo' => 'viene_de_la_prueba', 'client_id' => (int) $client->id]
+            );
+        }
+
         /* --- Freno 3: el contacto y el remitente. --- */
         $servicio = app(ImplementationSupportWhatsappService::class);
         $resuelto = $servicio->resolver_contacto($client, $this->texto_o_null($request->input('telefono')));
@@ -4513,6 +4581,17 @@ class ClaudeImplementationOpsController extends Controller
                 ],
                 'nota'             => $nota,
             ]), 200);
+        }
+
+        /* 🔴 Martín es el ejecutor ÚNICO del seguimiento (misión seguimiento-implementacion-contextual, 1/12/2026). Con el seguimiento del
+           cliente en curso, ninguna otra sesión manda un «seguimiento» por acá: se pisaría con el de Martín o con lo que él ya sabe. El
+           simulacro, las demás acciones y `actions` (que sólo registra lo que ya se hizo) no cambian. */
+        if ($accion === ImplementationFollowupService::ACCION
+            && ImplementationFollowup::where('client_id', (int) $client->id)->where('status', '!=', ImplementationFollowup::STATUS_TERMINADO)->exists()) {
+            return $this->error_422(
+                'El seguimiento de este cliente lo manda Martín: pedíselo por el seguimiento, o registrá tu contacto con POST claude/implementations/{id}/actions. No se mandó nada.',
+                ['motivo' => 'seguimiento_lo_manda_martin', 'client_id' => (int) $client->id]
+            );
         }
 
         /* --- Freno 5: confirmación por nombre. --- */

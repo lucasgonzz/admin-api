@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Models\Client;
 use App\Models\Lead;
 use App\Models\TrialInstance;
+use App\Services\ImplementationPlan\FlujoDesdeLaPruebaService;
 use App\Services\Prueba\PruebaDemoSetupService;
 use App\Services\Prueba\PruebaDnsService;
 use App\Services\Prueba\PruebaEnvService;
@@ -353,6 +354,9 @@ class ArmarPruebaJob implements ShouldQueue
 
     private function terminar(TrialInstance $instancia, Lead $lead, Client $client): void
     {
+        /* Era la primera vez que el sistema quedaba disponible (`lista_at` nulo)? Sólo en esa transición corre el plazo del flujo nuevo. */
+        $primera_vez = $instancia->lista_at === null;
+
         $instancia->estado           = TrialInstance::ESTADO_ASIGNADA;
         $instancia->etapa            = 'lista';
         $instancia->progreso         = 100;
@@ -367,6 +371,12 @@ class ArmarPruebaJob implements ShouldQueue
         }
 
         Log::info('ArmarPruebaJob: prueba lista.', ['instancia' => $instancia->nombre, 'slug' => $instancia->alias_slug, 'lead_id' => $lead->id]);
+
+        /* Flujo nuevo desde la prueba (1/12/2026): sin implementación, los 7 días corren desde que el sistema quedó disponible (`lista_at`),
+           sólo para una prueba NUEVA (después del corte) y sólo si eso alarga el plazo. Antes de la bienvenida y sin frenarla. */
+        if ($primera_vez) {
+            app(FlujoDesdeLaPruebaService::class)->al_quedar_disponible($client->fresh(), $instancia->lista_at);
+        }
 
         if ($lead_fresco !== null && (string) $lead_fresco->demo_setup_status === 'exitoso') {
             try {

@@ -678,6 +678,10 @@ Route::middleware('claude.task.key')
             ->whereNumber('id');
         Route::post('lead-compromisos/{id}/cancelar', 'Api\ClaudeLeadsExternosController@compromiso_cancelar_json')
             ->whereNumber('id');
+        /* La CUALIFICACIÓN real del lead (misión seguimiento-implementacion-contextual, 1/12/2026): negocio o necesidad + interés explícito o
+           acuerdo de retomar. Sólo LEE: no manda nada ni cambia el estado del lead. */
+        Route::get('leads/{id}/cualificacion', 'Api\ClaudeLeadCualificacionController@show_json')
+            ->whereNumber('id');
         /* Entrega real de los compromisos (misión entrega-real-compromisos, 1/12/2026): corregir el estado de un compromiso y reintentar un
            envío que Meta no entregó. Los dos con motivo y solicitante obligatorios, auditoría en `correcciones_auditadas` y `dry_run` por
            defecto TRUE. */
@@ -1076,6 +1080,17 @@ Route::middleware('claude.task.key')
         Route::post('implementations/{id}/advance', 'Api\ClaudeImplementationOpsController@advance_json')
             ->whereNumber('id');
 
+        /* El PLAN POR ETAPAS con evidencia (misión seguimiento-implementacion-contextual, 1/12/2026): las siete etapas más los hitos
+           prueba, validación, migración definitiva y aceptación, y nunca una etapa o un hito entregado sin evidencia. GET lee el plan;
+           POST plan lo activa o desactiva por implementación; POST hitos marca un hito (cumplido pide evidencia, no_aplica pide motivo).
+           🔴 dry_run por defecto TRUE en las dos escrituras. Sin migración: todo vive en implementation_stages.data. */
+        Route::get('implementations/{id}/plan', 'Api\ClaudeImplementationPlanController@show_json')
+            ->whereNumber('id');
+        Route::post('implementations/{id}/plan', 'Api\ClaudeImplementationPlanController@activar_json')
+            ->whereNumber('id');
+        Route::post('implementations/{id}/hitos', 'Api\ClaudeImplementationPlanController@hitos_json')
+            ->whereNumber('id');
+
         /* Registrar lo que se hizo POR FUERA (un WhatsApp mandado por WhatsApp Web, un mail, una llamada). 🔴 Solo
            REGISTRA: no manda nada. Escribe la huella en data.actions[] de la etapa (así el checklist del panel se
            tilda) y, con canal=whatsapp_web, el saliente del hilo con whatsapp_message_id "waweb-<uuid>" (nunca
@@ -1122,6 +1137,12 @@ Route::middleware('claude.task.key')
            seguimiento-de-implementaciones, 11/11/2026): listar, alta manual y cambios (con evento source lucas). */
         Route::get('implementation-followups', 'Api\ClaudeImplementationFollowupController@index');
         Route::post('implementation-followups', 'Api\ClaudeImplementationFollowupController@store');
+        /* Las ALERTAS del seguimiento que verifica el Coordinador (misión seguimiento-implementacion-contextual, 1/12/2026): los avisos a
+           Lucas (frenado, fallido, pedido de Martín, envío incierto, entrega_fallida y entrega_revisar) sin verificar, y la verificación.
+           Van antes de `implementation-followups/{id}` para que una ruta fija no la capture el comodín. */
+        Route::get('implementation-followups/alertas', 'Api\ClaudeImplementationFollowupController@alertas');
+        Route::post('implementation-followups/alertas/{evento}/verificar', 'Api\ClaudeImplementationFollowupController@verificar_alerta')
+            ->whereNumber('evento');
         Route::patch('implementation-followups/{id}', 'Api\ClaudeImplementationFollowupController@update')
             ->whereNumber('id');
 
