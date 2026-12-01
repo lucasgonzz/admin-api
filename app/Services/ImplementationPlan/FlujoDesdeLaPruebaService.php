@@ -470,7 +470,7 @@ class FlujoDesdeLaPruebaService
             }
 
             if (in_array('success', $estados, true) && ! in_array('importing', $estados, true) && ! in_array('failed', $estados, true)) {
-                $candidatos[] = ['fuente' => 'import_status', 'momento' => Carbon::parse((string) $cuarta->updated_at)];
+                $candidatos[] = ['fuente' => 'import_status', 'momento' => $this->momento_de_la_importacion($cuarta, $datos['import_status'])];
             }
         }
 
@@ -482,6 +482,54 @@ class FlujoDesdeLaPruebaService
         }
 
         return $elegido;
+    }
+
+    /**
+     * El instante en que terminó la importación por IA. NUNCA el `updated_at` de la etapa 4: el hito `validacion` se guarda en esa misma
+     * fila, así que `updated_at` pasa a ser la hora del registro del hito y descartaba el mensaje del dueño por «anterior a la carga».
+     *
+     * Dato propio: `import_status.<categoría>.imported_at` (lo escribe `ImplementationImportService::set_import_status` al pasar a
+     * `success`); como la carga recién está completa cuando termina la última categoría, vale el MÁS TARDÍO de los `imported_at` de las
+     * categorías en `success`. Si ninguna lo trae (estados viejos o escritos a mano), se usa el primer instante en que se observó la
+     * carga, guardado en `data.import_status_visto_at` de la etapa 4 de forma idempotente (se escribe una sola vez, sin tocar `updated_at`).
+     *
+     * @param ImplementationStage  $cuarta        La etapa 4.
+     * @param array<string, mixed> $import_status El `import_status` ya leído de la etapa.
+     *
+     * @return Carbon
+     */
+    protected function momento_de_la_importacion(ImplementationStage $cuarta, array $import_status): Carbon
+    {
+        $mas_tardio = null;
+        foreach ($import_status as $categoria) {
+            if (! is_array($categoria) || (string) ($categoria['status'] ?? '') !== 'success' || empty($categoria['imported_at'])) {
+                continue;
+            }
+            try {
+                $momento = Carbon::parse((string) $categoria['imported_at']);
+            } catch (\Throwable $e) {
+                continue;
+            }
+            if ($mas_tardio === null || $momento->greaterThan($mas_tardio)) {
+                $mas_tardio = $momento;
+            }
+        }
+
+        if ($mas_tardio !== null) {
+            return $mas_tardio;
+        }
+
+        // Sin dato propio: el primer instante observado, fijado una sola vez (updated_at no se mueve: updateQuietly sin timestamps).
+        $datos = is_array($cuarta->data) ? $cuarta->data : [];
+        if (empty($datos['import_status_visto_at'])) {
+            $datos['import_status_visto_at'] = AppTime::now()->toIso8601String();
+            $cuarta->timestamps = false;
+            $cuarta->data       = $datos;
+            $cuarta->saveQuietly();
+            $cuarta->timestamps = true;
+        }
+
+        return Carbon::parse((string) $datos['import_status_visto_at']);
     }
 
     /**
