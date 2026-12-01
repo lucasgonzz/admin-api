@@ -678,6 +678,13 @@ Route::middleware('claude.task.key')
             ->whereNumber('id');
         Route::post('lead-compromisos/{id}/cancelar', 'Api\ClaudeLeadsExternosController@compromiso_cancelar_json')
             ->whereNumber('id');
+        /* Entrega real de los compromisos (misión entrega-real-compromisos, 1/12/2026): corregir el estado de un compromiso y reintentar un
+           envío que Meta no entregó. Los dos con motivo y solicitante obligatorios, auditoría en `correcciones_auditadas` y `dry_run` por
+           defecto TRUE. */
+        Route::post('lead-compromisos/{id}/corregir', 'Api\ClaudeCorreccionesDeEntregaController@corregir_compromiso_json')
+            ->whereNumber('id');
+        Route::post('lead-compromisos/{id}/reintentar', 'Api\ClaudeCorreccionesDeEntregaController@reintentar_compromiso_json')
+            ->whereNumber('id');
         Route::post('leads/status-batch', 'Api\ClaudeLeadsPipelineController@update_status_batch_json');
         Route::post('leads/{id}/status', 'Api\ClaudeLeadsPipelineController@update_status_json');
 
