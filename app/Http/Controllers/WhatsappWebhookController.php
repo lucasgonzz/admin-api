@@ -39,6 +39,7 @@ use App\Services\LeadCompromisoEntregaService;
 use App\Services\LeadDocNumberGenerator;
 use App\Services\LeadEscalationWhatsappService;
 use App\Services\LeadWhatsappInboundAudioService;
+use App\Services\PruebaWhatsappService;
 use App\Services\WhatsappErrorDeMeta;
 use App\Services\WhatsappFallosDeEntregaService;
 use App\Services\LeadWhatsappOnboardingService;
@@ -657,11 +658,19 @@ class WhatsappWebhookController extends Controller
                     $updates['whatsapp_delivered_at'] = now();
                 }
             } elseif ($status === 'fallido') {
-                $motivo = $this->extract_delivery_failure_reason($payload);
+                // Etapa B: el motivo sale de la misma extracción que usan leads y compromisos (entiende la forma de Kapso,
+                // `message.kapso.statuses[*].errors`) y nunca incluye el href de Meta ni teléfonos.
+                $extraido = WhatsappErrorDeMeta::extraer($payload);
+                $motivo   = $extraido['texto'] !== '' ? $extraido['texto'] : $this->extract_delivery_failure_reason($payload);
                 Log::channel('daily')->warning('WhatsApp webhook: entrega fallida de un mensaje de soporte.', [
                     'support_message_id' => (int) $locked->id,
+                    'codigo'             => $extraido['codigo'],
                     'motivo_extraido'    => $motivo !== '' ? $motivo : '(no se pudo extraer)',
                 ]);
+                // Se guarda el motivo (antes sólo iba al log) sin pisar uno que ya hubiera.
+                if ($motivo !== '' && trim((string) $locked->whatsapp_send_error) === '') {
+                    $updates['whatsapp_send_error'] = mb_substr($motivo, 0, 1000);
+                }
                 $fallo_aplicado = true;
             }
 
@@ -674,6 +683,10 @@ class WhatsappWebhookController extends Controller
         // seguidos con el mismo código, así 7 clientes con la cuenta caída son UNA alerta y no siete.
         if ($fallo_aplicado) {
             app(WhatsappFallosDeEntregaService::class)->registrar_y_alertar(WhatsappFalloDeEntrega::CANAL_SOPORTE, (int) $message->id, WhatsappErrorDeMeta::extraer($payload));
+
+            // Etapa B: si el mensaje era el empujón de un hito de la prueba, la fila deja de decir «enviado» y queda para revisar
+            // (así el hito no cuenta como avisado y el comando no lo repite solo).
+            app(PruebaWhatsappService::class)->marcar_hito_para_revisar((int) $message->id, WhatsappErrorDeMeta::extraer($payload)['texto']);
         }
 
         // Aviso en tiempo real a las bandejas abiertas (cambian los ticks del mensaje), solo si algo cambió.

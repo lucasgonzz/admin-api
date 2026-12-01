@@ -744,6 +744,21 @@ class PruebaWhatsappService
         $orden  = $this->pruebas->orden_del_recorrido($client);
         $omitir = isset($hitos['sin_soporte']) ? $hitos['sin_soporte'] : [];
 
+        /* Misión entrega-real-compromisos (etapa B): un hito que la API aceptó pero Meta no entregó queda en `revisar`. Mientras
+           siga ahí no sale ESE hito ni ningún otro: con la cuenta caída cada empujón nuevo fallaría igual (cadena de mensajes) y
+           repetir el mismo en cada corrida sería un bucle. Se destraba sólo con una persona (carril de corrección). */
+        $en_revision = PruebaWhatsappEnvio::query()
+            ->where('client_id', (int) $client->id)
+            ->where('plantilla', 'like', PruebaPlantillasService::PASO_PREFIJO . '%')
+            ->where('estado', PruebaWhatsappEnvio::ESTADO_REVISAR)
+            ->orderByDesc('id')
+            ->first();
+        if ($en_revision !== null) {
+            return ['paso' => null, 'plantilla' => null, 'estado' => 'hito_en_revision',
+                'detalle' => 'El empujón del hito ' . (string) $en_revision->hito . ' no llegó (' . (trim((string) $en_revision->detalle) !== '' ? trim((string) $en_revision->detalle) : 'Meta no lo entregó') . '): se revisa a mano.',
+                'sin_plantilla' => null];
+        }
+
         if (! Prueba\PruebaSettings::novedades_para($client)) {
             $proximo = PruebaDelClienteService::proximo_hito_faltante($hitos['hitos'], $omitir, $orden);
             if ($proximo === null) {
@@ -807,6 +822,31 @@ class PruebaWhatsappService
         }
 
         return ['paso' => null, 'plantilla' => null, 'estado' => 'sin_hito_faltante', 'detalle' => 'No queda ningún paso sin mandar: ya cumplió o ya se le nombró todo.', 'sin_plantilla' => null];
+    }
+
+    /**
+     * Cuando Meta informa que el mensaje de un hito falló, la fila del hito pasa de `enviado` a `revisar` (etapa B).
+     *
+     * Sólo toca filas de hitos (`cc_prueba_paso_*`) que siguen en `enviado` y apuntan a ese mensaje de soporte: la bienvenida, la
+     * encuesta, los archivos y el video conservan su estado (su mensaje sí registra el fallo y suma a la alerta). Es idempotente:
+     * un `failed` repetido no encuentra ninguna fila en `enviado`.
+     *
+     * @param int    $support_message_id Id del `support_message` que falló.
+     * @param string $motivo            Motivo de Meta ya extraído («Código 131042 — …»); queda en `detalle`.
+     *
+     * @return int Cuántas filas pasaron a `revisar`.
+     */
+    public function marcar_hito_para_revisar(int $support_message_id, string $motivo): int
+    {
+        return PruebaWhatsappEnvio::query()
+            ->where('support_message_id', $support_message_id)
+            ->where('plantilla', 'like', PruebaPlantillasService::PASO_PREFIJO . '%')
+            ->where('estado', PruebaWhatsappEnvio::ESTADO_ENVIADO)
+            ->update([
+                'estado'     => PruebaWhatsappEnvio::ESTADO_REVISAR,
+                'detalle'    => $motivo !== '' ? mb_substr($motivo, 0, 500) : 'Meta informó que no entregó el mensaje.',
+                'updated_at' => AppTime::now(),
+            ]);
     }
 
     /**
