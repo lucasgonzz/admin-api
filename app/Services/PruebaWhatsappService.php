@@ -471,8 +471,8 @@ class PruebaWhatsappService
             }
 
             try {
-                /* La misma guarda que el empujón: con un seguimiento contextual en curso, hablando ya con el equipo o con un acuerdo vigente («Juan llama primero»), no se le manda encima. */
-                if ($this->guarda_del_seguimiento_contextual($client) !== null || app(Prueba\GuardaDeContextoDelEmpujeService::class)->acuerdo_vigente($client) !== null) {
+                /* La misma guarda que el empujón: con un seguimiento contextual en curso, o hablando ya con el equipo, no se le manda encima. (La bienvenida no se suspende por un acuerdo: decisión P2.) */
+                if ($this->guarda_del_seguimiento_contextual($client) !== null) {
                     continue;
                 }
 
@@ -563,6 +563,15 @@ class PruebaWhatsappService
         $contexto = app(Prueba\GuardaDeContextoDelEmpujeService::class);
         $guarda   = $contexto->antes_de_escribir($client, $lead);
         if ($guarda !== null) {
+            /* La BIENVENIDA no se suspende por un acuerdo (decisión P2 de Lucas, misión leads-referidos-compromisos): es la primera vez que el
+               negocio sabe quién le escribe y no es un seguimiento. Si todavía no salió, sale; después de ella, el acuerdo manda. */
+            if ($guarda['motivo'] === \App\Models\PruebaEmpujeOmitido::MOTIVO_ACUERDO_VIGENTE && $this->la_bienvenida_esta_pendiente($client)) {
+                $bienvenida = $this->enviar_bienvenida_a($client, $lead);
+                if ($bienvenida['estado'] !== 'ya_enviada') {
+                    return ['estado' => 'bienvenida_' . $bienvenida['estado'], 'detalle' => $bienvenida['detalle']];
+                }
+            }
+
             $contexto->registrar_omision($client, $lead, $guarda);
 
             return ['estado' => $guarda['estado'], 'detalle' => $guarda['detalle']];
@@ -651,6 +660,22 @@ class PruebaWhatsappService
         }
 
         return ['estado' => $envio['estado'] === 'enviado' ? 'enviado' : $envio['estado'], 'detalle' => $envio['detalle'] !== null ? $envio['detalle'] : $eleccion['plantilla']];
+    }
+
+    /**
+     * Si la bienvenida de la prueba todavía no salió (ninguna fila `enviado` de las plantillas de bienvenida).
+     *
+     * @param Client $client El cliente en prueba.
+     *
+     * @return bool
+     */
+    protected function la_bienvenida_esta_pendiente(Client $client): bool
+    {
+        return ! PruebaWhatsappEnvio::query()
+            ->where('client_id', (int) $client->id)
+            ->whereIn('plantilla', PruebaPlantillasService::BIENVENIDAS)
+            ->where('estado', PruebaWhatsappEnvio::ESTADO_ENVIADO)
+            ->exists();
     }
 
     /** Días hábiles sin contacto del equipo ni del cliente por la implementación a partir de los cuales el empujón genérico vuelve a salir. */

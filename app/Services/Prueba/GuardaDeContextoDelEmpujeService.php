@@ -17,6 +17,7 @@ use App\Models\SupportMessage;
 use App\Models\WhatsappPersonalMessage;
 use App\Services\ImplementationFollowups\DiasHabiles;
 use App\Services\ImplementationFollowups\LecturaDelSeguimientoService;
+use App\Services\LeadCompromisoService;
 use App\Services\PruebaDelClienteService;
 use App\Services\PruebaPlantillasService;
 use Carbon\Carbon;
@@ -172,10 +173,18 @@ class GuardaDeContextoDelEmpujeService
                     ? 'juan_llama_primero'
                     : ((bool) $compromiso->escribe_lucas ? 'escribe_lucas' : 'compromiso_abierto');
 
-                return $this->guarda(PruebaEmpujeOmitido::MOTIVO_ACUERDO_VIGENTE, $submotivo,
+                $guarda = $this->guarda(PruebaEmpujeOmitido::MOTIVO_ACUERDO_VIGENTE, $submotivo,
                     'Hay un compromiso del lead (' . (string) $compromiso->accion . ', ' . (string) $compromiso->status . ') que manda sobre lo que se le escribe: '
                     . mb_substr((string) $compromiso->resumen, 0, 160),
                     ['compromiso_id' => (int) $compromiso->id]);
+
+                /* Con el motor de compromisos PRENDIDO el resultado sigue llamándose `compromiso_vigente` (el de la misión leads-referidos-compromisos);
+                   con el motor apagado es `acuerdo_vigente`. El motivo asentado en la omisión es el mismo. */
+                if (LeadCompromisoService::suspende_los_seguimientos($lead)) {
+                    $guarda['estado'] = 'compromiso_vigente';
+                }
+
+                return $guarda;
             }
         }
 
