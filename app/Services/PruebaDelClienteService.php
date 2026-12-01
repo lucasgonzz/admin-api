@@ -7,6 +7,7 @@ use App\Models\Client;
 use App\Models\DemoEventoRecibido;
 use App\Models\Lead;
 use App\Models\PruebaWhatsappEnvio;
+use App\Models\SupportMessage;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use App\Services\Prueba\PruebaCicloService;
@@ -318,7 +319,7 @@ class PruebaDelClienteService
      */
     public function estado_remoto(Client $client): array
     {
-        $vacio = ['disponible' => false, 'motivo' => null, 'vence_at' => null, 'vencida' => null, 'semilla_presente' => null, 'hitos' => [], 'imagenes' => null, 'estado_real' => null];
+        $vacio = ['disponible' => false, 'motivo' => null, 'vence_at' => null, 'vencida' => null, 'semilla_presente' => null, 'hitos' => [], 'imagenes' => null, 'estado_real' => null, 'primer_recorrido' => null];
 
         try {
             $resultado = $this->puente->reenviar($client, 'GET', self::RUTA_ESTADO_REMOTO, null);
@@ -366,7 +367,24 @@ class PruebaDelClienteService
             'hitos'            => $hitos,
             'imagenes'         => PruebaVencimientoService::leer_cupo_imagenes($cuerpo),
             'estado_real'      => self::leer_estado_real($cuerpo),
+            'primer_recorrido' => self::leer_primer_recorrido($cuerpo),
         ];
+    }
+
+    /** Valida el dato opcional antes de mostrarlo en el seguimiento de la prueba. */
+    private static function leer_primer_recorrido(array $cuerpo): ?array
+    {
+        $recorrido = $cuerpo['primer_recorrido'] ?? null;
+        if (! is_array($recorrido)
+            || ! is_string($recorrido['video_id'] ?? null)
+            || ! is_string($recorrido['url'] ?? null)
+            || ! is_int($recorrido['posicion_ms'] ?? null)
+            || ! is_numeric($recorrido['porcentaje_visto'] ?? null)
+            || ! is_bool($recorrido['completo'] ?? null)) {
+            return null;
+        }
+
+        return array_intersect_key($recorrido, array_flip(['video_id', 'url', 'posicion_ms', 'porcentaje_visto', 'completo']));
     }
 
     /**
@@ -569,6 +587,7 @@ class PruebaDelClienteService
                 'imagenes'         => $remoto['imagenes'],
                 'cupo_imagenes_estado' => $remoto['imagenes'] === null ? 'version_vieja' : 'ok',
                 'estado_real'      => $remoto['estado_real'],
+                'primer_recorrido' => $remoto['primer_recorrido'] ?? null,
             ];
         }
 
@@ -582,6 +601,7 @@ class PruebaDelClienteService
             'imagenes'         => null,
             'cupo_imagenes_estado' => $remoto['motivo'] ?? null,
             'estado_real'      => null,
+            'primer_recorrido' => null,
         ];
     }
 
@@ -660,6 +680,10 @@ class PruebaDelClienteService
             ->limit(30)
             ->get();
 
+        $mensajes_soporte = SupportMessage::query()->whereIn(
+            'id', $envios->where('plantilla', PruebaPlantillasService::BIENVENIDA_PRIMER_RECORRIDO)->pluck('support_message_id')->filter()
+        )->get()->keyBy('id');
+
         $bienvenida = $envios->first(function ($envio) {
             return in_array($envio->plantilla, PruebaPlantillasService::BIENVENIDAS, true) && $envio->estado === PruebaWhatsappEnvio::ESTADO_ENVIADO;
         });
@@ -693,6 +717,7 @@ class PruebaDelClienteService
             'hitos_lista'         => $lista,
             'imagenes'            => $hitos['imagenes'],
             'cupo_imagenes_estado' => $hitos['cupo_imagenes_estado'],
+            'primer_recorrido'    => $hitos['primer_recorrido'] ?? null,
             'proximo_hito'        => $proximo,
             'proximo_hito_label'  => self::label_del_hito($proximo),
             'bienvenida_enviada'  => $bienvenida !== null,
@@ -700,14 +725,28 @@ class PruebaDelClienteService
             'bienvenida_at'       => $bienvenida !== null && $bienvenida->enviado_at !== null ? $bienvenida->enviado_at->toIso8601String() : null,
             'omisiones'           => Prueba\GuardaDeContextoDelEmpujeService::omisiones_de((int) $client->id, 10),
             'ultimo_empujon_at'   => $ultimo_empujon !== null && $ultimo_empujon->enviado_at !== null ? $ultimo_empujon->enviado_at->toIso8601String() : null,
-            'envios'              => $envios->map(function ($envio) {
+            'envios'              => $envios->map(function ($envio) use ($mensajes_soporte) {
+                $estado_entrega = null;
+                $detalle = $envio->detalle;
+                if ($envio->plantilla === Prueba\PrimerRecorridoWhatsappService::PLANTILLA) {
+                    $estado_entrega = in_array($envio->estado, ['entregado', 'leido'], true) ? $envio->estado : null;
+                    if ($envio->estado === PruebaWhatsappEnvio::ESTADO_REVISAR && $envio->whatsapp_message_id !== null) {
+                        $estado_entrega = 'fallido';
+                    }
+                } elseif ($envio->plantilla === PruebaPlantillasService::BIENVENIDA_PRIMER_RECORRIDO) {
+                    $mensaje = $mensajes_soporte->get($envio->support_message_id);
+                    $estado_entrega = $mensaje->whatsapp_delivery_status ?? null;
+                    $detalle = $mensaje->whatsapp_send_error ?? $detalle;
+                }
+
                 return [
                     'id'                  => (int) $envio->id,
                     'plantilla'           => $envio->plantilla,
                     'canal'               => $envio->canal !== null ? (string) $envio->canal : PruebaWhatsappEnvio::CANAL_WHATSAPP,
                     'hito'                => $envio->hito,
                     'estado'              => $envio->estado,
-                    'detalle'             => $envio->detalle,
+                    'detalle'             => $detalle,
+                    'estado_entrega'      => $estado_entrega,
                     'whatsapp_message_id' => $envio->whatsapp_message_id,
                     'enviado_at'          => $envio->enviado_at !== null ? $envio->enviado_at->toIso8601String() : null,
                     'created_at'          => $envio->created_at !== null ? $envio->created_at->toIso8601String() : null,

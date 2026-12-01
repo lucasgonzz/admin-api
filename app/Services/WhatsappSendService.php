@@ -78,9 +78,9 @@ class WhatsappSendService
      *
      * @return self
      */
-    public function sin_reintentos(): self
+    public function sin_reintentos(bool $activar = true): self
     {
-        $this->sin_reintentos = true;
+        $this->sin_reintentos = $activar;
 
         return $this;
     }

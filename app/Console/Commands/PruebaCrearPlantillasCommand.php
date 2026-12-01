@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Models\WhatsappConfig;
 use App\Services\MetaTemplateService;
 use App\Services\PruebaPlantillasService;
 use Illuminate\Console\Command;
@@ -23,7 +24,8 @@ class PruebaCrearPlantillasCommand extends Command
     /**
      * @var string
      */
-    protected $signature = 'prueba:crear-plantillas {--crear : Crea de verdad en Meta y registra; sin esto solo lista}';
+    protected $signature = 'prueba:crear-plantillas {--crear : Crea de verdad en Meta y registra; sin esto solo lista}
+        {--primer-recorrido : Prepara solamente los dos saludos del primer recorrido, cada uno en su canal}';
 
     /**
      * @var string
@@ -44,7 +46,15 @@ class PruebaCrearPlantillasCommand extends Command
             $this->warn('Simulación: no se crea nada en Meta ni se escribe ninguna fila. Repetí con --crear para crearlas.');
         }
 
-        $resultados = $plantillas->crear_las_que_faltan($meta, $crear);
+        $primer_recorrido = (bool) $this->option('primer-recorrido');
+        $resultados = $plantillas->crear_las_que_faltan($meta, $crear, $primer_recorrido ? PruebaPlantillasService::BIENVENIDA_PRIMER_RECORRIDO : null);
+        if ($primer_recorrido) {
+            if (! $crear) {
+                $this->line('WhatsApp de Soporte · ' . PruebaPlantillasService::IDIOMA . ' · {{1}} nombre, {{2}} dirección de ingreso');
+                $this->line(PruebaPlantillasService::cuerpo_de(PruebaPlantillasService::BIENVENIDA_PRIMER_RECORRIDO));
+            }
+            $resultados[] = $this->plantilla_del_asistente($plantillas, $meta, $crear);
+        }
 
         $filas = [];
         $con_error = 0;
@@ -69,5 +79,43 @@ class PruebaCrearPlantillasCommand extends Command
         }
 
         return 0;
+    }
+
+    /** Simula o registra el saludo en Meta en la WABA propia del asistente. */
+    private function plantilla_del_asistente(PruebaPlantillasService $plantillas, MetaTemplateService $meta, bool $crear): array
+    {
+        $definicion = $plantillas->definicion_primer_recorrido_del_asistente();
+        $nombre = $definicion['name'];
+        $detalle = 'WhatsApp del asistente · ' . $definicion['language'] . ' · {{1}} nombre, {{2}} enlace';
+        if (! $crear) {
+            $this->line($definicion['components'][0]['text']);
+
+            return ['plantilla' => $nombre, 'resultado' => 'se_crearia', 'meta_status' => null, 'detalle' => $detalle];
+        }
+
+        $canal = WhatsappConfig::canalListo(WhatsappConfig::PROPOSITO_ASISTENTE);
+        if ($canal === null || $canal->test_mode) {
+            return ['plantilla' => $nombre, 'resultado' => 'meta_rechazo', 'meta_status' => null, 'detalle' => 'El canal del asistente todavía no está listo.'];
+        }
+
+        $listado = $meta->listar(['name' => $nombre], $canal);
+        if (! $listado['ok']) {
+            return ['plantilla' => $nombre, 'resultado' => 'meta_rechazo', 'meta_status' => null, 'detalle' => $listado['mensaje']];
+        }
+
+        foreach ($listado['datos'] as $fila) {
+            if (($fila['name'] ?? null) === $nombre && ($fila['language'] ?? null) === $definicion['language']) {
+                return ['plantilla' => $nombre, 'resultado' => 'ya_registrada', 'meta_status' => $fila['status'] ?? null, 'detalle' => $detalle];
+            }
+        }
+
+        $resultado = $meta->crear_en_canal($definicion, $canal);
+
+        return [
+            'plantilla' => $nombre,
+            'resultado' => $resultado['ok'] ? 'creada' : 'meta_rechazo',
+            'meta_status' => $resultado['datos']['status'] ?? null,
+            'detalle' => $resultado['ok'] ? $detalle : $resultado['mensaje'],
+        ];
     }
 }

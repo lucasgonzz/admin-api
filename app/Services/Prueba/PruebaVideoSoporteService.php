@@ -132,6 +132,10 @@ class PruebaVideoSoporteService
      */
     public function videos_del_cliente(Client $client): array
     {
+        if (PrimerRecorridoWhatsappService::habilitado_para($client)) {
+            return [];
+        }
+
         $entregas = PruebaWhatsappEnvio::query()
             ->where('client_id', (int) $client->id)
             ->where('plantilla', 'like', self::PLANTILLA_PREFIJO . '%')
@@ -261,6 +265,10 @@ class PruebaVideoSoporteService
         if (! app(PruebaDelClienteService::class)->es_cliente_en_prueba($client)
             || (string) $client->estado !== PruebaCicloService::CLIENTE_PRUEBA) {
             return ['estado' => 'no_es_prueba', 'detalle' => null];
+        }
+
+        if (PrimerRecorridoWhatsappService::habilitado_para($client)) {
+            return ['estado' => 'reemplazado', 'detalle' => null];
         }
 
         if ($this->ya_resuelto($client)) {

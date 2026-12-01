@@ -416,6 +416,7 @@ class PruebaPoolService
             $instancia->progreso    = 5;
             $instancia->error       = null;
             $instancia->asignada_at = now();
+            $instancia->primer_recorrido_url = PrimerRecorridoWhatsappService::url_configurada();
             $instancia->save();
 
             return $instancia;

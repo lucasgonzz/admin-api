@@ -432,6 +432,7 @@ return [
     // Prueba gratuita de 7 días (misión prueba-alta-instancia, 3/11/2026): el pool de instancias
     // `prueba-NN` del VPS y el alta desde la landing. Lo consumen App\Services\Prueba\*.
     'prueba' => [
+        'primer_recorrido_url' => env('PRIMER_RECORRIDO_URL', ''),
         'deepseek_api_key' => env('PRUEBA_DEEPSEEK_API_KEY'),
 
         // 🔴 Interruptor PROPIO de escritura del DNS de las pruebas (decisión D9), independiente de
