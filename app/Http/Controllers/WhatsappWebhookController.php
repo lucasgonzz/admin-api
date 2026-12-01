@@ -20,6 +20,7 @@ use App\Models\LeadPipelineStatus;
 use App\Models\SupportMessage;
 use App\Models\SupportTicket;
 use App\Models\WhatsappConfig;
+use App\Models\WhatsappFalloDeEntrega;
 use App\Jobs\ReenviarReaccionAlAsistenteJob;
 use App\Services\AsistenteDemoLeadService;
 use App\Services\AsistenteReaccionService;
@@ -34,9 +35,12 @@ use App\Services\ImplementationConversationService;
 use App\Services\CloserNotificationService;
 use App\Services\LeadAiSuggestionScheduler;
 use App\Services\LeadBroadcastService;
+use App\Services\LeadCompromisoEntregaService;
 use App\Services\LeadDocNumberGenerator;
 use App\Services\LeadEscalationWhatsappService;
 use App\Services\LeadWhatsappInboundAudioService;
+use App\Services\WhatsappErrorDeMeta;
+use App\Services\WhatsappFallosDeEntregaService;
 use App\Services\LeadWhatsappOnboardingService;
 use App\Services\LeadWhatsappReactionService;
 use App\Services\SistemaQueryService;
@@ -450,61 +454,84 @@ class WhatsappWebhookController extends Controller
                 return;
             }
 
-            // Campos a actualizar según el tipo de evento de entrega.
-            if ($status === 'entregado') {
-                $message->update([
-                    'whatsapp_delivery_status' => 'entregado',
-                    'whatsapp_delivered_at'    => now(),
-                ]);
-            } elseif ($status === 'leido') {
-                // Un mensaje leído siempre fue entregado. Si el evento delivered no llegó antes,
-                // completar whatsapp_delivered_at en el mismo update para mantener consistencia.
-                $updates = [
-                    'whatsapp_delivery_status' => 'leido',
-                    'whatsapp_seen_at'         => now(),
-                ];
-                if ($message->whatsapp_delivered_at === null) {
+            // Motivo de Meta (sólo tiene sentido en un fallo): se extrae una vez, de `message.kapso.statuses[*].errors` y las demás
+            // ubicaciones conocidas. Nunca incluye el href (trae el id del negocio de Meta) ni teléfonos.
+            $motivo = $status === 'fallido' ? WhatsappErrorDeMeta::extraer($payload) : ['codigo' => null, 'titulo' => '', 'detalle' => '', 'texto' => ''];
+            $reason = (string) $motivo['texto'];
+
+            /*
+             * 🔴 Entrega real (misión entrega-real-compromisos, 1/12/2026): el estado SÓLO SUBE y se decide bajo candado de fila.
+             * Orden: fallido (1) < entregado (2) < leído (3). Un `delivered` tardío no baja un `read`, un `failed` tardío no pisa un
+             * `delivered` y un evento repetido no se aplica dos veces (los sellos de entrega se ponen una sola vez). Es el mismo
+             * criterio que el webhook de SOPORTE. Antes la rama de leads pisaba con lo que llegara.
+             */
+            $rank = ['fallido' => 1, 'entregado' => 2, 'leido' => 3];
+
+            $resultado = DB::transaction(function () use ($message, $status, $rank, $reason) {
+                // Fila fresca y bloqueada: el estado que cuenta es el de AHORA, no el que se leyó al buscar el wamid.
+                $locked = LeadMessage::query()->lockForUpdate()->find($message->id);
+                if ($locked === null) {
+                    return ['aplicado' => false, 'actual' => null];
+                }
+
+                $estado_actual = (string) $locked->whatsapp_delivery_status;
+                $rango_actual  = isset($rank[$estado_actual]) ? $rank[$estado_actual] : 0;
+                if ($rank[$status] <= $rango_actual) {
+                    // Evento repetido o llegado fuera de orden: el estado guardado ya es igual o más avanzado.
+                    return ['aplicado' => false, 'actual' => $estado_actual];
+                }
+
+                $updates = ['whatsapp_delivery_status' => $status];
+                if ($status === 'entregado') {
                     $updates['whatsapp_delivered_at'] = now();
+                } elseif ($status === 'leido') {
+                    // Un mensaje leído siempre fue entregado. Si el evento delivered no llegó antes,
+                    // completar whatsapp_delivered_at en el mismo update para mantener consistencia.
+                    $updates['whatsapp_seen_at'] = now();
+                    if ($locked->whatsapp_delivered_at === null) {
+                        $updates['whatsapp_delivered_at'] = now();
+                    }
+                } else {
+                    // Motivo legible del fallo, si Kapso/Meta lo incluye en el payload. Solo se guarda si se
+                    // pudo extraer algo, para no pisar un motivo ya capturado en el call site del envío.
+                    if ($reason !== '') {
+                        $updates['whatsapp_send_error'] = $reason;
+                    }
                 }
-                $message->update($updates);
-            } elseif ($status === 'fallido') {
-                $updates = ['whatsapp_delivery_status' => 'fallido'];
 
-                // Motivo legible del fallo, si Kapso/Meta lo incluye en el payload. Solo se guarda si se
-                // pudo extraer algo, para no pisar un motivo ya capturado en el call site del envío.
-                $reason = $this->extract_delivery_failure_reason($payload);
-                if ($reason !== '') {
-                    $updates['whatsapp_send_error'] = $reason;
-                }
+                $locked->update($updates);
 
+                return ['aplicado' => true, 'actual' => $status];
+            });
+
+            if ($status === 'fallido' && $resultado['aplicado']) {
                 /*
-                 * 🔴 Payload crudo del fallo, al log. NO es debug que haya que sacar después.
-                 *
-                 * Medido el 2/9/2026: de las 84 entregas fallidas de toda la historia, CERO tenían
-                 * `whatsapp_send_error` cargado. O sea que extract_delivery_failure_reason() busca
-                 * el array de errores en cuatro lugares y Kapso no lo manda en ninguno de los
-                 * cuatro — pero no sabemos dónde SÍ lo manda, porque nunca guardamos un payload
-                 * entero para mirarlo.
-                 *
-                 * Sin el código de Meta (131026 número inexistente, 131050 el usuario frenó los
-                 * mensajes, etc.) no se puede distinguir un fallo reintentable de un número que
-                 * bloqueó, y esa distinción es justamente lo que decide si la fila va en rojo.
-                 * Tampoco se puede inferir del patrón: 33 de los 54 leads con una entrega fallida
-                 * después recibieron mensajes sin problema.
-                 *
-                 * Con esto, el primer fallo que ocurra deja el payload completo en el log y ahí se
-                 * ve la forma real. Recién con eso se puede ensanchar la extracción y clasificar
-                 * solo. Se loguea únicamente en el fallo (13 en septiembre: no es volumen) y sin
-                 * el teléfono, que no aporta a la forma del payload y es dato de contacto.
+                 * Payload crudo del fallo, al log (sin teléfonos). Medido el 2/9/2026: de las 84 entregas fallidas de toda la
+                 * historia, CERO tenían `whatsapp_send_error` porque la extracción no miraba `message.kapso.statuses[*].errors`.
+                 * Se deja el payload entero en el log para poder releer la forma real si Kapso la vuelve a cambiar.
                  */
                 Log::channel('daily')->warning('WhatsApp webhook: entrega fallida, payload crudo para relevar el código de Meta.', [
                     'lead_id'         => (int) $message->lead_id,
                     'message_id'      => (int) $message->id,
+                    'codigo'          => $motivo['codigo'],
                     'motivo_extraido' => $reason !== '' ? $reason : '(no se pudo extraer)',
                     'payload'         => self::redactar_telefonos($payload),
                 ]);
+            }
 
-                $message->update($updates);
+            // Registro del fallo (una vez por mensaje) y alerta si hay varios seguidos con el mismo código. Idempotente.
+            if ($resultado['actual'] === 'fallido') {
+                app(WhatsappFallosDeEntregaService::class)->registrar_y_alertar(WhatsappFalloDeEntrega::CANAL_LEAD, (int) $message->id, $motivo);
+            }
+
+            // El compromiso que dejó este mensaje espera la confirmación de Meta: se lleva a ejecutado (entregado/leído) o a revisar
+            // (fallido). Se aplica con el estado ACTUAL del mensaje, así un evento repetido o tardío es idempotente.
+            if ($resultado['actual'] !== null && $resultado['actual'] !== '') {
+                app(LeadCompromisoEntregaService::class)->al_cambiar_la_entrega($message, (string) $resultado['actual'], $motivo);
+            }
+
+            if (! $resultado['aplicado']) {
+                return;
             }
 
             // Notificar al frontend del cambio de estado (is_status_update = true para evitar
@@ -602,7 +629,8 @@ class WhatsappWebhookController extends Controller
         // 🔴 Leer, comparar y escribir van juntos bajo candado de fila: Kapso puede mandar «entregado» y «leído»
         // casi a la vez a dos procesos, y sin el candado el que lee primero pisaba con «entregado» el «leído»
         // que el otro acababa de guardar (los ticks azules volvían a gris en la base).
-        $applied = DB::transaction(function () use ($message, $status, $rank, $payload) {
+        $fallo_aplicado = false;
+        $applied = DB::transaction(function () use ($message, $status, $rank, $payload, &$fallo_aplicado) {
             // Fila fresca y bloqueada: el estado que cuenta es el de AHORA, no el que se leyó al buscar el wamid.
             $locked = SupportMessage::query()->lockForUpdate()->find($message->id);
             if ($locked === null) {
@@ -634,12 +662,19 @@ class WhatsappWebhookController extends Controller
                     'support_message_id' => (int) $locked->id,
                     'motivo_extraido'    => $motivo !== '' ? $motivo : '(no se pudo extraer)',
                 ]);
+                $fallo_aplicado = true;
             }
 
             $locked->update($updates);
 
             return true;
         });
+
+        // Misión entrega-real-compromisos: el fallo de soporte también se registra (una vez por mensaje) y suma a la alerta de fallos
+        // seguidos con el mismo código, así 7 clientes con la cuenta caída son UNA alerta y no siete.
+        if ($fallo_aplicado) {
+            app(WhatsappFallosDeEntregaService::class)->registrar_y_alertar(WhatsappFalloDeEntrega::CANAL_SOPORTE, (int) $message->id, WhatsappErrorDeMeta::extraer($payload));
+        }
 
         // Aviso en tiempo real a las bandejas abiertas (cambian los ticks del mensaje), solo si algo cambió.
         if ($applied) {
@@ -714,61 +749,8 @@ class WhatsappWebhookController extends Controller
      */
     private function extract_delivery_failure_reason(array $payload)
     {
-        // Posibles ubicaciones del array de errores estilo Meta dentro del payload reenviado por Kapso.
-        $error_arrays = array(
-            isset($payload['message']['errors']) ? $payload['message']['errors'] : null,
-            isset($payload['errors']) ? $payload['errors'] : null,
-            isset($payload['data']['errors']) ? $payload['data']['errors'] : null,
-            isset($payload['status']['errors']) ? $payload['status']['errors'] : null,
-        );
-
-        foreach ($error_arrays as $errors) {
-            if (! is_array($errors) || empty($errors)) {
-                continue;
-            }
-            // Tomar el primer error del array (Meta suele mandar uno).
-            $first = reset($errors);
-            if (! is_array($first)) {
-                continue;
-            }
-
-            $parts = array();
-            if (isset($first['code']) && $first['code'] !== '') {
-                $parts[] = 'Código ' . $first['code'];
-            }
-            if (isset($first['title']) && trim((string) $first['title']) !== '') {
-                $parts[] = trim((string) $first['title']);
-            }
-            // Detalle fino de Meta (error_data.details) o message/reason planos.
-            $detail = '';
-            if (isset($first['error_data']['details']) && trim((string) $first['error_data']['details']) !== '') {
-                $detail = trim((string) $first['error_data']['details']);
-            } elseif (isset($first['message']) && trim((string) $first['message']) !== '') {
-                $detail = trim((string) $first['message']);
-            } elseif (isset($first['reason']) && trim((string) $first['reason']) !== '') {
-                $detail = trim((string) $first['reason']);
-            }
-            if ($detail !== '') {
-                $parts[] = $detail;
-            }
-
-            if (! empty($parts)) {
-                return implode(' — ', $parts);
-            }
-        }
-
-        // Fallback: campos de motivo planos que algunos proveedores mandan en la raíz.
-        $flat_keys = array('failure_reason', 'error_message', 'reason');
-        foreach ($flat_keys as $key) {
-            if (isset($payload[$key]) && trim((string) $payload[$key]) !== '') {
-                return trim((string) $payload[$key]);
-            }
-            if (isset($payload['message'][$key]) && trim((string) $payload['message'][$key]) !== '') {
-                return trim((string) $payload['message'][$key]);
-            }
-        }
-
-        return '';
+        // Misión entrega-real-compromisos: la extracción vive en WhatsappErrorDeMeta (mira también message.kapso.statuses[*].errors).
+        return WhatsappErrorDeMeta::extraer($payload)['texto'];
     }
 
     /**
