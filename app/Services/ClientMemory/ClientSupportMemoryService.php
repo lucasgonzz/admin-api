@@ -211,6 +211,12 @@ class ClientSupportMemoryService
             ->lockForUpdate()
             ->count();
 
+        /* La salud no se guarda (misión seguimiento-implementacion-contextual, 1/12/2026): lo que escribe Martín, ni «lo operaron de…».
+           Lo de Lucas no se frena. Antes de escribir nada, así un freno a mitad no deja operaciones a medias. */
+        if ($source === ClientSupportMemoryEntry::SOURCE_MARTIN) {
+            $this->rechazar_dato_de_salud($operaciones);
+        }
+
         $base = ['client_id' => (int) $client_id, 'source' => $source, 'support_ticket_id' => $ticket_id, 'admin_id' => $admin_id];
 
         $resultados = [];
@@ -242,6 +248,27 @@ class ClientSupportMemoryService
         }
 
         return $resultados;
+    }
+
+    /**
+     * 422 `dato_de_salud` si el texto o el motivo de alguna operación cuenta un dato de salud (sólo se llama con lo que escribe Martín).
+     *
+     * @param array<int, array<string, mixed>> $operaciones Las operaciones.
+     *
+     * @return void
+     */
+    protected function rechazar_dato_de_salud(array $operaciones)
+    {
+        $detector = app(DetectorDeDatosDeSalud::class);
+
+        foreach (array_values($operaciones) as $indice => $operacion) {
+            foreach (['texto', 'motivo'] as $campo) {
+                if (is_array($operacion) && isset($operacion[$campo]) && is_string($operacion[$campo]) && $detector->detectar($operacion[$campo])) {
+                    throw new FichaClienteException(422, 'dato_de_salud', 'El ' . $campo . ' de la operación ' . ($indice + 1) . ' cuenta un dato de salud. En la ficha no se guardan detalles de salud: '
+                        . 'anotá sólo lo que importa para el negocio (por ejemplo «retoma actividades el 10/12»). No se escribió nada.', ['operacion' => $indice]);
+                }
+            }
+        }
     }
 
     /**

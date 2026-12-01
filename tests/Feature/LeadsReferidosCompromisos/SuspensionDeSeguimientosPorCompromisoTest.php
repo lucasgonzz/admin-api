@@ -284,8 +284,9 @@ class SuspensionDeSeguimientosPorCompromisoTest extends BaseDeReferidosYCompromi
     }
 
     /**
-     * Control del empujón. Con el motor apagado (aunque el compromiso esté guardado) el empujón sale como hoy: una
-     * plantilla del primer hito que falta. Es lo que prueba que el escenario de arriba mide lo que dice.
+     * Control del empujón. SUPERADO por seguimiento-implementacion-contextual (1/12/2026, respuesta 1 de Lucas, CA17): el acuerdo guardado
+     * («Juan lo llama primero») manda sobre el empujón AUNQUE el motor de compromisos esté apagado (Bruzzone: el acuerdo existía y el motor
+     * apagado lo volvía invisible). Con el motor apagado el empujón ya no sale «como hoy»: no manda nada y devuelve `acuerdo_vigente`.
      *
      * @return void
      */
@@ -297,8 +298,8 @@ class SuspensionDeSeguimientosPorCompromisoTest extends BaseDeReferidosYCompromi
 
         $resultado = app(PruebaWhatsappService::class)->empujar($negocio, $lead);
 
-        $this->assertSame('enviado', $resultado['estado'], (string) $resultado['detalle']);
-        $this->assertCount(1, $this->envios->plantillas, 'Con el motor apagado el empujón sale como siempre.');
+        $this->assertSame('acuerdo_vigente', $resultado['estado'], (string) $resultado['detalle']);
+        $this->assertCount(0, $this->envios->plantillas, 'Con el motor apagado el acuerdo guardado igual frena el empujón.');
     }
 
     /**

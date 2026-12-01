@@ -1486,6 +1486,16 @@ return [
                 ['nombre' => 'dry_run', 'obligatorio' => false, 'validacion' => 'nullable|boolean — 🔴 DEFAULT true', 'que_es' => 'Sin dry_run=false explícito no se escribe nada.'],
             ],
         ],
+        /* La cualificación real del lead (misión seguimiento-implementacion-contextual, 1/12/2026). */
+        'GET api/claude/leads/{id}/cualificacion' => [
+            'para_que'     => 'La CUALIFICACIÓN REAL de un lead, con la definición de Lucas del 1/12/2026: CUALIFICADO = negocio o necesidad (rubro o dolor en la ficha del vendedor) + interés explícito (motivo de interés o un estado del pipeline de interés) o acuerdo de retomar (un compromiso vivo de los últimos 30 días o una corrección registrada). Un saludo único NO cualifica (descarte saludo_unico) y un referido sin interés NO cualifica (referido_sin_interes); también sin_negocio y sin_interes. Respuesta {lead_id, cualificado, criterios {negocio_o_necesidad, interes_explicito, acuerdo_de_retomar}, descarte, consultar_antes_de_vender (hay acuerdo de retomar: primero se consulta cómo está o si retoma, no se vende), no_reenviar (hay un compromiso esperando o en revisión, que escribe Lucas, una corrección registrada o un saliente posterior: no se reenvía lo que ya se habló), motivos_de_no_reenviar, acuerdos [{compromiso_id, tipo, status, fecha, resumen, fuente, entrega, correccion}]}. Sólo LEE: no manda nada, no escribe mensajes y NO cambia el estado del lead ni el estado calificado del embudo.',
+            'escribe'      => false,
+            'peligrosidad' => 'lectura',
+            'frenos'       => [],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico', 'que_es' => 'El lead.'],
+            ],
+        ],
         'POST api/claude/lead-compromisos/{id}/cancelar' => [
             'para_que'     => 'Cancela un compromiso de contacto (el lead ya no lo necesita o se arregló por otro lado). Los seguimientos genéricos del lead vuelven a poder correr.',
             'escribe'      => true,
@@ -2800,6 +2810,7 @@ return [
                 'Una implementación ya completed no avanza: 409.',
                 '🔴 Cerrar la etapa 2 con un user setup EN CURSO es 409 y no se hace nada: avanzar mientras el job espera en la cola o corre pasaría al negocio a una etapa donde ya se le cargan datos mientras su sistema se vacía (migrate:fresh). Uno colgado (más de 45 minutos sin señal) no frena: ahí hay que resolver (conciliar o reintentar), no esperar.',
                 'El cierre de la etapa y la apertura de la siguiente van en una transacción con la fila de la implementación bloqueada, y se vuelve a verificar la etapa adentro: dos POST simultáneos no avanzan dos etapas.',
+                '🔴 Evidencia (misión seguimiento-implementacion-contextual, 1/12/2026): además de los parámetros de abajo acepta `evidencia {tipo, ref, detalle?}` (se guarda en data.evidencia de la etapa que se completa). Con el PLAN ACTIVADO de la implementación (POST .../plan), completar una etapa (sin saltar) sin evidencia es 422 sin_evidencia y la etapa sigue en curso; cerrar la 4 sin el hito migracion_definitiva resuelto, o la 5 sin aceptacion, es 422 hito_pendiente. Sin el plan activo no se exige nada: es el avance de siempre.',
                 'No valida que la etapa esté lista (el panel tampoco), pero AVISA en `avisos`, sin frenar, lo que detecta que falta: formulario sin enviar al cerrar la 1; sistema sin instalar o user setup sin aplicar al cerrar la 2; y que cerrar la 7 (la última) cierra la implementación.',
             ],
             'parametros'   => [
@@ -2808,6 +2819,51 @@ return [
                 ['nombre' => 'saltar', 'obligatorio' => false, 'validacion' => 'nullable|boolean — default false', 'que_es' => 'true = la etapa queda skipped en vez de completed (no aplica). Se avanza igual.'],
                 ['nombre' => 'nota', 'obligatorio' => false, 'validacion' => 'nullable|string|max:500', 'que_es' => 'Se agrega a data.notas[] de la etapa que se cierra, con la fecha y origen "claude".'],
                 ['nombre' => 'dry_run', 'obligatorio' => false, 'validacion' => 'nullable|boolean — 🔴 DEFAULT true', 'que_es' => 'Con false avanza (200). Sin él, simula y no escribe nada.'],
+            ],
+        ],
+        /* El plan por etapas con evidencia (misión seguimiento-implementacion-contextual, 1/12/2026). Van después de
+           'POST api/claude/implementations/{id}/advance'. */
+        'GET api/claude/implementations/{id}/plan' => [
+            'para_que'     => 'El PLAN POR ETAPAS de la implementación: 11 ítems en orden fijo (etapa_1, etapa_2, etapa_3, los hitos prueba, validacion y migracion_definitiva, etapa_4, el hito aceptacion, etapa_5, etapa_6 y etapa_7), cada uno con estado y `declarable_entregado`. Una etapa es `completada` (con evidencia: declarable), `completada_sin_evidencia` (la cerró alguien a mano: NO se puede decir que está entregada), `en_curso`, `pendiente` u `omitida` (la 2 en acompañamiento: nunca entregada). Un hito es pendiente, en_curso, cumplido (con evidencia) o no_aplica (con motivo). Suma `plan_contextual {activo, at, origen}`: si el plan está activado para esa implementación. Suma `campos`: los 20 campos del formulario tradicional con su estado en el flujo desde la prueba (ya_esta, en_la_instancia, progresivo, solo_con_pago o no_se_pide_ahora; ninguno se descarta, no escribe nada) y `plazo`: en una implementación del flujo nuevo desde la prueba con pago, cuándo empiezan los 7 días ({criterio, cargados {ok, fuente, at}|null, validados {ok, ref, at}|null, listo_para_empezar, iniciado_at, motivo}); null en las demás. En el flujo nuevo la etapa 5 sale `omitida` y el hito aceptacion `no_aplica`. 404 si no existe.',
+            'escribe'      => false,
+            'peligrosidad' => 'lectura',
+            'frenos'       => [],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico', 'que_es' => 'La implementación.'],
+            ],
+        ],
+        'POST api/claude/implementations/{id}/plan' => [
+            'para_que'     => 'ACTIVA (o desactiva) el plan contextual de UNA implementación (`data.plan_contextual` de su etapa 1). Con el plan activo: `advance` exige evidencia al completar una etapa (y los hitos migracion_definitiva en la 4 y aceptacion en la 5), y un cliente en prueba gratuita con acompañamiento entra al seguimiento contextual de Martín. Sin el plan, todo funciona como siempre. No manda nada ni toca fechas ni pausas. Responde {dry_run, implementation_id, cambia, plan_contextual}.',
+            'escribe'      => true,
+            'peligrosidad' => 'baja',
+            'frenos'       => [
+                'dry_run por defecto true: sin dry_run=false explícito no escribe nada.',
+                'Lista blanca de parámetros: cualquier otra clave es 422 parametros_de_mas.',
+                'Una implementación completada: 409 implementacion_cerrada. Sin la etapa 1 cargada: 422 sin_etapa.',
+                'Activarla en una implementación de un cliente real es una decisión de Lucas: se pide su OK antes de dry_run=false.',
+            ],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico', 'que_es' => 'La implementación.'],
+                ['nombre' => 'activar', 'obligatorio' => true, 'validacion' => 'required|boolean', 'que_es' => 'true activa el plan, false lo desactiva.'],
+                ['nombre' => 'dry_run', 'obligatorio' => false, 'validacion' => 'nullable|boolean — 🔴 DEFAULT true', 'que_es' => 'Con false escribe. Sin él, simula.'],
+            ],
+        ],
+        'POST api/claude/implementations/{id}/hitos' => [
+            'para_que'     => 'Marca un HITO del plan (prueba, validacion, migracion_definitiva o aceptacion) con su evidencia. `cumplido` exige `evidencia {tipo, ref, detalle?}` con tipo mensaje_entregado (ref = id de un mensaje del equipo a ese cliente que WhatsApp confirmó entregado o leído), captura, medicion, confirmacion_lucas, registro_sistema o confirmacion_del_dueno (ref = id de un mensaje ENTRANTE del dueño; sólo en implementaciones del flujo nuevo desde la prueba: con el hito validacion cumplido y los datos ya cargados, empiezan los 7 días de la prueba); `no_aplica` exige `motivo`. Los de la etapa 4 viven en implementation_stages(4).data.hitos y `aceptacion` en la 5. Responde {dry_run, implementation_id, hito}.',
+            'escribe'      => true,
+            'peligrosidad' => 'baja',
+            'frenos'       => [
+                'dry_run por defecto true: sin dry_run=false explícito no escribe nada (igual valida todo).',
+                'Lista blanca de parámetros: cualquier otra clave es 422 parametros_de_mas. Hito que no existe: 422 hito_desconocido.',
+                '`cumplido` sin evidencia: 422 sin_evidencia. Evidencia mal armada: 422 evidencia_invalida. Mensaje que no figura entregado: 422 evidencia_no_entregada. confirmacion_del_dueno con un mensaje que no es del dueño: 422 evidencia_no_es_del_dueno; en una implementación anterior al flujo nuevo: 422 evidencia_solo_del_flujo_nuevo. `no_aplica` sin motivo: 422 sin_motivo.',
+            ],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico', 'que_es' => 'La implementación.'],
+                ['nombre' => 'hito', 'obligatorio' => true, 'validacion' => 'required|string|max:60', 'que_es' => 'prueba, validacion, migracion_definitiva o aceptacion.'],
+                ['nombre' => 'estado', 'obligatorio' => true, 'validacion' => 'required|string — pendiente, en_curso, cumplido o no_aplica', 'que_es' => 'El estado nuevo del hito.'],
+                ['nombre' => 'evidencia', 'obligatorio' => false, 'validacion' => 'nullable|array {tipo, ref, detalle?}', 'que_es' => 'Obligatoria con cumplido.'],
+                ['nombre' => 'motivo', 'obligatorio' => false, 'validacion' => 'nullable|string|max:500', 'que_es' => 'Obligatorio con no_aplica.'],
+                ['nombre' => 'dry_run', 'obligatorio' => false, 'validacion' => 'nullable|boolean — 🔴 DEFAULT true', 'que_es' => 'Con false escribe. Sin él, simula.'],
             ],
         ],
         'POST api/claude/implementations/{id}/actions' => [
@@ -2920,6 +2976,7 @@ return [
                 '🔴 respuesta_ira_a (ticket | hilo_de_la_implementacion | hilo_de_la_tienda | asistente) es adónde caería lo que conteste el cliente, con la misma decisión que el webhook: ticket con el soporte de Codex prendido y la implementación del sistema en curso en modo manual (o la tienda de la etapa 2 en adelante), o sin implementación en curso. Si no es ticket: 422 motivo respuesta_al_hilo sin mandar nada (la conversación quedaría partida).',
                 '🔴 Idempotente por operation_id (8 a 80 caracteres, letras, números, guión y guión bajo), guardada en implementation_stages.data.whatsapp_ops de la etapa del hito: la misma clave con el mismo contenido (texto, accion, etapa y destinatario normalizado) devuelve 200 con el resultado guardado y repetida=true, sin reenviar ni volver a mirar ventana o reserva; con otro contenido, 409 motivo operation_id_reusado; si la primera sigue mandando (o su proceso se cortó en el medio), 409 motivo envio_en_curso. La búsqueda y la reserva van en una transacción con la implementación bloqueada: dos llamadas simultáneas no mandan dos veces. Un operation_id nuevo por mensaje.',
                 'Un envío que falla (Kapso o Meta) NO tira: 200 con enviado=false, estado=failed y el error; no registra la acción. 🔴 Un failed no se reintenta solo (la misma clave devuelve el failed guardado): reintentar es una decisión, con una operation_id nueva. estado=partial (ventana abierta, texto partido, salieron las primeras partes) SÍ registra la acción: el cliente ya recibió algo; las partes que faltan quedan en el ticket para reintentarlas desde la bandeja. estado=unknown: el envío tiró una excepción y no se sabe si salió; mirá el ticket antes de mandar nada.',
+                '🔴 Martín es el ejecutor ÚNICO del seguimiento (1/12/2026): con accion=seguimiento y dry_run=false, si el cliente tiene un seguimiento de implementación que no terminó, 422 motivo seguimiento_lo_manda_martin y no se manda nada. El simulacro y las demás acciones no cambian; para registrar un contacto propio se usa POST .../actions.',
                 'Corre síncrono adentro del request (como el botón de la bandeja): con texto partido son hasta unos segundos por parte.',
             ],
             'parametros'   => [
@@ -2937,7 +2994,7 @@ return [
            Reglas en App\Services\ImplementationFollowups\ImplementationFollowupService; los frenos del monitor salen con
            {error, motivo, message} (error y motivo = el código). */
         'GET api/claude/prueba/resumen' => [
-            'para_que'     => 'La foto de las PRUEBAS GRATUITAS para el informe diario (misión prueba-e2e-campana-imperio, 11/11/2026). Un renglón por negocio: las pruebas en curso (clients.estado = prueba), las vencidas hace hasta vencidas_dias días y las que recibieron la encuesta en ese lapso (así entra quien contrató). Responde {generado_at, vencidas_dias, hitos_fuente: admin|instancia, novedades_alcance: ensayo|todos (el setting prueba_novedades_alcance: a quién le llegan la encuesta, el aviso de que termina, los correos por paso, la bienvenida v2 y los pasos nuevos), hitos_catalogo: {tipo: rótulo, en el orden de los pasos}, totales: {en_curso, vencidas, contrataron, encuestas_respondidas}, pruebas: [{client_id, nombre, estado, es_ensayo, recibe_novedades, lead_id, contacto, tiene_correo, dias, dia_actual, dias_restantes, inicio_at, vence_at, vencida, instancia: {nombre, estado, alias_slug, dormida_at}|null, hitos: {tipo: fecha ISO|null}, hitos_hechos, hitos_total, hitos_sin_soporte: [tipos que su sistema todavía no informa], proximo_hito (el próximo paso que se le pide, según su alcance y su versión), hoy: {paso: hito|null (el que sale hoy por WhatsApp), paso_en_el_correo: hito|null (el día del aviso de que termina, el paso que va debajo del aviso en el correo; no cuenta como enviado), motivo_sin_paso: texto|null, aviso_dia_5: bool, vence_hoy: bool (vence dentro de 24 h; igual sale paso salvo que falten menos de 3 h), encuesta_pendiente: bool, plantilla: nombre|null, video_codigo: 04..09|null} (qué le sale HOY, con las mismas reglas que el empujón de las 10:00 y sin mandar nada), envios: [{canal: whatsapp|correo|sistema, plantilla, hito, estado: enviado|en_cola|fallido|enviando, detalle, enviado_at, created_at}] (los últimos 40, el más nuevo primero), ultimo_mensaje: {id, ticket_id, canal: whatsapp|sistema, de: negocio|equipo, kind, texto (hasta 300 caracteres), created_at}|null, encuesta: {id, motivo: vencida|contrato, enviada_at, respondida_at, estrellas, atencion_buena, implementacion_practica, soporte_sirvio, probo_gestion, probo_tienda, probo_agentes, comentario, contrato_al_responder}|null}]}. dia_actual, dias_restantes, vencida y proximo_hito son null para quien ya contrató. En `envios`, plantilla dice qué fue: cc_prueba_bienvenida*, cc_prueba_paso_<hito>, cc_prueba_dia_5, cc_prueba_fin_encuesta (encuesta al que no contrató), cc_prueba_encuesta_contrato (al que contrató), video_04, aviso_tomas (al closer), correo_paso_<hito>, correo_dia_5, correo_fin_encuesta. Nunca devuelve el token de la encuesta (los enlaces /prueba/encuesta/… de un mensaje o de un detalle salen tapados) ni teléfonos ni correos.',
+            'para_que'     => 'La foto de las PRUEBAS GRATUITAS para el informe diario (misión prueba-e2e-campana-imperio, 11/11/2026). Un renglón por negocio: las pruebas en curso (clients.estado = prueba), las vencidas hace hasta vencidas_dias días y las que recibieron la encuesta en ese lapso (así entra quien contrató). Responde {generado_at, vencidas_dias, hitos_fuente: admin|instancia, novedades_alcance: ensayo|todos (el setting prueba_novedades_alcance: a quién le llegan la encuesta, el aviso de que termina, los correos por paso, la bienvenida v2 y los pasos nuevos), hitos_catalogo: {tipo: rótulo, en el orden de los pasos}, totales: {en_curso, vencidas, contrataron, encuestas_respondidas}, pruebas: [{client_id, nombre, estado, es_ensayo, recibe_novedades, lead_id, contacto, tiene_correo, dias, dia_actual, dias_restantes, inicio_at, vence_at, vencida, instancia: {nombre, estado, alias_slug, dormida_at}|null, hitos: {tipo: fecha ISO|null}, hitos_hechos, hitos_total, hitos_sin_soporte: [tipos que su sistema todavía no informa], proximo_hito (el próximo paso que se le pide, según su alcance y su versión), hoy: {paso: hito|null (el que sale hoy por WhatsApp), paso_en_el_correo: hito|null (el día del aviso de que termina, el paso que va debajo del aviso en el correo; no cuenta como enviado), motivo_sin_paso: texto|null, aviso_dia_5: bool, vence_hoy: bool (vence dentro de 24 h; igual sale paso salvo que falten menos de 3 h), encuesta_pendiente: bool, plantilla: nombre|null, video_codigo: 04..09|null} (qué le sale HOY, con las mismas reglas que el empujón de las 10:00 y sin mandar nada), envios: [{canal: whatsapp|correo|sistema, plantilla, hito, estado: enviado|en_cola|fallido|enviando, detalle, enviado_at, created_at}] (los últimos 40, el más nuevo primero), ultimo_mensaje: {id, ticket_id, canal: whatsapp|sistema, de: negocio|equipo, kind, texto (hasta 300 caracteres), created_at}|null, omisiones: [{dia, motivo: acuerdo_vigente|seguimiento_contextual|contacto_reciente|contacto_humano_reciente|acompanamiento_activo|tope_de_repeticion|hito_superado, submotivo (juan_llama_primero, escribe_lucas, pausa, compromiso_abierto), paso, detalle}] (por qué NO salió el empujón: las últimas 10, la más nueva primero; un acuerdo viejo que sigue trabando a un negocio se ve acá), encuesta: {id, motivo: vencida|contrato, enviada_at, respondida_at, estrellas, atencion_buena, implementacion_practica, soporte_sirvio, probo_gestion, probo_tienda, probo_agentes, comentario, contrato_al_responder}|null}]}. dia_actual, dias_restantes, vencida y proximo_hito son null para quien ya contrató. En `envios`, plantilla dice qué fue: cc_prueba_bienvenida*, cc_prueba_paso_<hito>, cc_prueba_dia_5, cc_prueba_fin_encuesta (encuesta al que no contrató), cc_prueba_encuesta_contrato (al que contrató), video_04, aviso_tomas (al closer), correo_paso_<hito>, correo_dia_5, correo_fin_encuesta. Nunca devuelve el token de la encuesta (los enlaces /prueba/encuesta/… de un mensaje o de un detalle salen tapados) ni teléfonos ni correos.',
             'escribe'      => false,
             'peligrosidad' => 'lectura',
             'frenos'       => [],
@@ -3107,6 +3164,26 @@ return [
             ],
             'parametros'   => [
                 ['nombre' => 'client_id', 'obligatorio' => true, 'validacion' => 'required|integer|min:1', 'que_es' => 'El cliente.'],
+            ],
+        ],
+        /* Las alertas del seguimiento que verifica el Coordinador (misión seguimiento-implementacion-contextual, 1/12/2026). */
+        'GET api/claude/implementation-followups/alertas' => [
+            'para_que'     => 'Las ALERTAS del seguimiento de implementaciones sin verificar, de la más vieja a la más nueva: cada aviso a Lucas (frenado, fallido, pedido de Martín, envío incierto y los nuevos entrega_fallida —WhatsApp informó que el seguimiento NO le llegó al cliente— y entrega_revisar —24 horas sin estado de entrega—) que el Coordinador todavía no verificó. Respuesta {alertas: [{evento_id, client_id, client_name, seguimiento_id, kind, motivo, texto, at, aviso}]}. El Coordinador es el dueño del seguimiento y de verificarlas.',
+            'escribe'      => false,
+            'peligrosidad' => 'lectura',
+            'frenos'       => [],
+        ],
+        'POST api/claude/implementation-followups/alertas/{evento}/verificar' => [
+            'para_que'     => 'El Coordinador deja asentado que miró una alerta del seguimiento: guarda data.verificacion {at, por: "coordinador", nota} en el evento y la saca de la lista. Idempotente: verificar una que ya estaba verificada devuelve 200 con la verificación anterior y no cambia nada. Responde {evento_id, verificacion, ya_estaba}. No manda nada al cliente ni toca el seguimiento.',
+            'escribe'      => true,
+            'peligrosidad' => 'baja',
+            'frenos'       => [
+                'Un evento que no existe o que nunca avisó a Lucas: 404 sin_alerta.',
+                'La nota es obligatoria (qué se miró y qué se decidió).',
+            ],
+            'parametros'   => [
+                ['nombre' => '{evento} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico', 'que_es' => 'El evento de la alerta (evento_id de GET .../alertas).'],
+                ['nombre' => 'nota', 'obligatorio' => true, 'validacion' => 'required|string|min:1|max:500', 'que_es' => 'Qué se miró y qué se decidió.'],
             ],
         ],
         'PATCH api/claude/implementation-followups/{id}' => [

@@ -43,11 +43,16 @@ class PruebaHitosService
         'prueba.venta'            => ['venta',    'Hizo una venta'],
         'prueba.cliente_creado'   => ['cliente',  'Creó un cliente'],
         'prueba.venta_cc'         => ['venta_cc', 'Vendió en cuenta corriente'],
-        'prueba.pago_cc'          => ['pago_cc',  'Cobró una cuenta corriente'],
+        /* Misión seguimiento-implementacion-contextual (1/12/2026): `pago_cc` ahora sólo sale de un cobro a un CLIENTE (no a un proveedor). */
+        'prueba.pago_cc'          => ['pago_cc',  'Cobró a un cliente en cuenta corriente'],
         'prueba.compra'           => ['compra',   'Registró una compra'],
         'prueba.gasto'            => ['gasto',    'Registró un gasto'],
         'prueba.tienda_pedido'    => ['tienda',   'Recibió un pedido de la tienda'],
-        'prueba.agente'           => ['agente',   'Habló con el agente'],
+        'prueba.agente'           => ['agente',   'Consultó a su agente personal'],
+        /* Séptimo hito (1/12/2026): el agente HIZO trabajo (acción confirmada o escaneo listo). El `clip_id` `agente_tra` es a propósito el
+           mismo que este canal ya le daba al tipo desconocido (los primeros 10 caracteres): un evento anterior al deploy y uno posterior
+           caen en el mismo hito, sin duplicarlo (mismo criterio que `articulo_a`). */
+        'prueba.agente_trabajo'   => ['agente_tra', 'Hizo trabajar a su agente'],
         'prueba.vencida'          => ['vencida',  'Se le venció la prueba'],
     ];
 

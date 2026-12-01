@@ -19,6 +19,7 @@ use App\Models\SupportTicket;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use App\Services\ImplementationPlan\FlujoDesdeLaPruebaService;
 
 /**
  * Arma el bloque `implementation` que recibe Martín (el soporte de Codex) en el contexto de un ticket
@@ -250,13 +251,14 @@ class SupportImplementationContextService
             'etapas'                 => $this->etapas_del_sistema($implementation, $nombres),
             'form_submitted_at'      => $this->instante($implementation->form_submitted_at),
             'user_setup_executed_at' => $this->instante($implementation->user_setup_executed_at),
-            'form_link'              => $abierta && $es_el_dueno ? $implementation->form_link : null,
+            /* A quien viene de la prueba no se le manda el formulario (1/12/2026): sus datos ya están en su sistema. */
+            'form_link'              => $abierta && $es_el_dueno && ! app(FlujoDesdeLaPruebaService::class)->viene_de_la_prueba($client) ? $implementation->form_link : null,
             'tienda_contratada'      => $this->tienda_contratada($client),
             'entrega_hecha'          => $entrega,
             /* La URL del sistema solo después de la entrega: antes, el sistema está a medio armar y Martín
              * no tiene que mandar al cliente a un lugar que todavía no está listo para él. */
             'sistema_url'            => $entrega
-                ? $this->vacio_a_null((new ClientEmpresaApiUrlResolver())->resolve_spa_url($client))
+                ? $this->vacio_a_null((new ClientEmpresaApiUrlResolver())->resolve_spa_url($client)) ?? app(FlujoDesdeLaPruebaService::class)->url_de_la_instancia($client)
                 : null,
             'instalacion'            => $this->instalacion_del_sistema($client),
             'mails'                  => $this->mails_del_sistema($implementation),
@@ -485,6 +487,11 @@ class SupportImplementationContextService
      */
     protected function entrega_hecha(Implementation $implementation)
     {
+        /* Flujo nuevo desde la prueba (1/12/2026): sin etapa 5, el sistema está en manos del dueño desde el registro. */
+        if (app(FlujoDesdeLaPruebaService::class)->aplica_a($implementation)) {
+            return true;
+        }
+
         foreach ($implementation->stages as $etapa) {
             if ((int) $etapa->stage_number >= self::ETAPA_DE_ENTREGA && (string) $etapa->status === 'completed') {
                 return true;
