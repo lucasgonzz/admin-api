@@ -19,8 +19,9 @@ use Tests\Fakes\PruebaVpsServiceFake;
  *
  * - CA5: un cliente `prueba` con acompañamiento NO tiene seguimiento (ni el alta automática ni la manual) hasta que se activa
  *   el plan con `POST claude/implementations/{id}/plan`; activado, el comando lo crea `activo` y se ofrece en `pending`.
- * - CA12: `pruebas:vencer` no duerme la instancia de un sistema vivo en acompañamiento, `instancias_por_borrar()` no incluye
- *   a quien tiene implementación en curso, y las puertas de `install` y `user-setup` siguen cerradas con el plan activo.
+ * - CA12 (REVISADO el 1/12/2026 por la respuesta 4 de Lucas, D3): `pruebas:vencer` vence la prueba en su fecha como hoy (retenerla sería
+ *   una pausa nueva automática), `instancias_por_borrar()` no incluye a quien tiene implementación en curso, y las puertas de
+ *   `install` y `user-setup` siguen cerradas con el plan activo.
  *
  * Hoy fallan: la ruta del plan no existe (CA5 y puertas) y `pruebas:vencer` / `instancias_por_borrar()` no miran
  * implementaciones (CA12). Los controles («sin implementación sí vence / sí se borra») son de caracterización.
@@ -118,13 +119,18 @@ class AcompanamientoSinRegresionTest extends BaseDelSeguimientoContextual
     }
 
     /**
-     * CA12 (a). El 3/12 a las 12:00, `pruebas:vencer` no vence ni duerme el sistema vivo de un cliente en acompañamiento
-     * (sigue `prueba`, la instancia sin `dormida_at`, `trial_ends_at` intacto) y la lectura del seguimiento dice que el
-     * vencimiento está retenido. Control: el mismo cliente sin implementación sí vence (como hoy).
+     * CA12 (a), REVISADO el 1/12/2026. El 3/12 a las 12:00, `pruebas:vencer` vence la prueba de un cliente en acompañamiento IGUAL QUE
+     * HOY: pasa a `prueba_vencida` con la instancia dormida y `trial_ends_at` sin cambio (el vencimiento actual se mantiene), sin
+     * ninguna pausa nueva (`prueba_pausada_at` sigue null). La lectura del seguimiento dice la verdad sobre ese vencimiento
+     * (`pausas.prueba.vence_at` = 3/12 10:00 y `vence_en_horas` = 0) y ya no existe `vencimiento_retenido`. Control: el mismo cliente
+     * sin implementación vence igual.
+     *
+     * Superado por seguimiento-implementacion-contextual (1/12/2026): la respuesta 4 de Lucas dice que se MANTIENEN los vencimientos y
+     * pausas actuales y que no hay pausas nuevas automáticas; el test original exigía lo contrario (que el vencimiento quedara retenido).
      *
      * @return void
      */
-    public function test_vencer_no_duerme_un_sistema_en_acompanamiento(): void
+    public function test_vencer_mantiene_el_vencimiento_en_acompanamiento(): void
     {
         [$client, $implementation] = $this->cliente_en_prueba_con_acompanamiento('2026-12-03 10:00:00');
         $instancia = $this->instancia_asignada($client, 'prueba-12', 900301);
@@ -141,21 +147,24 @@ class AcompanamientoSinRegresionTest extends BaseDelSeguimientoContextual
         $this->clavar_el_instante('2026-12-03 12:00:00');
         $this->artisan('pruebas:vencer')->assertExitCode(0);
 
+        /* Vence en su fecha, como hoy, y SIN una pausa nueva. */
         $client->refresh();
-        $this->assertSame(PruebaCicloService::CLIENTE_PRUEBA, $client->estado, 'Venció una prueba con acompañamiento en curso.');
-        $this->assertNull($instancia->fresh()->dormida_at, 'Durmió la instancia de un sistema vivo en acompañamiento.');
+        $this->assertSame(PruebaCicloService::CLIENTE_PRUEBA_VENCIDA, $client->estado, 'La prueba con acompañamiento no venció en su fecha.');
+        $this->assertNotNull($instancia->fresh()->dormida_at, 'La instancia no se durmió al vencer, como hoy.');
         $this->assertSame($vencia, (string) $client->trial_ends_at, 'Cambió trial_ends_at.');
+        $this->assertNull($client->prueba_pausada_at, 'Se creó una pausa nueva automática.');
 
-        /* Control: sin implementación vence y duerme como hoy. */
+        /* Control: sin implementación vence y duerme igual. */
         $this->assertSame(PruebaCicloService::CLIENTE_PRUEBA_VENCIDA, $sin_impl->fresh()->estado);
         $this->assertNotNull($instancia_sin_impl->fresh()->dormida_at);
 
-        /* La lectura lo dice. */
+        /* La lectura dice cuándo vence, sin «vencimiento retenido». */
         $seguimiento->next_due_at = now()->subHour();
         $seguimiento->save();
-        $contexto = $this->claim($seguimiento)->assertOk()->json('context');
-        $this->assertTrue((bool) $contexto['lectura']['pausas']['prueba']['vencimiento_retenido']);
-        $this->assertNotNull($contexto['lectura']['pausas']['prueba']['vence_at']);
+        $pausas = $this->claim($seguimiento)->assertOk()->json('context.lectura.pausas.prueba');
+        $this->assertStringStartsWith('2026-12-03T10:00', (string) $pausas['vence_at']);
+        $this->assertSame(0, (int) $pausas['vence_en_horas']);
+        $this->assertArrayNotHasKey('vencimiento_retenido', $pausas, 'La lectura todavía habla de un vencimiento retenido.');
     }
 
     /**
