@@ -317,6 +317,16 @@ class ImplementationFollowupService
         $hecho = [];
         $ahora = $this->ahora();
 
+        /* La entrega real de lo que ya se mandó (misión seguimiento-implementacion-contextual, 1/12/2026): antes que el resto, para que
+           lo que WhatsApp informó (le llegó, no le llegó, sin noticias) decida el contador y el vencimiento. Nunca reenvía. */
+        $entrega = app(EntregaDelSeguimientoService::class)->reconciliar($followup, $ahora);
+        foreach ($entrega['avisos'] as $aviso_de_entrega) {
+            $avisos[] = $aviso_de_entrega;
+        }
+        if ($entrega['frenar'] !== null) {
+            $this->frenar($followup, $entrega['frenar']['motivo'], $entrega['frenar']['detalle'], $entrega['frenar']['aviso'], $avisos, false);
+        }
+
         if ($this->aplicar_contacto($followup)) {
             $hecho[] = 'contactos';
         }
@@ -1513,6 +1523,8 @@ class ImplementationFollowupService
         $aviso     = null;
 
         if (in_array($estado, [ImplementationSupportWhatsappService::ESTADO_ENVIADO, ImplementationSupportWhatsappService::ESTADO_PARCIAL], true)) {
+            /* Aceptado por la API NO es entregado: queda `enviado` hasta que WhatsApp informe el estado real (EntregaDelSeguimientoService). */
+            $datos['entrega']           = 'enviado';
             $followup->unanswered_count = (int) $followup->unanswered_count + 1;
             $followup->last_sent_at     = $ahora->copy();
             $followup->next_due_at      = DiasHabiles::sumar($ahora, (int) $followup->interval_business_days);
@@ -2230,7 +2242,7 @@ class ImplementationFollowupService
      */
     public function avisar_a_lucas(ImplementationFollowup $followup, $motivo, $texto, ImplementationFollowupEvent $evento = null)
     {
-        $resultado = ['motivo' => (string) $motivo, 'admin_ids' => [], 'aceptados' => 0];
+        $resultado = ['motivo' => (string) $motivo, 'texto' => mb_substr((string) $texto, 0, 500), 'admin_ids' => [], 'aceptados' => 0];
 
         try {
             $client = Client::find((int) $followup->client_id);

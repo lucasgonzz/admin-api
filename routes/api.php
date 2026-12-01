@@ -1133,6 +1133,12 @@ Route::middleware('claude.task.key')
            seguimiento-de-implementaciones, 11/11/2026): listar, alta manual y cambios (con evento source lucas). */
         Route::get('implementation-followups', 'Api\ClaudeImplementationFollowupController@index');
         Route::post('implementation-followups', 'Api\ClaudeImplementationFollowupController@store');
+        /* Las ALERTAS del seguimiento que verifica el Coordinador (misión seguimiento-implementacion-contextual, 1/12/2026): los avisos a
+           Lucas (frenado, fallido, pedido de Martín, envío incierto, entrega_fallida y entrega_revisar) sin verificar, y la verificación.
+           Van antes de `implementation-followups/{id}` para que una ruta fija no la capture el comodín. */
+        Route::get('implementation-followups/alertas', 'Api\ClaudeImplementationFollowupController@alertas');
+        Route::post('implementation-followups/alertas/{evento}/verificar', 'Api\ClaudeImplementationFollowupController@verificar_alerta')
+            ->whereNumber('evento');
         Route::patch('implementation-followups/{id}', 'Api\ClaudeImplementationFollowupController@update')
             ->whereNumber('id');
 

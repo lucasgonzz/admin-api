@@ -3132,6 +3132,26 @@ return [
                 ['nombre' => 'client_id', 'obligatorio' => true, 'validacion' => 'required|integer|min:1', 'que_es' => 'El cliente.'],
             ],
         ],
+        /* Las alertas del seguimiento que verifica el Coordinador (misión seguimiento-implementacion-contextual, 1/12/2026). */
+        'GET api/claude/implementation-followups/alertas' => [
+            'para_que'     => 'Las ALERTAS del seguimiento de implementaciones sin verificar, de la más vieja a la más nueva: cada aviso a Lucas (frenado, fallido, pedido de Martín, envío incierto y los nuevos entrega_fallida —WhatsApp informó que el seguimiento NO le llegó al cliente— y entrega_revisar —24 horas sin estado de entrega—) que el Coordinador todavía no verificó. Respuesta {alertas: [{evento_id, client_id, client_name, seguimiento_id, kind, motivo, texto, at, aviso}]}. El Coordinador es el dueño del seguimiento y de verificarlas.',
+            'escribe'      => false,
+            'peligrosidad' => 'lectura',
+            'frenos'       => [],
+        ],
+        'POST api/claude/implementation-followups/alertas/{evento}/verificar' => [
+            'para_que'     => 'El Coordinador deja asentado que miró una alerta del seguimiento: guarda data.verificacion {at, por: "coordinador", nota} en el evento y la saca de la lista. Idempotente: verificar una que ya estaba verificada devuelve 200 con la verificación anterior y no cambia nada. Responde {evento_id, verificacion, ya_estaba}. No manda nada al cliente ni toca el seguimiento.',
+            'escribe'      => true,
+            'peligrosidad' => 'baja',
+            'frenos'       => [
+                'Un evento que no existe o que nunca avisó a Lucas: 404 sin_alerta.',
+                'La nota es obligatoria (qué se miró y qué se decidió).',
+            ],
+            'parametros'   => [
+                ['nombre' => '{evento} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico', 'que_es' => 'El evento de la alerta (evento_id de GET .../alertas).'],
+                ['nombre' => 'nota', 'obligatorio' => true, 'validacion' => 'required|string|min:1|max:500', 'que_es' => 'Qué se miró y qué se decidió.'],
+            ],
+        ],
         'PATCH api/claude/implementation-followups/{id}' => [
             'para_que'     => 'Cambios de Lucas sobre un seguimiento de implementación (estado, intervalo, tope sin respuesta, pausa, hitos que no aplican), con evento source lucas. Reactivarlo (status activo desde frenado o pausado) pone sin respuesta en 0. Responde {seguimiento}.',
             'escribe'      => true,
