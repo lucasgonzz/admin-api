@@ -1076,6 +1076,17 @@ Route::middleware('claude.task.key')
         Route::post('implementations/{id}/advance', 'Api\ClaudeImplementationOpsController@advance_json')
             ->whereNumber('id');
 
+        /* El PLAN POR ETAPAS con evidencia (misión seguimiento-implementacion-contextual, 1/12/2026): las siete etapas más los hitos
+           prueba, validación, migración definitiva y aceptación, y nunca una etapa o un hito entregado sin evidencia. GET lee el plan;
+           POST plan lo activa o desactiva por implementación; POST hitos marca un hito (cumplido pide evidencia, no_aplica pide motivo).
+           🔴 dry_run por defecto TRUE en las dos escrituras. Sin migración: todo vive en implementation_stages.data. */
+        Route::get('implementations/{id}/plan', 'Api\ClaudeImplementationPlanController@show_json')
+            ->whereNumber('id');
+        Route::post('implementations/{id}/plan', 'Api\ClaudeImplementationPlanController@activar_json')
+            ->whereNumber('id');
+        Route::post('implementations/{id}/hitos', 'Api\ClaudeImplementationPlanController@hitos_json')
+            ->whereNumber('id');
+
         /* Registrar lo que se hizo POR FUERA (un WhatsApp mandado por WhatsApp Web, un mail, una llamada). 🔴 Solo
            REGISTRA: no manda nada. Escribe la huella en data.actions[] de la etapa (así el checklist del panel se
            tilda) y, con canal=whatsapp_web, el saliente del hilo con whatsapp_message_id "waweb-<uuid>" (nunca

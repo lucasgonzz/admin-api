@@ -2777,6 +2777,7 @@ return [
                 'Una implementación ya completed no avanza: 409.',
                 '🔴 Cerrar la etapa 2 con un user setup EN CURSO es 409 y no se hace nada: avanzar mientras el job espera en la cola o corre pasaría al negocio a una etapa donde ya se le cargan datos mientras su sistema se vacía (migrate:fresh). Uno colgado (más de 45 minutos sin señal) no frena: ahí hay que resolver (conciliar o reintentar), no esperar.',
                 'El cierre de la etapa y la apertura de la siguiente van en una transacción con la fila de la implementación bloqueada, y se vuelve a verificar la etapa adentro: dos POST simultáneos no avanzan dos etapas.',
+                '🔴 Evidencia (misión seguimiento-implementacion-contextual, 1/12/2026): además de los parámetros de abajo acepta `evidencia {tipo, ref, detalle?}` (se guarda en data.evidencia de la etapa que se completa). Con el PLAN ACTIVADO de la implementación (POST .../plan), completar una etapa (sin saltar) sin evidencia es 422 sin_evidencia y la etapa sigue en curso; cerrar la 4 sin el hito migracion_definitiva resuelto, o la 5 sin aceptacion, es 422 hito_pendiente. Sin el plan activo no se exige nada: es el avance de siempre.',
                 'No valida que la etapa esté lista (el panel tampoco), pero AVISA en `avisos`, sin frenar, lo que detecta que falta: formulario sin enviar al cerrar la 1; sistema sin instalar o user setup sin aplicar al cerrar la 2; y que cerrar la 7 (la última) cierra la implementación.',
             ],
             'parametros'   => [
@@ -2785,6 +2786,51 @@ return [
                 ['nombre' => 'saltar', 'obligatorio' => false, 'validacion' => 'nullable|boolean — default false', 'que_es' => 'true = la etapa queda skipped en vez de completed (no aplica). Se avanza igual.'],
                 ['nombre' => 'nota', 'obligatorio' => false, 'validacion' => 'nullable|string|max:500', 'que_es' => 'Se agrega a data.notas[] de la etapa que se cierra, con la fecha y origen "claude".'],
                 ['nombre' => 'dry_run', 'obligatorio' => false, 'validacion' => 'nullable|boolean — 🔴 DEFAULT true', 'que_es' => 'Con false avanza (200). Sin él, simula y no escribe nada.'],
+            ],
+        ],
+        /* El plan por etapas con evidencia (misión seguimiento-implementacion-contextual, 1/12/2026). Van después de
+           'POST api/claude/implementations/{id}/advance'. */
+        'GET api/claude/implementations/{id}/plan' => [
+            'para_que'     => 'El PLAN POR ETAPAS de la implementación: 11 ítems en orden fijo (etapa_1, etapa_2, etapa_3, los hitos prueba, validacion y migracion_definitiva, etapa_4, el hito aceptacion, etapa_5, etapa_6 y etapa_7), cada uno con estado y `declarable_entregado`. Una etapa es `completada` (con evidencia: declarable), `completada_sin_evidencia` (la cerró alguien a mano: NO se puede decir que está entregada), `en_curso`, `pendiente` u `omitida` (la 2 en acompañamiento: nunca entregada). Un hito es pendiente, en_curso, cumplido (con evidencia) o no_aplica (con motivo). Suma `plan_contextual {activo, at, origen}`: si el plan está activado para esa implementación. 404 si no existe.',
+            'escribe'      => false,
+            'peligrosidad' => 'lectura',
+            'frenos'       => [],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico', 'que_es' => 'La implementación.'],
+            ],
+        ],
+        'POST api/claude/implementations/{id}/plan' => [
+            'para_que'     => 'ACTIVA (o desactiva) el plan contextual de UNA implementación (`data.plan_contextual` de su etapa 1). Con el plan activo: `advance` exige evidencia al completar una etapa (y los hitos migracion_definitiva en la 4 y aceptacion en la 5), y un cliente en prueba gratuita con acompañamiento entra al seguimiento contextual de Martín. Sin el plan, todo funciona como siempre. No manda nada ni toca fechas ni pausas. Responde {dry_run, implementation_id, cambia, plan_contextual}.',
+            'escribe'      => true,
+            'peligrosidad' => 'baja',
+            'frenos'       => [
+                'dry_run por defecto true: sin dry_run=false explícito no escribe nada.',
+                'Lista blanca de parámetros: cualquier otra clave es 422 parametros_de_mas.',
+                'Una implementación completada: 409 implementacion_cerrada. Sin la etapa 1 cargada: 422 sin_etapa.',
+                'Activarla en una implementación de un cliente real es una decisión de Lucas: se pide su OK antes de dry_run=false.',
+            ],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico', 'que_es' => 'La implementación.'],
+                ['nombre' => 'activar', 'obligatorio' => true, 'validacion' => 'required|boolean', 'que_es' => 'true activa el plan, false lo desactiva.'],
+                ['nombre' => 'dry_run', 'obligatorio' => false, 'validacion' => 'nullable|boolean — 🔴 DEFAULT true', 'que_es' => 'Con false escribe. Sin él, simula.'],
+            ],
+        ],
+        'POST api/claude/implementations/{id}/hitos' => [
+            'para_que'     => 'Marca un HITO del plan (prueba, validacion, migracion_definitiva o aceptacion) con su evidencia. `cumplido` exige `evidencia {tipo, ref, detalle?}` con tipo mensaje_entregado (ref = id de un mensaje del equipo a ese cliente que WhatsApp confirmó entregado o leído), captura, medicion, confirmacion_lucas o registro_sistema; `no_aplica` exige `motivo`. Los de la etapa 4 viven en implementation_stages(4).data.hitos y `aceptacion` en la 5. Responde {dry_run, implementation_id, hito}.',
+            'escribe'      => true,
+            'peligrosidad' => 'baja',
+            'frenos'       => [
+                'dry_run por defecto true: sin dry_run=false explícito no escribe nada (igual valida todo).',
+                'Lista blanca de parámetros: cualquier otra clave es 422 parametros_de_mas. Hito que no existe: 422 hito_desconocido.',
+                '`cumplido` sin evidencia: 422 sin_evidencia. Evidencia mal armada: 422 evidencia_invalida. Mensaje que no figura entregado: 422 evidencia_no_entregada. `no_aplica` sin motivo: 422 sin_motivo.',
+            ],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico', 'que_es' => 'La implementación.'],
+                ['nombre' => 'hito', 'obligatorio' => true, 'validacion' => 'required|string|max:60', 'que_es' => 'prueba, validacion, migracion_definitiva o aceptacion.'],
+                ['nombre' => 'estado', 'obligatorio' => true, 'validacion' => 'required|string — pendiente, en_curso, cumplido o no_aplica', 'que_es' => 'El estado nuevo del hito.'],
+                ['nombre' => 'evidencia', 'obligatorio' => false, 'validacion' => 'nullable|array {tipo, ref, detalle?}', 'que_es' => 'Obligatoria con cumplido.'],
+                ['nombre' => 'motivo', 'obligatorio' => false, 'validacion' => 'nullable|string|max:500', 'que_es' => 'Obligatorio con no_aplica.'],
+                ['nombre' => 'dry_run', 'obligatorio' => false, 'validacion' => 'nullable|boolean — 🔴 DEFAULT true', 'que_es' => 'Con false escribe. Sin él, simula.'],
             ],
         ],
         'POST api/claude/implementations/{id}/actions' => [
