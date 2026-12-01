@@ -1819,7 +1819,7 @@ return [
                 'sender_type', 'sender_admin_id', 'sender_admin_uuid', 'kind',
                 'is_ai_suggestion_draft', 'ai_auto_send_at', 'ai_generated_at',
                 'delivered_at', 'read_at', 'synced_to_client_at',
-                'remote_delivery_status', 'whatsapp_message_id',
+                'remote_delivery_status', 'whatsapp_message_id', 'whatsapp_send_error',
                 'created_at', 'updated_at',
             ],
             'columnas_opt_in' => [
@@ -3319,7 +3319,7 @@ return [
                 'hito'          => ['columna' => 'hito',       'tipo' => 'texto_exacto'],
                 /* PruebaWhatsappEnvio::CANAL_* y ESTADO_*. */
                 'canal'         => ['columna' => 'canal',      'tipo' => 'en', 'valores' => ['whatsapp', 'correo', 'sistema']],
-                'estado'        => ['columna' => 'estado',     'tipo' => 'en', 'valores' => ['enviado', 'en_cola', 'fallido', 'enviando']],
+                'estado'        => ['columna' => 'estado',     'tipo' => 'en', 'valores' => ['enviado', 'en_cola', 'fallido', 'enviando', 'revisar']],
                 'ids'           => ['columna' => 'id',         'tipo' => 'lista_de_enteros'],
                 'enviado_desde' => ['columna' => 'enviado_at', 'tipo' => 'fecha_desde'],
                 'enviado_hasta' => ['columna' => 'enviado_at', 'tipo' => 'fecha_hasta'],
@@ -3333,7 +3333,7 @@ return [
                     'columnas'    => ['id', 'uuid', 'name', 'company_name', 'is_active'],
                 ],
             ],
-            'nota' => 'plantilla: cc_prueba_bienvenida* (bienvenida), cc_prueba_paso_<hito> (empujón), cc_prueba_dia_5, cc_prueba_fin_encuesta, video_04, aviso_tomas (al closer, con el motivo en hito), correo_paso_<hito>, correo_dia_5, correo_fin_encuesta. Un `enviando` es un envío reservado que no se confirmó: puede haber salido y no se reintenta.',
+            'nota' => 'plantilla: cc_prueba_bienvenida* (bienvenida), cc_prueba_paso_<hito> (empujón), cc_prueba_dia_5, cc_prueba_fin_encuesta, video_04, aviso_tomas (al closer, con el motivo en hito), correo_paso_<hito>, correo_dia_5, correo_fin_encuesta. Un `enviando` es un envío reservado que no se confirmó: puede haber salido y no se reintenta. Un `revisar` es un hito que la API aceptó pero Meta no entregó: no cuenta como avisado ni se reintenta solo (se corrige por POST claude/prueba-envios/{id}/corregir).',
         ],
     ],
 

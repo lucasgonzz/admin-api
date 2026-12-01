@@ -227,6 +227,8 @@ class AgendaCondicionalSinAprobacionTest extends BaseDeLaSimulacionEmbudo
      * Punto 2 (Graciela): el mensaje del día pactado de un compromiso `escribir` sale solo con la política de agenda prendida, con el
      * setting viejo de envío automático de compromisos APAGADO y con el lead en un estado que la política retiene (post-demo).
      *
+     * Superado por entrega-real-compromisos (1/12/2026): con la política reteniendo al lead y el interruptor general apagado el mensaje NO sale solo; queda sugerido y el compromiso espera (punto 3).
+     *
      * @return void
      */
     public function test_el_mensaje_del_dia_pactado_sale_solo_aunque_la_politica_retenga_al_lead(): void
@@ -247,8 +249,8 @@ class AgendaCondicionalSinAprobacionTest extends BaseDeLaSimulacionEmbudo
 
         $mensajes = $this->mensajes_del_motor($lead->fresh());
         $this->assertCount(1, $mensajes, 'El compromiso dejó su mensaje.');
-        $this->assertSame('enviado', (string) $mensajes->first()->status, 'El mensaje del día pactado salió solo: la política de agenda no lo retiene.');
-        $this->assertCount(1, $this->envios->textos, 'Salió por WhatsApp una vez.');
-        $this->assertSame('ejecutado', $this->compromiso((int) $fila->id)->status);
+        $this->assertSame('sugerido', (string) $mensajes->first()->status, 'El mensaje del día pactado queda para aprobar: la política de agenda y el interruptor general no se saltan.');
+        $this->assertCount(0, $this->envios->textos, 'No salió nada por WhatsApp.');
+        $this->assertSame('esperando', $this->compromiso((int) $fila->id)->status);
     }
 }

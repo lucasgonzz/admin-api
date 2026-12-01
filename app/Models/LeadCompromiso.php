@@ -32,6 +32,14 @@ use Illuminate\Database\Eloquent\Model;
  * @property int|null            $created_by_admin_id
  * @property int|null            $cerrado_por_admin_id
  * @property \Carbon\Carbon|null $ejecutado_at
+ * @property string|null         $entrega                   Uno de {@see self::ENTREGAS}; null = no dejó mensaje.
+ * @property \Carbon\Carbon|null $esperando_desde           Desde cuándo se espera la confirmación de Meta.
+ * @property \Carbon\Carbon|null $entrega_at                Último cambio de la entrega.
+ * @property string|null         $entrega_error             Motivo de Meta del fallo (sin href ni datos personales).
+ * @property int|null            $entrega_codigo            Código de Meta del fallo.
+ * @property bool                $entrega_reintentable      El fallo es de sistema: se puede reintentar con OK humano.
+ * @property bool                $escribe_lucas             Escribe Lucas por su WhatsApp personal: el motor no manda nada.
+ * @property int                 $intentos_de_envio         Mensajes dejados para este compromiso (tope de un reintento).
  */
 class LeadCompromiso extends Model
 {
@@ -95,10 +103,37 @@ class LeadCompromiso extends Model
     /** Status: el sistema no pudo decidir solo (IA caída, respuesta rara, reintentos agotados): Juan lo mira. */
     const STATUS_REVISAR = 'revisar';
 
+    /**
+     * Status: dejó su mensaje y se espera que Meta confirme la entrega (entregado o leído). NO es «abierto»: los seguimientos
+     * genéricos se comportan como después de un envío. Cuando Meta confirma pasa a `ejecutado`; si falla o no confirma en 4 h,
+     * a `revisar`.
+     */
+    const STATUS_ESPERANDO = 'esperando';
+
     /** Todos los status. */
     const STATUSES = [
         self::STATUS_VIGENTE, self::STATUS_PROCESANDO, self::STATUS_EJECUTADO, self::STATUS_REPROGRAMADO,
-        self::STATUS_REEMPLAZADO, self::STATUS_CUMPLIDO, self::STATUS_CANCELADO, self::STATUS_REVISAR,
+        self::STATUS_REEMPLAZADO, self::STATUS_CUMPLIDO, self::STATUS_CANCELADO, self::STATUS_REVISAR, self::STATUS_ESPERANDO,
+    ];
+
+    /** Entrega: hay mensaje pero no salió (sugerido o retenido para aprobar). */
+    const ENTREGA_PENDIENTE = 'pendiente';
+
+    /** Entrega: la API de WhatsApp aceptó el mensaje (hay wamid). */
+    const ENTREGA_ENVIADO = 'enviado';
+
+    /** Entrega: Meta confirmó la entrega. */
+    const ENTREGA_ENTREGADO = 'entregado';
+
+    /** Entrega: Meta confirmó la lectura. */
+    const ENTREGA_LEIDO = 'leido';
+
+    /** Entrega: Meta (webhook) o la API (rechazo sincrónico) dijo que no salió. */
+    const ENTREGA_FALLIDO = 'fallido';
+
+    /** Las entregas posibles. */
+    const ENTREGAS = [
+        self::ENTREGA_PENDIENTE, self::ENTREGA_ENVIADO, self::ENTREGA_ENTREGADO, self::ENTREGA_LEIDO, self::ENTREGA_FALLIDO,
     ];
 
     /**
@@ -134,6 +169,12 @@ class LeadCompromiso extends Model
         'created_by_admin_id'      => 'integer',
         'cerrado_por_admin_id'     => 'integer',
         'ejecutado_at'             => 'datetime',
+        'esperando_desde'          => 'datetime',
+        'entrega_at'               => 'datetime',
+        'entrega_codigo'           => 'integer',
+        'entrega_reintentable'     => 'boolean',
+        'escribe_lucas'            => 'boolean',
+        'intentos_de_envio'        => 'integer',
     ];
 
     /**

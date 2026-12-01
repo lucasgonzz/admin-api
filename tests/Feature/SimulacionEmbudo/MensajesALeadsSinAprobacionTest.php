@@ -118,6 +118,8 @@ class MensajesALeadsSinAprobacionTest extends BaseDeLaSimulacionEmbudo
      * el mensaje sale (`enviado`) y el compromiso queda `ejecutado`. Con `sin_envio_automatico = 1` en el compromiso (lo pidió
      * una persona), en cambio, queda sugerido y nada sale.
      *
+     * Superado por entrega-real-compromisos (1/12/2026): el interruptor general `lead_compromisos_envio_automatico=0` no se salta aunque `lead_mensajes_sin_aprobacion` esté prendido; el mensaje queda sugerido, no sale nada y el compromiso espera (punto 3).
+     *
      * @return void
      */
     public function test_compromiso_escribir_sale_solo_con_la_ventana_abierta(): void
@@ -129,20 +131,23 @@ class MensajesALeadsSinAprobacionTest extends BaseDeLaSimulacionEmbudo
 
         $mensajes = $this->mensajes_del_motor($lead);
         $this->assertCount(1, $mensajes, 'El compromiso dejó su mensaje.');
-        $this->assertSame('enviado', (string) $mensajes->first()->status, 'El mensaje del compromiso sale solo, sin esperar la aprobación.');
-        $this->assertCount(1, $this->envios->textos, 'Salió por WhatsApp una vez.');
-        $this->assertSame('ejecutado', $this->compromiso((int) $fila->id)->status);
+        $this->assertSame('sugerido', (string) $mensajes->first()->status, 'Con el interruptor general apagado el mensaje del compromiso queda para aprobar.');
+        $this->assertCount(0, $this->envios->textos, 'No salió nada por WhatsApp.');
+        $this->assertSame('esperando', $this->compromiso((int) $fila->id)->status);
     }
 
     /**
      * CA9. El compromiso que pidió una persona sin envío automático (`sin_envio_automatico = 1`) queda sugerido: lo marcó
      * alguien a propósito. (El control de arriba: el otro compromiso, igual, sale solo.)
      *
+     * Superado por entrega-real-compromisos (1/12/2026): el control prende `lead_compromisos_envio_automatico='1'` antes de afirmar que el compromiso común sale solo (punto 3).
+     *
      * @return void
      */
     public function test_compromiso_marcado_sin_envio_automatico_queda(): void
     {
-        /* Control: un compromiso común sale solo. */
+        /* Control: un compromiso común sale solo (con el interruptor general de compromisos prendido). */
+        AdminSetting::set('lead_compromisos_envio_automatico', '1');
         list($comun, $fila_comun) = $this->armar_un_escribir();
         $this->fakear_la_ia_de_compromisos([$this->texto_valido_de_martin()]);
         $this->llegar_la_hora();

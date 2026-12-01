@@ -217,6 +217,14 @@ class LeadCompromisoService
             'cerrado_por_admin_id' => $compromiso->cerrado_por_admin_id,
             'ejecutado_at'         => $compromiso->ejecutado_at !== null ? $compromiso->ejecutado_at->format('Y-m-d H:i:s') : null,
             'created_at'           => $compromiso->created_at !== null ? $compromiso->created_at->format('Y-m-d H:i:s') : null,
+            /* Entrega real del mensaje (misión entrega-real-compromisos): campos aditivos, nada existente cambia. */
+            'entrega'              => $compromiso->entrega,
+            'esperando_desde'      => $compromiso->esperando_desde !== null ? $compromiso->esperando_desde->format('Y-m-d H:i:s') : null,
+            'entrega_error'        => $compromiso->entrega_error,
+            'entrega_codigo'       => $compromiso->entrega_codigo,
+            'entrega_reintentable' => (bool) $compromiso->entrega_reintentable,
+            'escribe_lucas'        => (bool) $compromiso->escribe_lucas,
+            'intentos_de_envio'    => (int) $compromiso->intentos_de_envio,
         ];
     }
 
@@ -415,8 +423,12 @@ class LeadCompromisoService
         /* Lo que carga un admin «Sólo Leads» (o lo que hereda de uno al reprogramarse) nunca sale solo. */
         $sin_envio_automatico = $this->es_de_solo_leads($admin_id) || ! empty($opciones['sin_envio_automatico']);
         $con_tarjeta  = ! array_key_exists('tarjeta', $opciones) || $opciones['tarjeta'] !== false;
+        /* «Escribe Lucas» por su WhatsApp personal: lo pide el parámetro, lo hereda una reprogramación o lo dice el resumen. */
+        $escribe_lucas = ! empty($opciones['escribe_lucas'])
+            || (isset($datos['escribe_lucas']) && filter_var($datos['escribe_lucas'], FILTER_VALIDATE_BOOLEAN))
+            || $this->dice_que_escribe_lucas(trim((string) $limpios['resumen'] . ' ' . (string) $limpios['cita_del_lead']));
 
-        $nuevo = DB::transaction(function () use ($lead, $limpios, $origen, $origen_id, $admin_id, $sin_envio_automatico) {
+        $nuevo = DB::transaction(function () use ($lead, $limpios, $origen, $origen_id, $admin_id, $sin_envio_automatico, $escribe_lucas) {
             /* El candado del lead: dos compromisos que nacen a la vez (la llamada de Juan y el mensaje del lead) se hacen la cola
                y el segundo ve al primero como vigente en lugar de dejar dos. */
             $bloqueado = Lead::query()->whereKey((int) $lead->id)->lockForUpdate()->first();
@@ -440,6 +452,7 @@ class LeadCompromisoService
                 'status'              => LeadCompromiso::STATUS_VIGENTE,
                 'created_by_admin_id' => $admin_id !== null ? (int) $admin_id : null,
                 'sin_envio_automatico' => $sin_envio_automatico,
+                'escribe_lucas'       => $escribe_lucas,
             ]));
 
             /* El vigente anterior (y uno que quedó para revisar) queda reemplazado. Uno que está `procesando` lo está ejecutando una
@@ -758,7 +771,7 @@ class LeadCompromisoService
      */
     public function cancelar(LeadCompromiso $compromiso, ?string $motivo = null, $admin_id = null): LeadCompromiso
     {
-        if (! in_array((string) $compromiso->status, [LeadCompromiso::STATUS_VIGENTE, LeadCompromiso::STATUS_PROCESANDO, LeadCompromiso::STATUS_REVISAR], true)) {
+        if (! in_array((string) $compromiso->status, [LeadCompromiso::STATUS_VIGENTE, LeadCompromiso::STATUS_PROCESANDO, LeadCompromiso::STATUS_REVISAR, LeadCompromiso::STATUS_ESPERANDO], true)) {
             throw new PipelineRuleException('Este compromiso ya está cerrado.');
         }
 
@@ -792,7 +805,7 @@ class LeadCompromisoService
     {
         LeadCompromiso::query()
             ->where('lead_id', (int) $lead->id)
-            ->whereIn('status', [LeadCompromiso::STATUS_VIGENTE, LeadCompromiso::STATUS_REVISAR])
+            ->whereIn('status', [LeadCompromiso::STATUS_VIGENTE, LeadCompromiso::STATUS_REVISAR, LeadCompromiso::STATUS_ESPERANDO])
             ->update([
                 'status'               => LeadCompromiso::STATUS_CUMPLIDO,
                 'resultado'            => mb_substr($resultado, 0, 1000),
@@ -814,7 +827,7 @@ class LeadCompromisoService
     {
         $abiertos = LeadCompromiso::query()
             ->where('lead_id', (int) $lead->id)
-            ->whereIn('status', [LeadCompromiso::STATUS_VIGENTE, LeadCompromiso::STATUS_PROCESANDO, LeadCompromiso::STATUS_REVISAR])
+            ->whereIn('status', [LeadCompromiso::STATUS_VIGENTE, LeadCompromiso::STATUS_PROCESANDO, LeadCompromiso::STATUS_REVISAR, LeadCompromiso::STATUS_ESPERANDO])
             ->get();
 
         foreach ($abiertos as $compromiso) {
@@ -1010,6 +1023,13 @@ class LeadCompromisoService
      */
     const ANTICIPACION_DE_LLAMAR_MINUTOS = 60;
 
+    /**
+     * Cómo se reconoce un compromiso de los que «escribe Lucas» por su WhatsApp personal (resumen o cita): «el WhatsApp personal
+     * de Lucas», «Lucas le escribe / retoma / contesta», «le escribe Lucas». Un compromiso así nunca manda mensaje ni plantilla del
+     * motor: deja una tarea para confirmar que Lucas lo hizo.
+     */
+    const PATRON_ESCRIBE_LUCAS = '/whatsapp\s+personal\s+de\s+lucas|\blucas\b[^.\n]{0,40}\b(escribe|le\s+escribe|retoma|contesta|habla)\b|\b(escribe|le\s+escribe|retoma|retomar|contesta)\b[^.\n]{0,40}\blucas\b/iu';
+
     /** Minutos que un compromiso puede estar «procesando» antes de darlo por colgado (la corrida murió). */
     const MINUTOS_PARA_DAR_POR_COLGADO = 15;
 
@@ -1025,6 +1045,16 @@ class LeadCompromisoService
     public function correr(): array
     {
         $estadisticas = ['recuperados' => 0, 'tomados' => 0, 'ejecutados' => 0];
+
+        /* El barrido de las entregas que Meta no confirmó en 4 h corre ANTES del corte por motor apagado: sólo toca compromisos
+           `esperando`, que sólo existen si el motor estuvo prendido, y un mensaje sin confirmar no puede quedar sin tarea porque
+           alguien apagó el motor. */
+        try {
+            app(LeadCompromisoEntregaService::class)->revisar_las_entregas_vencidas();
+        } catch (\Throwable $e) {
+            Log::channel('daily')->error('LeadCompromisoService: falló el barrido de entregas vencidas.', ['error' => $e->getMessage()]);
+        }
+
         if (! self::activo()) {
             return $estadisticas;
         }
@@ -1211,7 +1241,7 @@ class LeadCompromisoService
                 'momento'       => null,
                 'origen'        => LeadCompromiso::ORIGEN_REEVALUACION,
                 'origen_id'     => (int) $compromiso->id,
-            ], null, ['sin_envio_automatico' => (bool) $compromiso->sin_envio_automatico]);
+            ], null, ['sin_envio_automatico' => (bool) $compromiso->sin_envio_automatico, 'escribe_lucas' => (bool) $compromiso->escribe_lucas]);
         } catch (PipelineRuleException $e) {
             $nuevo = null;
         }
@@ -1310,9 +1340,18 @@ class LeadCompromisoService
      */
     private function dejar_el_mensaje(LeadCompromiso $compromiso, Lead $lead): void
     {
-        /* Una corrida anterior ya dejó el mensaje: no se duplica. */
+        /* Una corrida anterior ya dejó el mensaje: no se duplica ni se reenvía, y tampoco se da por ejecutado sin entrega real. El
+           compromiso pasa por la misma máquina de entrega: se sincroniza con el estado verdadero del mensaje (entregado/leído =
+           ejecutado; fallido o rechazado = revisar con tarea; sugerido, enviado u otro = esperando). */
         if ($compromiso->lead_message_id !== null) {
-            $this->cerrar($compromiso, LeadCompromiso::STATUS_EJECUTADO, 'El mensaje ya estaba creado.');
+            $existente = LeadMessage::query()->find((int) $compromiso->lead_message_id);
+            if ($existente === null) {
+                $this->mandar_a_revisar($compromiso, $lead, 'El mensaje del compromiso ya no existe y no se puede confirmar su entrega.');
+
+                return;
+            }
+
+            app(LeadCompromisoEntregaService::class)->dejar_esperando($compromiso->fresh(), $existente, 'El mensaje ya estaba creado: se espera la confirmación de entrega.', false);
 
             return;
         }
@@ -1336,6 +1375,15 @@ class LeadCompromisoService
         if ($motivo_de_cliente !== null) {
             $this->cerrar($compromiso, LeadCompromiso::STATUS_CANCELADO, 'El teléfono es de un cliente (' . $motivo_de_cliente . '): no se le escribe.');
             $this->limpiar_la_tarjeta($lead, null);
+
+            return;
+        }
+
+        /* 🔴 «Escribe Lucas» (1/12/2026): Lucas quedó en escribirle por su WhatsApp personal. El motor NO manda ningún mensaje ni plantilla
+           (el lead recibiría un saludo de Martín encima del de Lucas); deja una tarea para confirmar que Lucas lo hizo. */
+        if ((bool) $compromiso->escribe_lucas) {
+            $this->crear_la_tarea($compromiso, $lead, 'Lucas quedó en escribirle a ' . $this->nombre_para_el_titulo($lead) . ' por su WhatsApp personal: confirmá con él que lo hizo', $this->contenido_de_la_tarea($compromiso, $lead) . "\n\nNo se le escribió desde el sistema: este compromiso lo cumple Lucas por su WhatsApp personal.");
+            $this->cerrar($compromiso->fresh(), LeadCompromiso::STATUS_EJECUTADO, 'Escribe Lucas: tarea para confirmar que lo hizo.');
 
             return;
         }
@@ -1411,10 +1459,15 @@ class LeadCompromisoService
         /* Un borrador con la ventana cerrada no se puede mandar como texto libre: queda para una persona. */
         $solo_borrador = $ventana_cerrada && $plantilla === null;
 
-        /* 🔴 29/11/2026 (Lucas: ningún mensaje a un lead espera su confirmación; el caso Graciela quedó sin mensaje porque este envío
-           estaba apagado): con el envío sin aprobación prendido el mensaje del compromiso sale solo. Quedan para una persona sólo
-           el borrador con la ventana cerrada y el compromiso que ALGUIEN marcó a propósito `sin_envio_automatico`. */
-        $sale_solo = LeadEnvioSinAprobacion::activo() && ! $solo_borrador && ! (bool) $compromiso->sin_envio_automatico;
+        /* 🔴 1/12/2026 (entrega-real-compromisos): lo que Lucas apaga NO se salta. El mensaje sólo sale solo si el interruptor general
+           del motor (`lead_compromisos_envio_automatico`) está prendido, la política de agenda lo permite, el compromiso no pidió
+           `sin_envio_automatico` y no es un borrador con la ventana cerrada. `lead_mensajes_sin_aprobacion` ya NO decide nada acá:
+           el 29/11 lo hacía salir con el interruptor general en 0 (el caso del lead con la cuenta de pago caída). El riesgo de
+           «nadie se entera» (caso Graciela) lo cubre el barrido de 4 h: un sugerido sin aprobar pasa a `revisar` con una tarea. */
+        $sale_solo = self::envio_automatico_activo()
+            && ! $solo_borrador
+            && ! (bool) $compromiso->sin_envio_automatico
+            && $this->la_politica_de_agenda_permite($lead);
 
         $mensaje = LeadMessage::create([
             'lead_id'               => (int) $lead->id,
@@ -1442,12 +1495,77 @@ class LeadCompromisoService
         }
 
         $resultado = 'Mensaje sugerido para aprobar.';
-        if ((self::envio_automatico_activo() || LeadEnvioSinAprobacion::activo()) && ! $solo_borrador && ! (bool) $compromiso->sin_envio_automatico) {
+        if ($sale_solo) {
             $enviado   = app(LeadSuggestionSendService::class)->send_suggestion($mensaje, null, null, true);
-            $resultado = (string) $enviado->status === 'enviado' ? 'Mensaje enviado.' : 'Mensaje creado; quedó para aprobar.';
+            $mensaje   = $enviado;
+            $resultado = (string) $enviado->status === 'enviado'
+                ? 'Enviado; esperando que WhatsApp confirme la entrega.'
+                : 'Mensaje creado; quedó para aprobar.';
         }
 
-        $this->cerrar($compromiso->fresh(), LeadCompromiso::STATUS_EJECUTADO, $resultado);
+        /* Un borrador con la ventana cerrada ya dejó su tarea para Juan: la ejecución es la tarea, como siempre. */
+        if ($solo_borrador) {
+            $this->cerrar($compromiso->fresh(), LeadCompromiso::STATUS_EJECUTADO, $resultado);
+
+            return;
+        }
+
+        /* 🔴 «Aceptado por la API» NO es «entregado»: el compromiso queda `esperando` hasta que Meta confirme (o falle). */
+        app(LeadCompromisoEntregaService::class)->dejar_esperando($compromiso->fresh(), LeadMessage::query()->find((int) $mensaje->id) ?: $mensaje, $resultado);
+    }
+
+    /**
+     * ¿La política de agenda automática condicional deja salir un mensaje a este lead? Con la política APAGADA no frena nada; con
+     * la política prendida manda su decisión (un lead post-demo, con escudo o con intervención explícita es `permitido:false`).
+     *
+     * @param Lead $lead
+     *
+     * @return bool
+     */
+    private function la_politica_de_agenda_permite(Lead $lead): bool
+    {
+        if (! AgendaDemoAutomaticaPolicy::activa()) {
+            return true;
+        }
+
+        $decision = app(AgendaDemoAutomaticaPolicy::class)->evaluar($lead->fresh() ?: $lead, [], null, 'compromiso');
+
+        return ! empty($decision['permitido']);
+    }
+
+    /**
+     * ¿El texto dice que Lucas es quien escribe por su WhatsApp personal («retomar hoy desde el WhatsApp personal de Lucas»,
+     * «Lucas le escribe el martes»)? Es la detección automática de `escribe_lucas`, por si quien carga el compromiso no manda el
+     * parámetro explícito.
+     *
+     * @param string $texto Resumen y cita del compromiso.
+     *
+     * @return bool
+     */
+    public function dice_que_escribe_lucas(string $texto): bool
+    {
+        return $texto !== '' && preg_match(self::PATRON_ESCRIBE_LUCAS, $texto) === 1;
+    }
+
+    /**
+     * Ejecuta de nuevo el mensaje de un compromiso que el carril autorizado de reintento dejó `procesando` y sin mensaje. Salta la
+     * re-evaluación con IA a propósito (el contexto cambió por el propio fallo, no por la conversación) y pasa por TODAS las
+     * reglas de {@see self::dejar_el_mensaje()}: respeta los interruptores, el freno de «escribe Lucas» y la franja horaria.
+     *
+     * @param LeadCompromiso $compromiso `procesando`, con `lead_message_id` en null.
+     *
+     * @return void
+     */
+    public function ejecutar_el_reintento(LeadCompromiso $compromiso): void
+    {
+        $lead = Lead::query()->find((int) $compromiso->lead_id);
+        if ($lead === null) {
+            $this->cerrar($compromiso, LeadCompromiso::STATUS_CANCELADO, 'El lead ya no existe.');
+
+            return;
+        }
+
+        $this->dejar_el_mensaje($compromiso, $lead);
     }
 
     /**
@@ -1579,7 +1697,7 @@ class LeadCompromisoService
      *
      * @return string
      */
-    private function nombre_para_el_titulo(Lead $lead): string
+    public function nombre_para_el_titulo(Lead $lead): string
     {
         $nombre  = trim((string) $lead->contact_name);
         $empresa = trim((string) $lead->company_name);
@@ -1601,7 +1719,7 @@ class LeadCompromisoService
      *
      * @return string
      */
-    private function contenido_de_la_tarea(LeadCompromiso $compromiso, Lead $lead): string
+    public function contenido_de_la_tarea(LeadCompromiso $compromiso, Lead $lead): string
     {
         $lineas = [];
         if (trim((string) $compromiso->resumen) !== '') {
@@ -1652,7 +1770,7 @@ class LeadCompromisoService
      *
      * @return AdminTask|null
      */
-    private function crear_la_tarea(LeadCompromiso $compromiso, Lead $lead, string $titulo, string $contenido)
+    public function crear_la_tarea(LeadCompromiso $compromiso, Lead $lead, string $titulo, string $contenido)
     {
         $tarea = DB::transaction(function () use ($compromiso, $lead, $titulo, $contenido) {
             $tarea = AdminTask::create([
