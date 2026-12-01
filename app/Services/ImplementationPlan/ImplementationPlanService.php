@@ -57,7 +57,42 @@ class ImplementationPlanService
      * Los tipos de evidencia que se aceptan. `mensaje_entregado` exige que `ref` sea un mensaje del equipo que WhatsApp
      * confirmó (entregado o leído); en los demás `ref` es texto libre (la captura, la medición, quién lo confirmó).
      */
-    const TIPOS_DE_EVIDENCIA = ['mensaje_entregado', 'captura', 'medicion', 'confirmacion_lucas', 'registro_sistema'];
+    const TIPOS_DE_EVIDENCIA = ['mensaje_entregado', 'captura', 'medicion', 'confirmacion_lucas', 'registro_sistema', 'confirmacion_del_dueno'];
+
+    /**
+     * Los 20 campos del formulario de configuración tradicional y qué pasa con cada uno cuando el cliente viene del registro de la prueba
+     * (respuesta 3.4 de Lucas, 1/12/2026). NINGUNO se descarta: lo que no se pide ahora queda como `no_se_pide_ahora`. Estados:
+     *  - `ya_esta`: ya lo dio el registro (`tiene_valor` dice si hoy hay un valor);
+     *  - `en_la_instancia`: lo fijó el dueño en su sistema vivo (NUNCA se reaplica user setup);
+     *  - `progresivo`: se reúne de a poco en la conversación o por ARCA;
+     *  - `solo_con_pago`: sólo hace falta con la implementación contratada;
+     *  - `no_se_pide_ahora`: existe en el formulario tradicional pero no se pide en este flujo (se conserva el dato si ya está).
+     * La clave es el campo y el valor `[estado, fuente, default?, columna_del_cliente?]`. El ORDEN es el del formulario.
+     *
+     * @var array<string, array<int, string>>
+     */
+    const CAMPOS_DEL_FORMULARIO = [
+        'doc_number'                 => ['progresivo', 'arca', null, 'doc_number'],
+        'address_company'            => ['no_se_pide_ahora', 'arca'],
+        'logo_url'                   => ['no_se_pide_ahora', 'conversacion'],
+        'facebook'                   => ['no_se_pide_ahora', 'conversacion'],
+        'instagram'                  => ['no_se_pide_ahora', 'conversacion'],
+        'price_mode'                 => ['en_la_instancia', 'instancia'],
+        'price_lists'                => ['en_la_instancia', 'instancia'],
+        'costos_en_dolares'          => ['en_la_instancia', 'instancia'],
+        'cotizar_precios_en_dolares' => ['en_la_instancia', 'instancia'],
+        'ventas_en_dolares'          => ['en_la_instancia', 'instancia'],
+        'stock_mode'                 => ['en_la_instancia', 'instancia'],
+        'deposit_names'              => ['en_la_instancia', 'instancia'],
+        'apply_iva'                  => ['en_la_instancia', 'instancia'],
+        'ask_quantity'               => ['en_la_instancia', 'instancia'],
+        'default_cuenta_corriente'   => ['en_la_instancia', 'instancia'],
+        'payment_discounts'          => ['en_la_instancia', 'instancia'],
+        'employees'                  => ['progresivo', 'conversacion'],
+        'migration_responsible'      => ['solo_con_pago', 'implementacion', 'dueño'],
+        'company_name'               => ['ya_esta', 'registro', null, 'company_name'],
+        'email'                      => ['ya_esta', 'registro', null, 'email'],
+    ];
 
     /** Largo máximo de `ref` y de `detalle` de una evidencia. */
     const LARGO_DE_LA_REFERENCIA = 500;
@@ -138,7 +173,59 @@ class ImplementationPlanService
                 'origen' => isset($marca['origen']) ? $marca['origen'] : null,
             ],
             'items'             => $this->items($implementation),
+            'plazo'             => $this->plazo($implementation),
+            'campos'            => $this->campos($implementation),
         ];
+    }
+
+    /**
+     * El plazo de los 7 días de la prueba (sólo en una implementación con el marcador del flujo nuevo y pago): qué hay de datos
+     * cargados, qué hay de validados por el dueño, si ya se puede empezar y si ya empezó. Null para toda otra implementación.
+     *
+     * @param Implementation $implementation La implementación.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function plazo(Implementation $implementation): ?array
+    {
+        $flujo = app(FlujoDesdeLaPruebaService::class);
+        $client = Client::find((int) $implementation->client_id);
+
+        if ($client === null || ! $flujo->aplica_a($implementation) || ! in_array((string) $client->implementacion_contratada, ['mitad', 'completa'], true)) {
+            return null;
+        }
+
+        return $flujo->estado_del_plazo($implementation, $client);
+    }
+
+    /**
+     * Los 20 campos del formulario tradicional con su estado en el flujo desde la prueba (respuesta 3.4 de Lucas). Sólo LEE: no escribe
+     * nada ni dispara ningún user setup. Ningún campo se descarta.
+     *
+     * @param Implementation $implementation La implementación.
+     *
+     * @return array<int, array<string, mixed>> `{campo, estado, fuente, tiene_valor?, default?}`.
+     */
+    public function campos(Implementation $implementation): array
+    {
+        $client = Client::find((int) $implementation->client_id);
+        $filas  = [];
+
+        foreach (self::CAMPOS_DEL_FORMULARIO as $campo => $definicion) {
+            $fila = ['campo' => $campo, 'estado' => $definicion[0], 'fuente' => $definicion[1]];
+
+            if (isset($definicion[2]) && $definicion[2] !== null) {
+                $fila['default'] = $definicion[2];
+            }
+
+            if (isset($definicion[3]) && $client !== null) {
+                $fila['tiene_valor'] = trim((string) $client->getAttribute($definicion[3])) !== '';
+            }
+
+            $filas[] = $fila;
+        }
+
+        return $filas;
     }
 
     /**
@@ -153,10 +240,20 @@ class ImplementationPlanService
         $filas   = ImplementationStage::where('implementation_id', $implementation->id)->get()->keyBy('stage_number');
         $nombres = $this->nombres_de_las_etapas();
         $items   = [];
+        $flujo_desde_la_prueba = app(FlujoDesdeLaPruebaService::class)->aplica_a($implementation);
 
         foreach (self::ORDEN_DEL_PLAN as $clave) {
             if (isset(self::ETAPA_DEL_HITO[$clave])) {
-                $items[] = $this->item_de_un_hito($clave, $filas);
+                $item = $this->item_de_un_hito($clave, $filas);
+
+                /* Flujo nuevo desde la prueba (1/12/2026): sin etapa 5 no hay aceptación de entrega; nunca es declarable. */
+                if ($flujo_desde_la_prueba && $clave === 'aceptacion') {
+                    $item['estado']               = 'no_aplica';
+                    $item['declarable_entregado'] = false;
+                    $item['motivo']               = 'Etapa 5 eliminada (1/12/2026): el sistema está en manos del dueño desde el registro';
+                }
+
+                $items[] = $item;
                 continue;
             }
 
@@ -348,6 +445,15 @@ class ImplementationPlanService
                 $bloqueada->data = $datos;
                 $bloqueada->save();
             });
+
+            /* Flujo nuevo desde la prueba (1/12/2026): con la validación cumplida puede empezar el plazo de los 7 días (si los datos ya están
+               cargados y la evidencia es un mensaje del dueño posterior a la carga). Sin marcador no hace nada. */
+            if ($hito === 'validacion' && $estado === 'cumplido') {
+                $cliente = Client::find((int) $implementation->client_id);
+                if ($cliente !== null) {
+                    app(FlujoDesdeLaPruebaService::class)->evaluar_inicio_del_plazo($cliente);
+                }
+            }
         }
 
         return [
@@ -386,6 +492,16 @@ class ImplementationPlanService
 
         if ($tipo === 'mensaje_entregado') {
             $this->exigir_un_mensaje_entregado($implementation, $ref);
+        }
+
+        if ($tipo === 'confirmacion_del_dueno') {
+            /* Es la evidencia con la que empieza el plazo de los 7 días del flujo nuevo: a una implementación existente (sin marcador) no se
+               le abre ese disparador (neutralidad de la migración, respuesta 4). */
+            if (! app(FlujoDesdeLaPruebaService::class)->aplica_a($implementation)) {
+                throw new SeguimientoException(422, 'evidencia_solo_del_flujo_nuevo', 'confirmacion_del_dueno es la evidencia del plazo de los 7 días del flujo nuevo desde la prueba, y esta implementación nació antes de ese flujo: sus vencimientos y pausas no se tocan. Usá otro tipo de evidencia. No se hizo nada.');
+            }
+
+            $this->exigir_un_mensaje_del_dueno($implementation, $ref);
         }
 
         $limpia = ['tipo' => $tipo, 'ref' => $ref];
@@ -439,6 +555,27 @@ class ImplementationPlanService
 
         if ($mensaje === null || ! in_array((string) $mensaje->whatsapp_delivery_status, ['entregado', 'leido'], true)) {
             throw new SeguimientoException(422, 'evidencia_no_entregada', 'Ese mensaje no figura entregado: la evidencia mensaje_entregado pide un mensaje del equipo a este cliente que WhatsApp confirmó (entregado o leído). No se hizo nada.', [
+                'ref' => $ref,
+            ]);
+        }
+    }
+
+    /**
+     * La evidencia `confirmacion_del_dueno`: `ref` tiene que ser el id de un mensaje ENTRANTE del dueño (`sender_type = user`) en un
+     * ticket de este cliente. Un mensaje saliente del equipo, de otro cliente o inexistente no sirve (el plazo de los 7 días se deriva de
+     * lo que el dueño DIJO, no de lo que dijimos nosotros).
+     *
+     * @param Implementation $implementation La implementación.
+     * @param string         $ref            El `support_messages.id`.
+     *
+     * @return void
+     *
+     * @throws SeguimientoException 422 `evidencia_no_es_del_dueno`.
+     */
+    protected function exigir_un_mensaje_del_dueno(Implementation $implementation, $ref): void
+    {
+        if (app(FlujoDesdeLaPruebaService::class)->mensaje_del_dueno((int) $implementation->client_id, (string) $ref) === null) {
+            throw new SeguimientoException(422, 'evidencia_no_es_del_dueno', 'Esa evidencia no es del dueño: confirmacion_del_dueno pide el id de un mensaje ENTRANTE del dueño en un ticket de este cliente (no uno nuestro). No se hizo nada.', [
                 'ref' => $ref,
             ]);
         }
