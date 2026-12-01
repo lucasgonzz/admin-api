@@ -14,6 +14,7 @@ use App\Models\SupportCodexOperation;
 use App\Models\SupportMessage;
 use App\Models\SupportTicket;
 use App\Services\AdminPushNotificationService;
+use App\Services\ImplementationPlan\ImplementationPlanService;
 use App\Services\ImplementationSupportWhatsappService;
 use App\Services\PruebaDelClienteService;
 use App\Services\SupportCodexService;
@@ -195,7 +196,7 @@ class ImplementationFollowupService
         foreach ($implementaciones as $implementation) {
             $client = Client::find((int) $implementation->client_id);
 
-            if ($client === null || ! $client->is_active || app(PruebaDelClienteService::class)->es_cliente_en_prueba($client)) {
+            if ($client === null || ! $client->is_active || $this->excluido_por_la_prueba($client, $implementation)) {
                 continue;
             }
 
@@ -511,8 +512,10 @@ class ImplementationFollowupService
     }
 
     /**
-     * El último mensaje real del equipo (`sender_type = admin`, sin borradores de la IA ni los que no le llegaron) en
-     * cualquier ticket del cliente.
+     * El último contacto real del equipo con el cliente, por el canal que sea (misión `seguimiento-implementacion-contextual`,
+     * 1/12/2026): un mensaje `admin` de soporte, sin borradores de la IA, sin los que no le llegaron (ni `not_received` ni los que
+     * WhatsApp devolvió `fallido`), o un saliente registrado en la implementación. La cuenta vive en
+     * {@see LecturaDelSeguimientoService::ultimo_contacto_del_equipo()} para que el reloj, el `send` y `prueba:empujar` vean lo mismo.
      *
      * @param int $client_id El cliente.
      *
@@ -520,19 +523,9 @@ class ImplementationFollowupService
      */
     public function ultimo_mensaje_del_equipo($client_id)
     {
-        $consulta = SupportMessage::query()
-            ->join('support_tickets', 'support_tickets.id', '=', 'support_messages.support_ticket_id')
-            ->where('support_tickets.client_id', (int) $client_id)
-            ->where('support_messages.sender_type', 'admin')
-            ->where(function ($entregado) {
-                $entregado->whereNull('support_messages.remote_delivery_status')
-                    ->orWhere('support_messages.remote_delivery_status', '!=', 'not_received');
-            });
-        SupportMessage::apply_mensaje_real_conditions($consulta, 'support_messages');
+        $contacto = app(LecturaDelSeguimientoService::class)->ultimo_contacto_del_equipo((int) $client_id);
 
-        $valor = $consulta->max('support_messages.created_at');
-
-        return $valor === null ? null : Carbon::parse($valor, config('app.timezone'))->setTimezone(DiasHabiles::ZONA_HORARIA);
+        return $contacto === null ? null : $contacto['at'];
     }
 
     /**
@@ -678,7 +671,8 @@ class ImplementationFollowupService
     }
 
     /**
-     * El último entrante real del cliente: `max(support_tickets.last_client_message_at)` de todos sus tickets.
+     * El último entrante real del cliente: el más nuevo entre `support_tickets.last_client_message_at` de todos sus tickets y los
+     * entrantes de su implementación (misión `seguimiento-implementacion-contextual`, 1/12/2026).
      *
      * @param int $client_id El cliente.
      *
@@ -686,9 +680,9 @@ class ImplementationFollowupService
      */
     public function ultimo_contacto_del_cliente($client_id)
     {
-        $valor = SupportTicket::where('client_id', (int) $client_id)->max('last_client_message_at');
+        $contacto = app(LecturaDelSeguimientoService::class)->ultimo_contacto_del_cliente((int) $client_id);
 
-        return $valor === null ? null : Carbon::parse($valor, config('app.timezone'))->setTimezone(DiasHabiles::ZONA_HORARIA);
+        return $contacto === null ? null : $contacto['at'];
     }
 
     /* ==============================================================================================
@@ -788,7 +782,7 @@ class ImplementationFollowupService
         }
 
         $client = Client::find((int) $followup->client_id);
-        if ($client === null || ! $client->is_active || app(PruebaDelClienteService::class)->es_cliente_en_prueba($client)) {
+        if ($client === null || ! $client->is_active || $this->excluido_por_la_prueba($client, $this->implementacion_de($followup))) {
             return false;
         }
 
@@ -960,6 +954,7 @@ class ImplementationFollowupService
                 'martin_ocupado' => false,
                 'ficha_cliente'  => null,
                 'indice_tickets' => null,
+                'lectura'        => null,
             ];
         }
 
@@ -984,6 +979,9 @@ class ImplementationFollowupService
                mismos bloques que el contexto de un ticket, armados para el dueño (que ve todos). Nunca lanzan. */
             'ficha_cliente'  => $memoria->bloque_para_el_cliente((int) $client->id),
             'indice_tickets' => $memoria->indice_de_tickets($memoria->ticket_del_dueno($client)),
+            /* Lo que Martín tiene que leer ANTES de escribir (misión seguimiento-implementacion-contextual, 1/12/2026): ficha,
+               conversación de los dos canales, acuerdos, hito, último contacto, pausas, roles y entregas. Clave nueva y aditiva. */
+            'lectura'        => app(LecturaDelSeguimientoService::class)->lectura($followup, $client),
         ];
     }
 
@@ -1367,6 +1365,38 @@ class ImplementationFollowupService
 
         if ($escribio) {
             throw new SeguimientoException(409, 'cliente_escribio', 'El cliente escribió después de que Martín leyó la conversación: lo atiende Martín por el ticket. No se mandó nada.');
+        }
+
+        /* --- 3 bis. Nadie habla encima (misión seguimiento-implementacion-contextual, 1/12/2026). Martín es el ejecutor ÚNICO del
+           seguimiento: si DESPUÉS del claim alguien del equipo le escribió al cliente (Lucas por soporte o por WhatsApp Web, Juan, otra
+           sesión), este mensaje se pisaría con lo que ya le dijeron. Se suelta la reserva, el reloj ve ese contacto (+2 días hábiles) y se
+           frena con 409 `otro_contacto_reciente`: sin reintento, Martín termina con un resumen. --- */
+        $hablo_otro = DB::transaction(function () use ($id, $lease_token) {
+            $fila     = $this->buscar_bloqueado($id);
+            $contacto = app(LecturaDelSeguimientoService::class)->ultimo_contacto_del_equipo((int) $fila->client_id);
+
+            if ($contacto !== null && $fila->lease_claimed_at !== null && $contacto['at']->greaterThan($fila->lease_claimed_at)) {
+                $this->exigir_reserva($fila, $lease_token);
+                $this->soltar($fila);
+                $this->aplicar_equipo($fila);
+
+                return true;
+            }
+
+            return false;
+        });
+
+        if ($hablo_otro) {
+            throw new SeguimientoException(409, 'otro_contacto_reciente', 'Alguien del equipo le escribió al cliente después de que Martín leyó la conversación: no se le escribe encima. No se mandó nada ni hay que reintentar.');
+        }
+
+        /* --- 3 ter. Lo que Lucas ya confirmó no se vuelve a preguntar (Plazoleta: «pago inicial confirmado por Lucas»). Una guarda
+           determinista por lista de palabras (deuda baja): el 409 `reconfirma_acuerdo` no manda nada y la reserva sigue (la suelta el monitor). --- */
+        $cliente_del_acuerdo = Client::find((int) $followup->client_id);
+        $reconfirmaria       = $cliente_del_acuerdo === null ? null : app(LecturaDelSeguimientoService::class)->reconfirma_un_acuerdo($cliente_del_acuerdo, $body);
+        if ($reconfirmaria !== null) {
+            throw new SeguimientoException(409, 'reconfirma_acuerdo', 'El mensaje vuelve a pedir la confirmación de algo que Lucas ya confirmó («' . $reconfirmaria['texto']
+                . '»): no se le pregunta de nuevo al cliente. No se mandó nada ni hay que reintentar.', ['acuerdo_id' => $reconfirmaria['id']]);
         }
 
         /* --- 4. Cliente, implementación, etapa, contacto y remitente. --- */
@@ -1875,7 +1905,7 @@ class ImplementationFollowupService
             throw new SeguimientoException(404, 'sin_cliente', 'No existe el cliente ' . (int) $client_id . '.');
         }
 
-        if (app(PruebaDelClienteService::class)->es_cliente_en_prueba($client)) {
+        if ($this->excluido_por_la_prueba($client, null)) {
             throw new SeguimientoException(422, 'cliente_en_prueba', 'El cliente está en prueba gratuita: tiene sus propios empujones (prueba:empujar).');
         }
 
@@ -2117,6 +2147,29 @@ class ImplementationFollowupService
         $fila->lease_expires_at = null;
         $fila->lease_claimed_at = null;
         $fila->save();
+    }
+
+    /**
+     * Si el cliente queda AFUERA del seguimiento por estar en prueba gratuita (la prueba tiene sus propios empujones).
+     *
+     * 🔴 Misión `seguimiento-implementacion-contextual` (1/12/2026): un cliente en prueba CON una implementación que tiene el plan
+     * contextual activado (Dany 94, que viene en acompañamiento) SÍ entra: el plan se activa con `POST claude/implementations/{id}/plan`
+     * y, apagado (el estado de toda implementación existente), la exclusión es la de siempre.
+     *
+     * @param Client              $client         El cliente.
+     * @param Implementation|null $implementation La implementación a mirar; null = cualquiera en curso del cliente.
+     *
+     * @return bool
+     */
+    protected function excluido_por_la_prueba(Client $client, $implementation)
+    {
+        if (! app(PruebaDelClienteService::class)->es_cliente_en_prueba($client)) {
+            return false;
+        }
+
+        $plan = app(ImplementationPlanService::class);
+
+        return $implementation === null ? ! $plan->esta_activo_para_el_cliente($client) : ! $plan->esta_activo($implementation);
     }
 
     /**
