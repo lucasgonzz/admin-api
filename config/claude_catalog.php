@@ -1576,6 +1576,29 @@ return [
             ],
         ],
 
+        'POST api/claude/support-messages/{id}/corregir-entrega' => [
+            'para_que'     => 'Corrige la entrega REAL de un mensaje saliente de soporte histórico que Meta no entregó pero el admin dejó como aceptado (caso 131042: la API lo aceptó, `delivered_at` quedó con la hora de aceptación y horas después Kapso informó failed, que no se guardó). Es el carril AUDITADO: reemplaza al SQL y al tinker. Deja whatsapp_delivery_status=fallido, guarda whatsapp_send_error («Código 131042 — <texto>») si estaba vacío y, si el mensaje era el empujón de un hito de la prueba, la fila pasa a revisar. NO toca delivered_at (aceptado no es entregado), NO setea whatsapp_delivered_at, NO envía nada, NO crea tareas y NO dispara la alerta de racha (es una corrección histórica).',
+            'escribe'      => true,
+            'peligrosidad' => 'media',
+            'frenos'       => [
+                '🔴 dry_run por defecto TRUE: sin dry_run=false explícito NO se escribe nada y devuelve lo que haría.',
+                'Sólo mensajes salientes de admin con whatsapp_message_id (otro es 422). El único destino es fallido: una entrega real nunca se inventa por acá.',
+                'Un mensaje ya entregado o leído, o con whatsapp_delivered_at, es 409: no se pisa una entrega real.',
+                'Motivo (mín. 10 caracteres) y solicitante obligatorios; cada corrección deja una fila en correcciones_auditadas (objeto support_message) con el antes y el después, sin teléfonos ni nombres.',
+                'Idempotente: repetir el mismo pedido sobre un mensaje ya corregido responde ya_estaba=true y no deja otra fila.',
+                'El mensaje se nombra por id, de a uno, y el {id} está restringido a dígitos.',
+            ],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL, sólo dígitos', 'que_es' => 'Mensaje de soporte (legible por claude/query support_message).'],
+                ['nombre' => 'estado', 'obligatorio' => true, 'validacion' => 'required|in:fallido', 'que_es' => 'Cómo queda la entrega real. Sólo fallido.'],
+                ['nombre' => 'codigo', 'obligatorio' => false, 'validacion' => 'nullable|integer', 'que_es' => 'Código de Meta del fallo (por ejemplo 131042).'],
+                ['nombre' => 'texto', 'obligatorio' => false, 'validacion' => 'nullable|string|max:500', 'que_es' => 'Título del error de Meta («Business eligibility payment issue»). Sin datos personales ni links.'],
+                ['nombre' => 'motivo', 'obligatorio' => true, 'validacion' => 'required|string|min:10|max:1000', 'que_es' => 'Por qué se corrige. Queda en la auditoría.'],
+                ['nombre' => 'solicitante', 'obligatorio' => true, 'validacion' => 'required|string|max:60', 'que_es' => 'Quién lo pide (operador, claude, lucas…). Queda en la auditoría.'],
+                ['nombre' => 'dry_run', 'obligatorio' => false, 'validacion' => 'nullable|boolean — 🔴 DEFAULT true', 'que_es' => 'Sin dry_run=false explícito no se escribe nada.'],
+            ],
+        ],
+
         /* --------------------------------------------- Leads: agenda (lectura) y evento del closer */
 
         'GET api/claude/leads/{id}/availability' => [

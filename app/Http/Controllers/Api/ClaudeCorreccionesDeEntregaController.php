@@ -5,8 +5,10 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\LeadCompromiso;
 use App\Models\PruebaWhatsappEnvio;
+use App\Models\SupportMessage;
 use App\Services\LeadCompromisoCorreccionService;
 use App\Services\Prueba\PruebaEnvioCorreccionService;
+use App\Services\SoporteEntregaCorreccionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 
@@ -20,8 +22,10 @@ use Illuminate\Support\Facades\Validator;
  *    por defecto TRUE. Un solo reintento, sólo si se cumplen todas las condiciones (422 con los códigos estables si no).
  *  - `POST claude/prueba-envios/{id}/corregir` (etapa B): `{estado, motivo, solicitante, dry_run}` sobre la fila de un hito de la prueba
  *    gratuita (`prueba_whatsapp_envios`). `estado` ∈ revisar|fallido|enviado. 🔴 `dry_run` por defecto TRUE. No envía nada.
+ *  - `POST claude/support-messages/{id}/corregir-entrega` (ronda 3): `{estado=fallido, codigo?, texto?, motivo, solicitante, dry_run}` sobre un mensaje
+ *    saliente de soporte que Meta no entregó pero el admin dejó como aceptado. 🔴 `dry_run` por defecto TRUE. No envía nada.
  *
- * Sin lógica de negocio: vive en {@see LeadCompromisoCorreccionService} y {@see PruebaEnvioCorreccionService}. Controlador propio sobre `Controller` (admin-api no tiene
+ * Sin lógica de negocio: vive en {@see LeadCompromisoCorreccionService}, {@see PruebaEnvioCorreccionService} y {@see SoporteEntregaCorreccionService}. Controlador propio sobre `Controller` (admin-api no tiene
  * `CommonLaravel\__base_controller`).
  */
 class ClaudeCorreccionesDeEntregaController extends Controller
@@ -160,6 +164,45 @@ class ClaudeCorreccionesDeEntregaController extends Controller
         }
 
         $resultado = $servicio->corregir($fila, $request->only(['estado', 'motivo', 'solicitante']), $this->es_simulacion($request), $request->ip());
+
+        return response()->json($resultado['body'], $resultado['http']);
+    }
+
+    /**
+     * Corrige la entrega REAL de un mensaje saliente de soporte (simulado por defecto): lo deja `fallido` con el motivo de Meta.
+     *
+     * @param Request                         $request
+     * @param int|string                      $id       Id del `support_message`.
+     * @param SoporteEntregaCorreccionService $servicio
+     *
+     * @return \Illuminate\Http\JsonResponse
+     */
+    public function corregir_entrega_de_soporte_json(Request $request, $id, SoporteEntregaCorreccionService $servicio)
+    {
+        $mensaje = SupportMessage::query()->find((int) $id);
+        if ($mensaje === null) {
+            return response()->json(['message' => 'El mensaje de soporte no existe.'], 404);
+        }
+
+        $validador = Validator::make($request->all(), [
+            'estado'      => 'required|string|in:' . implode(',', SoporteEntregaCorreccionService::DESTINOS),
+            'codigo'      => 'nullable|integer|min:1|max:999999',
+            'texto'       => 'nullable|string|max:500',
+            'motivo'      => 'required|string|min:10|max:1000',
+            'solicitante' => 'required|string|max:60',
+        ], [
+            'estado.required'      => 'Falta el estado destino.',
+            'estado.in'            => 'El único destino permitido es fallido (una entrega real nunca se inventa por este carril).',
+            'codigo.integer'       => 'El código de Meta tiene que ser un número entero (por ejemplo 131042).',
+            'motivo.required'      => 'Falta el motivo de la corrección.',
+            'motivo.min'           => 'El motivo tiene que explicar qué pasó (al menos 10 caracteres).',
+            'solicitante.required' => 'Falta quién pide la corrección.',
+        ]);
+        if ($validador->fails()) {
+            return $this->respuesta_invalida($validador);
+        }
+
+        $resultado = $servicio->corregir($mensaje, $request->only(['estado', 'codigo', 'texto', 'motivo', 'solicitante']), $this->es_simulacion($request), $request->ip());
 
         return response()->json($resultado['body'], $resultado['http']);
     }
