@@ -115,12 +115,13 @@ class HitosNuevosYCorreoPorPasoTest extends BaseDeLaPrueba
     public function el_orden_de_los_pasos_es_el_del_programa_y_cada_paso_tiene_su_plantilla_y_su_correo(): void
     {
         $this->assertSame([
-            'ingreso', 'importo', 'articulo_creado', 'articulo_actualizado', 'venta', 'agente',
+            'ingreso', 'importo', 'articulo_creado', 'articulo_actualizado', 'venta', 'agente', 'agente_trabajo',
             'tienda_pedido', 'venta_cc', 'pago_cc', 'compra', 'cliente_creado', 'gasto',
         ], PruebaDelClienteService::RECORRIDO);
         $this->assertEqualsCanonicalizing(array_keys(PruebaDelClienteService::HITOS), PruebaDelClienteService::RECORRIDO);
 
-        foreach (array_keys(PruebaDelClienteService::HITOS) as $hito) {
+        /* Superado por seguimiento-implementacion-contextual (1/12/2026): `agente_trabajo` es un hito SIN paso (sin plantilla ni correo). */
+        foreach (array_diff(array_keys(PruebaDelClienteService::HITOS), PruebaDelClienteService::HITOS_SIN_PASO) as $hito) {
             $this->assertArrayHasKey(PruebaPlantillasService::plantilla_del_paso($hito), PruebaPlantillasService::PLANTILLAS, $hito);
             $this->assertArrayHasKey($hito, PruebaCorreoService::PASOS, $hito);
         }

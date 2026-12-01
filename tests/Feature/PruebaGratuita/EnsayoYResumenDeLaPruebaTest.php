@@ -250,7 +250,8 @@ class EnsayoYResumenDeLaPruebaTest extends BaseDeLaPrueba
         $this->assertNotNull($fila['hitos']['venta_cc']);
         $this->assertNull($fila['hitos']['venta']);
         $this->assertSame(2, $fila['hitos_hechos']);
-        $this->assertSame(12, $fila['hitos_total']);
+        /* Superado por seguimiento-implementacion-contextual (1/12/2026): `agente_trabajo` suma el hito 13 al catálogo. */
+        $this->assertSame(13, $fila['hitos_total']);
         $this->assertSame('importo', $fila['proximo_hito']);
         $this->assertSame('whatsapp', $fila['envios'][0]['canal']);
         $this->assertSame(PruebaPlantillasService::BIENVENIDA, $fila['envios'][0]['plantilla']);

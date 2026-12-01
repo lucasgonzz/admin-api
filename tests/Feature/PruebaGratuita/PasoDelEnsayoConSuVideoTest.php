@@ -165,7 +165,8 @@ class PasoDelEnsayoConSuVideoTest extends BaseDeLaPrueba
     /** @test */
     public function los_seis_pasos_sin_video_de_la_prueba_tienen_su_recurso_mapeado(): void
     {
-        $sin_video = array_diff(\App\Services\PruebaDelClienteService::RECORRIDO, array_keys(\App\Services\Prueba\PruebaCorreoService::VIDEO_DEL_PASO));
+        /* Superado por seguimiento-implementacion-contextual (1/12/2026): `agente_trabajo` no tiene paso, así que no necesita video. */
+        $sin_video = array_diff(\App\Services\PruebaDelClienteService::RECORRIDO, array_keys(\App\Services\Prueba\PruebaCorreoService::VIDEO_DEL_PASO), \App\Services\PruebaDelClienteService::HITOS_SIN_PASO);
         $this->assertEqualsCanonicalizing(array_values($sin_video), array_keys(PruebaWhatsappService::RECURSO_DEL_PASO));
     }
 

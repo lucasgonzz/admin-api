@@ -420,7 +420,8 @@ class RecorridoYBarridosDeLaPruebaTest extends BaseDeLaPrueba
             'encuesta_pendiente' => false, 'plantilla' => 'cc_prueba_paso_venta', 'video_codigo' => null,
         ], $fila['hoy']);
         $this->assertSame('venta', $fila['proximo_hito']);
-        $this->assertSame(12, $fila['hitos_total'], 'La lectura interna sigue mostrando el catálogo entero.');
+        /* Superado por seguimiento-implementacion-contextual (1/12/2026): `agente_trabajo` suma el hito 13 al catálogo. */
+        $this->assertSame(13, $fila['hitos_total'], 'La lectura interna sigue mostrando el catálogo entero.');
 
         /* Dentro del alcance y SIN consultar a la instancia: una versión anterior a los hitos nuevos no los informa,
            así que el próximo paso los saltea. */
@@ -436,7 +437,8 @@ class RecorridoYBarridosDeLaPruebaTest extends BaseDeLaPrueba
 
         $sin_consultar = $this->hoy_de($client, false);
         $this->assertSame('admin', $this->getJson('/api/claude/prueba/resumen?client_id=' . $client->id, $this->headers_de_claude())->json('hitos_fuente'));
-        $this->assertEqualsCanonicalizing(['articulo_actualizado', 'venta_cc'], $sin_consultar['hitos_sin_soporte']);
+        /* Superado por seguimiento-implementacion-contextual (1/12/2026): `agente_trabajo` (sin release que lo informe) también queda sin soporte. */
+        $this->assertEqualsCanonicalizing(['articulo_actualizado', 'venta_cc', 'agente_trabajo'], $sin_consultar['hitos_sin_soporte']);
         $this->assertSame('venta', $sin_consultar['proximo_hito'], 'No «actualizá un artículo»: su versión no lo informa.');
 
         TrialInstance::where('client_id', $client->id)->update(['version' => '4.3.52']);
