@@ -576,10 +576,6 @@ class PruebaRespaldoSoporteService
         if ($gestion->importa_soporte($client)) {
             return 'Recibí tu archivo. Martín lo revisa y te lo carga desde las ' . self::hora_de_martin() . '; te avisa por acá.';
         }
-        if ($gestion->excel_gratis_en_la_prueba($client)) {
-            /* 02/12/2026: ya no se ofrece la carga gratis; el acuse es el mismo que sin implementación. */
-            return 'Recibí tu archivo. Martín lo mira desde las ' . self::hora_de_martin() . ' y te cuenta cómo cargar tus datos con la implementación.';
-        }
 
         return 'Recibí tu archivo. Martín lo mira desde las ' . self::hora_de_martin() . ' y te dice cómo seguir.';
     }
@@ -604,15 +600,6 @@ class PruebaRespaldoSoporteService
                     . ($ticket->source === 'erp' ? 'con el clip, acá abajo' : 'por acá') . ', y Martín lo toma apenas vuelve.',
                 'videos' => $video,
                 'intro_del_video' => 'Si preferís hacerlo vos, acá te muestra cómo',
-            ];
-        }
-
-        if ($gestion->excel_gratis_en_la_prueba($ticket->client)) {
-            /* 02/12/2026: la carga de datos sólo se contrata; el mismo texto que sin implementación. */
-            return [
-                'contenido' => 'Tu prueba se recorre con datos de ejemplo. Cargar tus datos es el servicio de implementación, que hacemos nosotros con un pago único; Martín te cuenta cómo cuando vuelve.',
-                'videos' => $video,
-                'intro_del_video' => 'Acá te muestra cómo se importa',
             ];
         }
 

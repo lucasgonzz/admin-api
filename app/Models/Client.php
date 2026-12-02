@@ -145,7 +145,8 @@ class Client extends Model
         'implementacion_articulos_ok_at'     => 'datetime',
         'prueba_pausada_at'                  => 'datetime',
         'prueba_reanudada_at'                => 'datetime',
-        /* Cuándo la prueba gastó su Excel de artículos gratis (misión simulacion-embudo-perfiles, U8b). */
+        /* Histórico: cuándo la prueba gastó su Excel de artículos gratis (misión simulacion-embudo-perfiles, U8b). Desde el 02/12/2026 el
+           Excel gratis no existe: la columna se conserva con sus fechas viejas y NINGÚN código la usa para otorgar nada. */
         'prueba_excel_gratis_at'             => 'datetime',
     ];
 

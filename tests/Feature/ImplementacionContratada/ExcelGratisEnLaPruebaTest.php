@@ -5,22 +5,14 @@ namespace Tests\Feature\ImplementacionContratada;
 use App\Models\AdminTask;
 use App\Models\Client;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Schema;
 
 /**
- * Misión simulacion-embudo-perfiles, unidad U8b (criterio CA41 del PLAN): el Excel gratis de la prueba es IGUAL en ventas y en
- * Soporte (decisión P4 de la misión: opción A).
+ * Misión retirar-implementacion-gratis (02/12/2026): ya NO hay Excel gratis en la prueba. Reemplaza a los tests de la unidad U8b de
+ * simulacion-embudo-perfiles, que afirmaban lo contrario.
  *
- * Martín promete «te importamos gratis un Excel y 30 imágenes», pero la compuerta de importación de Soporte cortaba TODA
- * importación de una prueba sin implementación contratada (`sin_implementacion`). Ahora, en una prueba con implementación `no`:
- *  - el PRIMER Excel de ARTÍCULOS pasa la compuerta y cae en el camino «articulos_para_lucas» (tarea para Lucas); queda fijada la
- *    fecha `clients.prueba_excel_gratis_at` (columna nueva);
- *  - el segundo Excel de artículos, y los de clientes o proveedores, siguen en `sin_implementacion`.
- *
- * Los demás casos de la compuerta (`CompuertaDeImportacionTest`) no cambian: acá sólo se prueba lo nuevo. Los de este archivo
- * arrancan de una prueba sin implementación, como nacen todas las pruebas.
- *
- * Tests de aceptación EN ROJO: hoy la compuerta corta el primer Excel.
+ * En una prueba con implementación `no` la compuerta de importación aplica SIEMPRE: el primer Excel de artículos también es
+ * `sin_implementacion`, no crea tarea para Lucas, no fija `prueba_excel_gratis_at` y no sale a la instancia. Lo que sí sigue igual:
+ * quien contrató la implementación (`mitad`) conserva su camino «articulos_para_lucas».
  */
 class ExcelGratisEnLaPruebaTest extends BaseDeLaImplementacion
 {
@@ -47,72 +39,89 @@ class ExcelGratisEnLaPruebaTest extends BaseDeLaImplementacion
     }
 
     /**
-     * Falla con un mensaje claro si la migración de U8b todavía no existe.
+     * El primer Excel de artículos de una prueba sin implementación NO es gratis: `sin_implementacion`, sin tarea para Lucas, sin
+     * fecha de Excel gratis y nada a la instancia.
      *
      * @return void
      */
-    private function exigir_la_columna(): void
+    public function test_primer_excel_de_articulos_ya_no_es_gratis(): void
     {
-        $this->assertTrue(Schema::hasColumn('clients', 'prueba_excel_gratis_at'), 'Falta la columna clients.prueba_excel_gratis_at (migración de U8b).');
-    }
-
-    /**
-     * CA41. Prueba sin implementación, primer Excel de artículos: estado `articulos_para_lucas` con su tarea, y la fecha
-     * `prueba_excel_gratis_at` queda fijada. Nada sale a la instancia.
-     *
-     * @return void
-     */
-    public function test_primer_excel_de_articulos_va_a_lucas(): void
-    {
-        $this->exigir_la_columna();
+        $tareas_antes = AdminTask::query()->count();
         $adjunto = $this->adjuntar_excel($this->ticket);
 
         $respuesta = $this->importar_del_ticket($this->ticket, ['attachment_id' => $adjunto->id]);
 
         $respuesta->assertStatus(200);
-        $this->assertSame('articulos_para_lucas', $respuesta->json('estado'), 'El primer Excel de artículos es gratis: va a Lucas.');
-        $tarea = AdminTask::query()->findOrFail((int) $respuesta->json('task_id'));
-        $this->assertStringContainsString('Importar artículos de', (string) $tarea->title);
-        $this->assertNotNull($this->client->fresh()->prueba_excel_gratis_at, 'Queda fijada la fecha del Excel gratis.');
-        $this->assertSame(0, $this->pedidos_al_importador(), 'Nada a la instancia: lo importa Lucas.');
+        $this->assertSame('sin_implementacion', $respuesta->json('estado'), 'La compuerta aplica también al primer Excel.');
+        $this->assertSame($tareas_antes, AdminTask::query()->count(), 'No se crea ninguna tarea de importar artículos para Lucas.');
+        $this->assertNull($this->client->fresh()->prueba_excel_gratis_at, 'Nada fija la fecha del Excel gratis.');
+        $this->assertSame(0, $this->pedidos_al_importador(), 'Nada sale a la instancia.');
     }
 
     /**
-     * CA41. El segundo Excel de artículos de la misma prueba NO es gratis: `sin_implementacion`.
+     * Un segundo Excel (y los reintentos del mismo adjunto) tampoco pasan: el estado es el mismo `sin_implementacion` siempre.
      *
      * @return void
      */
-    public function test_segundo_excel_no(): void
+    public function test_ningun_excel_de_la_prueba_pasa_ni_reenviado(): void
     {
-        $this->exigir_la_columna();
         $primero = $this->adjuntar_excel($this->ticket, 'soporte/lista-1.xlsx');
-        $this->assertSame('articulos_para_lucas', $this->importar_del_ticket($this->ticket, ['attachment_id' => $primero->id])->json('estado'), 'Precondición: el primero fue gratis.');
+        $this->assertSame('sin_implementacion', $this->importar_del_ticket($this->ticket, ['attachment_id' => $primero->id])->json('estado'));
+        $this->assertSame('sin_implementacion', $this->importar_del_ticket($this->ticket, ['attachment_id' => $primero->id])->json('estado'), 'El reintento del mismo adjunto sigue cortado.');
 
         $segundo = $this->adjuntar_excel($this->ticket, 'soporte/lista-2.xlsx');
-        $respuesta = $this->importar_del_ticket($this->ticket, ['attachment_id' => $segundo->id]);
-
-        $respuesta->assertStatus(200);
-        $this->assertSame('sin_implementacion', $respuesta->json('estado'), 'Un solo Excel gratis por prueba.');
+        $this->assertSame('sin_implementacion', $this->importar_del_ticket($this->ticket, ['attachment_id' => $segundo->id])->json('estado'));
+        $this->assertSame(0, $this->pedidos_al_importador());
     }
 
     /**
-     * CA41. Un Excel de CLIENTES en la misma prueba sigue en `sin_implementacion` y no gasta el Excel gratis: el de artículos que
-     * llega después sí es gratis.
+     * Una prueba con la fecha vieja `prueba_excel_gratis_at` (de antes de la política) no cambia nada: la columna ya no otorga ni
+     * reconoce un adjunto como «el gratis».
+     *
+     * @return void
+     */
+    public function test_la_fecha_vieja_del_excel_gratis_no_otorga_nada(): void
+    {
+        Client::query()->whereKey($this->client->id)->update(['prueba_excel_gratis_at' => now()->subDays(2)]);
+        $adjunto = $this->adjuntar_excel($this->ticket, 'soporte/viejo.xlsx');
+
+        $respuesta = $this->importar_del_ticket($this->ticket, ['attachment_id' => $adjunto->id]);
+
+        $this->assertSame('sin_implementacion', $respuesta->json('estado'));
+        $this->assertSame(0, AdminTask::query()->where('created_via', 'impl_articulos')->count());
+    }
+
+    /**
+     * Un Excel de CLIENTES sigue en `sin_implementacion`, como siempre.
      *
      * @return void
      */
     public function test_clientes_sin_implementacion_no(): void
     {
-        $this->exigir_la_columna();
         $clientes = $this->adjuntar_excel($this->ticket, 'soporte/clientes.xlsx');
 
         $respuesta = $this->importar_del_ticket($this->ticket, ['attachment_id' => $clientes->id, 'model' => 'client']);
 
         $respuesta->assertStatus(200);
-        $this->assertSame('sin_implementacion', $respuesta->json('estado'), 'El Excel gratis es sólo de artículos.');
-        $this->assertNull($this->client->fresh()->prueba_excel_gratis_at, 'Un Excel de clientes no gasta el gratis.');
+        $this->assertSame('sin_implementacion', $respuesta->json('estado'));
+        $this->assertNull($this->client->fresh()->prueba_excel_gratis_at);
+    }
 
-        $articulos = $this->adjuntar_excel($this->ticket, 'soporte/articulos.xlsx');
-        $this->assertSame('articulos_para_lucas', $this->importar_del_ticket($this->ticket, ['attachment_id' => $articulos->id])->json('estado'), 'El de artículos, después, sí es gratis.');
+    /**
+     * Quien contrató la implementación (`mitad`) conserva su camino: el Excel de artículos va a Lucas por la implementación pagada.
+     *
+     * @return void
+     */
+    public function test_con_la_implementacion_contratada_el_excel_va_a_lucas(): void
+    {
+        $this->fijar_implementacion($this->client, 'mitad', ['gestion'])->assertStatus(200);
+        $adjunto = $this->adjuntar_excel($this->ticket, 'soporte/contratada.xlsx');
+
+        $respuesta = $this->importar_del_ticket($this->ticket, ['attachment_id' => $adjunto->id]);
+
+        $respuesta->assertStatus(200);
+        $this->assertSame('articulos_para_lucas', $respuesta->json('estado'));
+        $this->assertNull($this->client->fresh()->prueba_excel_gratis_at, 'Es la implementación, no el Excel gratis.');
+        $this->assertSame(0, $this->pedidos_al_importador());
     }
 }

@@ -7,9 +7,8 @@ use App\Services\DemoChatAiService;
 use App\Services\Prueba\PruebaRespaldoSoporteService;
 
 /**
- * Misión simulacion-embudo-perfiles, ronda 2, punto 5 (textos): el respaldo automático de Soporte y su prompt no pueden decirle a una
- * prueba con el Excel gratis disponible que su Excel no se importa. Tienen que decir lo mismo que soporte.py/prueba.md: un Excel de
- * artículos gratis lo carga una persona del equipo. Con `importa_soporte` true o con la clave en false, queda como antes.
+ * Misión retirar-implementacion-gratis (02/12/2026): el respaldo automático de Soporte y su prompt NO ofrecen ningún Excel gratis a una
+ * prueba sin implementación: dicen que cargar sus datos es la implementación (pago único). Con `importa_soporte` true, se lo cargamos.
  */
 class ExcelGratisEnElRespaldoDeSoporteTest extends BaseDeLaImplementacion
 {
@@ -49,16 +48,16 @@ class ExcelGratisEnElRespaldoDeSoporteTest extends BaseDeLaImplementacion
         return [
             'acuse' => $servicio->texto_del_acuse($cliente),
             'carga' => (string) $servicio->respuesta_de_carga_de_archivo($ticket)['contenido'],
-            'regla' => DemoChatAiService::regla_de_importar($gestion->importa_soporte($cliente), $gestion->excel_gratis_en_la_prueba($cliente)),
+            'regla' => DemoChatAiService::regla_de_importar($gestion->importa_soporte($cliente)),
         ];
     }
 
     /**
-     * Con el Excel gratis disponible (02/12/2026) los tres textos ya NO lo ofrecen gratis: dicen que cargar sus datos es la implementación.
+     * Sin implementación (02/12/2026) los tres textos ya NO lo ofrecen gratis: dicen que cargar sus datos es la implementación.
      *
      * @return void
      */
-    public function test_con_el_excel_gratis_los_textos_lo_ofrecen(): void
+    public function test_sin_implementacion_los_textos_no_ofrecen_nada_gratis(): void
     {
         $textos = $this->textos();
 
