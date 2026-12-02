@@ -42,8 +42,8 @@ class ExcelGratisEnVentasTest extends BaseDeLaSimulacionEmbudo
     }
 
     /**
-     * Con y sin lugar en el pool el bloque promete el Excel gratis (uno solo), manda el Excel recibido al equipo y deja la carga
-     * completa como la implementación paga. Ya no le prohíbe recibir el Excel.
+     * Con y sin lugar en el pool el bloque YA NO promete el Excel gratis (política del 02/12/2026): cargar sus datos es la
+     * implementación (pago único, la hacemos nosotros). Si el lead manda igual su Excel, se lo pasa al equipo sin prometer nada.
      *
      * @return void
      */
@@ -53,10 +53,12 @@ class ExcelGratisEnVentasTest extends BaseDeLaSimulacionEmbudo
             $bloque = $this->bloque_del_flujo($con_lugar);
 
             $this->assertStringNotContainsString('NO le pidas ni recibas su Excel', $bloque, 'Ya no se prohíbe recibir el Excel.');
-            $this->assertStringContainsString('le importamos gratis UN Excel de artículos', $bloque);
-            $this->assertStringContainsString('ya se lo pasás al equipo', $bloque, 'Si lo manda por el chat se lo pasamos al equipo.');
-            $this->assertStringContainsString('implementación paga', $bloque);
-            $this->assertStringContainsString('clientes, saldos', $bloque, 'La implementación paga es la carga completa.');
+            $this->assertStringNotContainsString('le importamos gratis UN Excel', $bloque, 'Ya no se promete el Excel gratis.');
+            $this->assertStringNotContainsString('30 imágenes', $bloque);
+            $this->assertStringContainsString('se lo pasás al equipo', $bloque, 'Si lo manda por el chat se lo pasamos al equipo.');
+            $this->assertStringContainsString('Cargar SUS datos', $bloque);
+            $this->assertStringContainsString('es la implementación', $bloque, 'Cargar sus datos es la implementación.');
+            $this->assertStringContainsString('clientes, saldos', $bloque, 'La implementación es la carga completa.');
             $this->assertStringContainsString('NO le ofrezcas ayuda con la carga', $bloque, 'La ayuda informal sigue prohibida.');
         }
     }

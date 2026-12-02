@@ -207,7 +207,7 @@ class FlujoDeEntradaNuevoTest extends TestCase
     /**
      * CA10. El lead del anuncio ya recibió la llegada y contesta «Ferretería, unos 4000» (sin pregunta): pasa a
      * `contactado` (que el catálogo llama «Conversando») y el job de las dos formas manda `respuesta_1` (con
-     * «Tenés dos formas de arrancar:», «1️⃣ Por tu cuenta, gratis:» y «un pago único de $628.400; podés arrancar
+     * «Podés arrancar así:», «1️⃣ Probá gratis 7 días:» y «un pago único de $628.400; podés arrancar
      * con la mitad») y `respuesta_2` (que termina en «comerciocity.com»), cada una con su kind y sin ningún link.
      *
      * @return void
@@ -229,8 +229,8 @@ class FlujoDeEntradaNuevoTest extends TestCase
 
         $cuerpos = $this->cuerpos_enviados($espia);
         $this->assertCount(2, $cuerpos, 'Sin pregunta y sin ser de la web: las dos formas y la página, nada más.');
-        $this->assertStringContainsString('Tenés dos formas de arrancar:', $cuerpos[0]);
-        $this->assertStringContainsString('1️⃣ Por tu cuenta, gratis:', $cuerpos[0]);
+        $this->assertStringContainsString('Podés arrancar así:', $cuerpos[0]);
+        $this->assertStringContainsString('1️⃣ Probá gratis 7 días:', $cuerpos[0]);
         $this->assertStringContainsString('un pago único de $628.400; podés arrancar con la mitad', $cuerpos[0]);
         $this->assertSame($this->texto_respuesta_1(), $cuerpos[0]);
         $this->assertStringEndsWith('comerciocity.com', $cuerpos[1]);

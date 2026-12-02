@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\Log;
 
 /**
  * Manda el paso 2 del flujo de entrada nuevo (misión embudo-whatsapp-precios, E2, 21/11/2026): cuando el lead
- * contesta lo que se le preguntó SIN preguntar nada, salen las dos formas de arrancar, la página y, si es un lead de la
+ * contesta lo que se le preguntó SIN preguntar nada, sale la propuesta de arranque (prueba gratis con datos de ejemplo e implementación con pago único; el nombre «dos formas» se conserva por compatibilidad), la página y, si es un lead de la
  * web con lugar en el pool, el link de la prueba.
  *
  * Lo encola el webhook con 3 s de demora (ese inbound no agenda IA: lo que había que decir sale literal). El job NO

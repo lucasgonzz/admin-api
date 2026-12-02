@@ -101,7 +101,7 @@ class CorreccionesDelEnsayoRonda2Test extends TestCase
     }
 
     /**
-     * Con lugar, el punto de la carga gratis manda al video de la prueba y NO pide la intervención humana.
+     * Con lugar, el punto de la carga gratis aclara que cargar sus datos es la implementación, manda a la prueba con datos de ejemplo y NO pide la intervención humana.
      *
      * @return void
      */
@@ -111,7 +111,7 @@ class CorreccionesDelEnsayoRonda2Test extends TestCase
 
         $punto = $this->punto_con($bloque, 'se lo carguen gratis');
         $this->assertNotNull($punto, 'Falta el punto de la carga gratis.');
-        $this->assertStringContainsString('video corto', $punto);
+        $this->assertStringContainsString('datos de ejemplo', $punto);
         $this->assertStringNotContainsString(self::MARCA_DE_AVISO, $punto);
     }
 

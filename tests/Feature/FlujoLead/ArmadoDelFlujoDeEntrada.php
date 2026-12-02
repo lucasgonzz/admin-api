@@ -267,11 +267,11 @@ trait ArmadoDelFlujoDeEntrada
      */
     protected function texto_respuesta_1(): string
     {
-        return "Tenés dos formas de arrancar:\n"
+        return "Podés arrancar así:\n"
             . "\n"
-            . "1️⃣ Por tu cuenta, gratis: creás tu prueba en 2 minutos y subís tu Excel con un video que te guía.\n"
+            . "1️⃣ Probá gratis 7 días: creás tu prueba en 2 minutos y la recorrés con datos de ejemplo, sin tarjeta.\n"
             . "\n"
-            . '2️⃣ Te lo dejamos armado nosotros: nos pasás tu Excel, las listas, páginas web o los PDF de tus proveedores y te cargamos productos, precios, fotos y descripciones. También contás con desarrollos a medida de por vida. Todo esto con un pago único de $628.400; podés arrancar con la mitad para probar completamente la plataforma con toda tu información ya cargada.';
+            . '2️⃣ Si querés tus datos cargados, la implementación la hacemos nosotros: nos pasás tu Excel, las listas, páginas web o los PDF de tus proveedores y te cargamos productos, precios, fotos y descripciones. También contás con desarrollos a medida de por vida. Es un pago único de $628.400; podés arrancar con la mitad para probar completamente la plataforma con toda tu información ya cargada.';
     }
 
     /**

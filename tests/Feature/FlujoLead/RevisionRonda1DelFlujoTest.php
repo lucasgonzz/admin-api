@@ -229,7 +229,7 @@ class RevisionRonda1DelFlujoTest extends TestCase
         $this->fakear_ia([$this->paquete_ia('El plan Inicial sale $55.900 por mes.', 'contactado', KnowledgeGroundingGate::TIPO_AFIRMACION, ['precios_vigentes'])]);
         $retenida = app(LeadAiService::class)->generate_suggestion($lead->fresh(), false);
         $this->assertSame('sugerido', (string) $retenida->status);
-        $this->assertStringContainsString('Tenés dos formas de arrancar', (string) $retenida->content, 'Precondición: la retenida ya trae las dos formas.');
+        $this->assertStringContainsString('Podés arrancar así', (string) $retenida->content, 'Precondición: la retenida ya trae las dos formas.');
 
         $this->avanzar(60);
         $this->postear_kapso($telefono, 'dale')->assertStatus(200);

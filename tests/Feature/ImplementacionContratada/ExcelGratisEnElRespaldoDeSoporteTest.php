@@ -54,7 +54,7 @@ class ExcelGratisEnElRespaldoDeSoporteTest extends BaseDeLaImplementacion
     }
 
     /**
-     * Con el Excel gratis disponible los tres textos dicen que lo carga una persona del equipo y no dicen que no se importa.
+     * Con el Excel gratis disponible (02/12/2026) los tres textos ya NO lo ofrecen gratis: dicen que cargar sus datos es la implementación.
      *
      * @return void
      */
@@ -62,13 +62,14 @@ class ExcelGratisEnElRespaldoDeSoporteTest extends BaseDeLaImplementacion
     {
         $textos = $this->textos();
 
-        $this->assertStringContainsString('persona del equipo', $textos['acuse']);
-        $this->assertStringContainsString('gratis', $textos['acuse']);
-        $this->assertStringContainsString('Excel de artículos gratis', $textos['carga']);
-        $this->assertStringContainsString('persona del equipo', $textos['carga']);
-        $this->assertStringNotContainsString('Lo podés subir vos mismo con el video de importar. Si preferís', $textos['carga'], 'No empieza diciendo que lo sube él.');
-        $this->assertStringContainsString('UN Excel de artículos gratis', $textos['regla']);
-        $this->assertStringNotContainsString('no prometas cargarlo ni digas que es gratis', $textos['regla']);
+        $this->assertStringContainsString('Martín lo mira desde las', $textos['acuse']);
+        $this->assertStringNotContainsString('gratis', $textos['acuse']);
+        $this->assertStringContainsString('servicio de implementación', $textos['carga']);
+        $this->assertStringNotContainsString('gratis', $textos['carga']);
+        $this->assertStringNotContainsString('persona del equipo', $textos['carga']);
+        $this->assertStringNotContainsString('Lo podés subir vos mismo', $textos['carga'], 'No ofrece la carga por su cuenta.');
+        $this->assertStringContainsString('servicio de implementación, que hacemos nosotros con un pago único', $textos['regla']);
+        $this->assertStringNotContainsString('UN Excel de artículos gratis', $textos['regla']);
     }
 
     /**
@@ -80,7 +81,8 @@ class ExcelGratisEnElRespaldoDeSoporteTest extends BaseDeLaImplementacion
     {
         Client::query()->whereKey($this->client->id)->update(['prueba_excel_gratis_at' => now()]);
         $textos = $this->textos();
-        $this->assertStringContainsString('Lo podés subir vos mismo con el video de importar', $textos['carga']);
+        $this->assertStringContainsString('servicio de implementación', $textos['carga']);
+        $this->assertStringNotContainsString('Lo podés subir vos mismo', $textos['carga']);
         $this->assertStringContainsString('no prometas cargarlo ni digas que es gratis', $textos['regla']);
         $this->assertStringContainsString('Martín lo mira desde las', $textos['acuse']);
 

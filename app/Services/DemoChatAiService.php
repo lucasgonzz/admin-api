@@ -66,7 +66,7 @@ class DemoChatAiService
      * La regla del prompt de Soporte de la prueba para pedidos de cargar archivos.
      *
      * @param bool $importa_soporte  El negocio contrató la implementación (o es de los de antes, o no hay cliente).
-     * @param bool $excel_gratis     La prueba todavía tiene su Excel de artículos gratis (sin implementación).
+     * @param bool $excel_gratis     La prueba todavía tiene su Excel de artículos sin importar (sin implementación); ya no se ofrece como gratis.
      *
      * @return string
      */
@@ -76,11 +76,11 @@ class DemoChatAiService
             return 'decile que se lo cargamos y que adjunte el Excel o el PDF del proveedor en este mismo chat. ';
         }
         if ($excel_gratis) {
-            return 'decile que su prueba incluye UN Excel de artículos gratis, que lo adjunte en este mismo chat y que lo carga una persona del equipo; '
-                . 'lo demás (clientes, proveedores, otro Excel) lo sube él mismo con el video de importar y existe el servicio de implementación, que es pago; no prometas cargar nada más ni digas que otra cosa es gratis. ';
+            return 'explicale que la prueba se recorre con datos de ejemplo y que cargar sus datos es el servicio de implementación, que hacemos nosotros con un pago único; '
+                . 'no prometas cargar nada ni digas que es gratis. ';
         }
 
-        return 'explicale que lo sube él mismo con el video de importar y que existe el servicio de implementación, que es pago; no prometas cargarlo ni digas que es gratis. ';
+        return 'explicale que la prueba se recorre con datos de ejemplo y que cargar sus datos es el servicio de implementación, que hacemos nosotros con un pago único; no prometas cargarlo ni digas que es gratis. ';
     }
 
     /**

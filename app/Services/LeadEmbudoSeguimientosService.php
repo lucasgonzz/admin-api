@@ -23,7 +23,7 @@ use Illuminate\Support\Facades\Log;
  *
  *   | Estado        | Paso               | Desfase | Modo                                         |
  *   | nuevo         | nuevo_3h           | 3 h     | texto libre                                  |
- *   | nuevo         | nuevo_22h          | 22 h    | texto libre (las dos formas de arrancar)     |
+ *   | nuevo         | nuevo_22h          | 22 h    | texto libre (la propuesta de arranque)      |
  *   | contactado    | conversando_22h    | 22 h    | texto libre                                  |
  *   | contactado    | conversando_dia_3  | 72 h    | plantilla (sólo si hay nombre configurado)   |
  *   | link_enviado  | link_2h            | 2 h     | texto libre                                  |
@@ -117,13 +117,13 @@ class LeadEmbudoSeguimientosService
     /**
      * Textos por defecto de los pasos de texto libre (borradores: se pisan desde `admin_settings`, clave
      * `lead_embudo_paso_<paso>`). `{link_prueba}` se reemplaza por el link de la prueba. `nuevo_22h` no está acá: es
-     * `respuesta_1` (las dos formas de arrancar) tal cual.
+     * `respuesta_1` (la propuesta de arranque) tal cual.
      *
      * @var array<string, string>
      */
     private const TEXTOS = [
         'nuevo_3h'        => '¿Pudiste ver mi mensaje? Contame tu rubro y más o menos cuántos productos manejás y te digo cómo arrancar.',
-        'conversando_22h' => '¿Pudiste pensarlo? ¿Arrancás por tu cuenta con la prueba gratis o preferís que te lo dejemos cargado?',
+        'conversando_22h' => '¿Pudiste pensarlo? ¿Arrancás con la prueba gratis, con datos de ejemplo, o preferís que te dejemos tus datos cargados con la implementación?',
         'link_2h'         => '¿Pudiste crear tu prueba? Te dejo el link de nuevo: {link_prueba}',
         'link_22h'        => '¿Pudiste crear tu prueba? Te dejo el link de nuevo: {link_prueba}',
     ];
@@ -581,7 +581,7 @@ class LeadEmbudoSeguimientosService
 
     /**
      * El texto de un paso de texto libre: el que se pisó en `admin_settings` (`lead_embudo_paso_<paso>`) o el de por defecto,
-     * con el link de la prueba puesto. `nuevo_22h` es `respuesta_1`, las dos formas de arrancar, tal cual. Con la charla prendida,
+     * con el link de la prueba puesto. `nuevo_22h` es `respuesta_1`, la propuesta de arranque, tal cual. Con la charla prendida,
      * `nuevo_3h`, `nuevo_22h` y `conversando_22h` son los de la charla ({@see TEXTOS_DE_LA_CHARLA}, o `lead_embudo_paso_charla_<paso>`).
      *
      * @param string    $paso Clave del paso.
@@ -601,7 +601,7 @@ class LeadEmbudoSeguimientosService
         }
 
         /* Charla antes de la demo: los pasos con texto de charla leen primero su clave propia y, si no, el texto de la charla; la clave
-           vieja se ignora (en producción puede tener las dos formas de arrancar). Los demás pasos (el link) siguen como siempre. */
+           vieja se ignora (en producción puede tener la propuesta de arranque). Los demás pasos (el link) siguen como siempre. */
         if (LeadFlujoEntradaService::charla_activa() && isset(self::TEXTOS_DE_LA_CHARLA[$paso])) {
             $de_la_charla = trim((string) AdminSetting::get(self::PREFIJO_TEXTO_CHARLA . $paso, ''));
 

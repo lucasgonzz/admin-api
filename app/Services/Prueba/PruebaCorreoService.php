@@ -35,9 +35,9 @@ class PruebaCorreoService
             'texto'  => 'Tu sistema ya está armado con datos de ejemplo y todavía no entraste. Entrá cuando puedas: en unos minutos ves cómo trabaja.',
         ],
         'importo' => [
-            'asunto' => 'Subí tus artículos a tu prueba',
-            'titulo' => 'Probá el sistema con tus artículos',
-            'texto'  => 'Para que la prueba sea con lo tuyo, podés subir tu Excel de artículos vos mismo: en Agentes, Soporte, te paso un video corto de cómo se hace.',
+            'asunto' => 'Probá tu sistema con tu negocio',
+            'titulo' => 'Probá el sistema con tu negocio',
+            'texto'  => 'Si querés la prueba con tus datos cargados, la implementación la hacemos nosotros con un pago único: escribinos desde Agentes, Soporte, y te contamos cómo.',
         ],
         'articulo_creado' => [
             'asunto' => 'Un paso corto: cargá un artículo',

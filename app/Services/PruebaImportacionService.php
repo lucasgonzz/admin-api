@@ -794,8 +794,8 @@ class PruebaImportacionService
 
     /**
      * La compuerta de la implementación contratada (misión embudo-juan-pipeline, E2): Soporte importa sólo si el negocio contrató la
-     * implementación (`mitad`, `completa`) o es de los de antes (`incluida`). Con `no`, no se importa: se le pasa el video para que
-     * lo haga por su cuenta y se le ofrece la implementación. Todas las importaciones (artículos, clientes y proveedores de la
+     * implementación (`mitad`, `completa`) o es de los de antes (`incluida`). Con `no`, no se importa: se le explica
+     * que cargar sus datos es la implementación (pago único, la hacemos nosotros). Todas las importaciones (artículos, clientes y proveedores de la
      * prueba, y las de soporte) pasan por `puerta()` o `puerta_activo()`, así que esto las cierra a todas.
      *
      * @param Client|null $client
@@ -810,7 +810,7 @@ class PruebaImportacionService
 
         return [
             'estado'  => 'sin_implementacion',
-            'mensaje' => 'Este negocio no contrató la implementación: no se importa desde Soporte. Pasale el video para hacerlo por su cuenta y ofrecé la implementación.',
+            'mensaje' => 'Este negocio no contrató la implementación: no se importa desde Soporte. Explicale que cargar sus datos es la implementación (pago único, la hacemos nosotros) y ofrecésela.',
         ];
     }
 

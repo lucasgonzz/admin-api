@@ -179,10 +179,11 @@ class CorreccionesDelEnsayoTest extends TestCase
         $this->assertStringContainsString('NO le ofrezcas ayuda con la carga', $bloque);
         $this->assertStringContainsString('una mano para subirlo', $bloque, 'La prohibición cita la frase que salió en el ensayo.');
         $this->assertStringContainsString('te lo subo', $bloque);
-        $this->assertStringContainsString('le importamos gratis UN Excel', $bloque, 'Decisión P4=A (29/11/2026): ya no se prohíbe recibir el Excel; se promete el gratis.');
+        $this->assertStringContainsString('Cargar SUS datos', $bloque, 'Política del 02/12/2026: cargar sus datos es la implementación; ya no se promete el Excel gratis.');
+        $this->assertStringNotContainsString('le importamos gratis UN Excel', $bloque);
 
-        $punto = $this->punto_con($bloque, 'video corto');
-        $this->assertNotNull($punto, 'Falta el punto que manda al lead al video de la prueba.');
+        $punto = $this->punto_con($bloque, 'se lo carguen gratis');
+        $this->assertNotNull($punto, 'Falta el punto que manda al lead a la prueba con datos de ejemplo.');
         $this->assertStringContainsString(LeadOfertaDePruebaService::link(), $punto, 'Ese punto lleva el link de la prueba textual.');
         $this->assertStringContainsString('implementación', $punto, 'Aclara que la carga hecha por nosotros es la implementación.');
         $this->assertStringContainsString(LeadFlujoEntradaService::precio_de_implementacion(), $punto, 'Y con el precio vigente.');
@@ -200,7 +201,8 @@ class CorreccionesDelEnsayoTest extends TestCase
 
         $this->assertStringContainsString('NO le ofrezcas ayuda con la carga', $bloque);
         $this->assertStringContainsString('una mano para subirlo', $bloque);
-        $this->assertStringContainsString('le importamos gratis UN Excel', $bloque, 'Decisión P4=A (29/11/2026): ya no se prohíbe recibir el Excel; se promete el gratis.');
+        $this->assertStringContainsString('Cargar SUS datos', $bloque, 'Política del 02/12/2026: cargar sus datos es la implementación; ya no se promete el Excel gratis.');
+        $this->assertStringNotContainsString('le importamos gratis UN Excel', $bloque);
         $this->assertStringNotContainsString(LeadOfertaDePruebaService::link(), $bloque, 'Sin lugar no se pasa el link.');
         $this->assertStringContainsString('Juan te escribe para darte el acceso', $bloque);
     }

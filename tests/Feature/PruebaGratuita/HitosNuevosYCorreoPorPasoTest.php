@@ -183,7 +183,7 @@ class HitosNuevosYCorreoPorPasoTest extends BaseDeLaPrueba
             $html = view($mail->build()->view, ['payload' => $mail->payload])->render();
 
             return $mail->hasTo($client->email)
-                && $mail->payload->subject === 'Subí tus artículos a tu prueba'
+                && $mail->payload->subject === 'Probá tu sistema con tu negocio'
                 && strpos($html, 'Hola Marcela, soy Martín') !== false
                 && strpos($html, PruebaVideoCatalogoService::URLS_APROBADAS['05']) !== false
                 && strpos($html, 'Te dejo un video que te puede servir:') !== false

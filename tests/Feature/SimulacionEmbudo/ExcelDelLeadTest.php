@@ -12,8 +12,8 @@ use Illuminate\Support\Facades\Storage;
  *
  * El caso de la simulación del 28/11 (Seba): mandó su planilla de artículos por WhatsApp a Martín; el webhook guardó el adjunto
  * y nadie se enteró. Ahora, cuando el adjunto es una planilla (xls, xlsx, csv, ods) se crea UNA tarea `lead_excel` por mensaje,
- * asignada a quien resuelve `AdminTaskAssignmentResolver::for_lead_task()` (los setters, Lucas), con el título «Importar el Excel
- * de <nombre> en su prueba (1 archivo + 30 imágenes gratis)» y el link a la conversación. Un PDF no crea tarea.
+ * asignada a quien resuelve `AdminTaskAssignmentResolver::for_lead_task()` (los setters, Lucas), con el título «Atender el Excel
+ * de <nombre> (ofrecer la implementación)» (título actualizado el 02/12/2026: ya no se promete la carga gratis) y el link a la conversación. Un PDF no crea tarea.
  *
  * Tests de aceptación EN ROJO: hoy el webhook no crea ninguna tarea.
  */
@@ -96,8 +96,8 @@ class ExcelDelLeadTest extends BaseDeLaSimulacionEmbudo
 
         $tareas = $this->tareas_de($lead, 'lead_excel');
         $this->assertCount(1, $tareas, 'Un Excel por el chat de ventas deja una tarea.');
-        $this->assertStringStartsWith('Importar el Excel de Seba', (string) $tareas[0]->title);
-        $this->assertStringContainsString('1 archivo + 30 imágenes gratis', (string) $tareas[0]->title);
+        $this->assertStringStartsWith('Atender el Excel de Seba', (string) $tareas[0]->title);
+        $this->assertStringContainsString('ofrecer la implementación', (string) $tareas[0]->title);
         $this->assertStringContainsString('/leads/' . $lead->id . '/conversacion', (string) $tareas[0]->content, 'Lleva el link a la conversación.');
         $this->assertSame([(int) $this->lucas->id], $this->admins_de_la_tarea($tareas[0]), 'La tarea va a Lucas (for_lead_task), no a Juan.');
     }

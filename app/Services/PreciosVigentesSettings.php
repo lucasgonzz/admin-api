@@ -476,9 +476,10 @@ class PreciosVigentesSettings
                 : ' Se puede arrancar pagando el ' . $anticipo_texto . ' %.';
         }
 
-        /* Frase fija: la implementación asistida NO es obligatoria (la oferta de la prueba dice que se puede arrancar solo). */
-        $lineas[] = '  - La implementación asistida es OPCIONAL: el lead puede arrancar por su cuenta gratis con la prueba (crea su prueba y sube su'
-            . ' Excel con un video que lo guía). Quien paga la implementación recibe la carga de productos, precios, fotos y descripciones hecha'
+        /* Frase fija (política del 02/12/2026): la implementación sólo se contrata y la hacemos nosotros; la prueba gratis sigue, con
+           datos de ejemplo, y no incluye la carga de los datos del lead. */
+        $lineas[] = '  - La implementación se contrata (pago único) y la hacemos nosotros: no hay una vía gratuita de carga de datos. La prueba gratis'
+            . ' es con datos de ejemplo, sin tarjeta. Quien contrata la implementación recibe la carga de productos, precios, fotos y descripciones hecha'
             . ' por ComercioCity y desarrollos a medida de por vida.' . $frase_anticipo;
 
         /* Condiciones de la implementación (simulación del embudo, 29/11/2026): la otra parte del pago y el plazo de entrega. Sólo

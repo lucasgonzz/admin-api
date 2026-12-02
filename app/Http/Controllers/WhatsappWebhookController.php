@@ -2220,7 +2220,7 @@ class WhatsappWebhookController extends Controller
             ->find($inbound_lead_message->id);
 
         /* Una planilla (xls, xlsx, csv, ods) que llega por el chat de ventas deja una tarea para Lucas (simulación del embudo, U8a):
-           Martín promete importar un Excel gratis y esa promesa la cumple una persona. Nunca tira la recepción del mensaje. */
+           Un lead que manda su planilla necesita que una persona lo atienda (hoy la implementación sólo se contrata). Nunca tira la recepción del mensaje. */
         if (! empty($parsed['inbound_media'])) {
             \App\Services\LeadExcelRecibidoService::avisar_si_es_planilla($lead, $inbound_lead_message);
         }
@@ -2307,7 +2307,7 @@ class WhatsappWebhookController extends Controller
         $this->handle_demo_confirmation_if_needed($lead, (string) $content);
 
         // 2c) Flujo de entrada nuevo (misión embudo-whatsapp-precios, E2, 21/11/2026), sólo con el interruptor prendido: el
-        //     lead contestó lo que se le preguntó SIN preguntar nada y se le deben las dos formas de arrancar y la página
+        //     lead contestó lo que se le preguntó SIN preguntar nada y se le debe la propuesta de arranque y la página
         //     (y el link, si es de la web). Eso sale LITERAL por el job, con 3 s de demora, y ese inbound NO agenda la IA:
         //     lo que había que decir ya sale. El siguiente inbound sí. Si el inbound pregunta algo, o se le debe todavía
         //     algo del paso 1, no entra acá: sigue la IA de siempre, que recibe los puntos obligatorios (PLAN §2.2.2).

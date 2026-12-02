@@ -179,8 +179,8 @@ class PruebaRespaldoSoporteService
             if (preg_match(self::PATRON_CARGA_DE_ARCHIVO, implode("\n", $turno->pluck('body')->map(function ($body) {
                 return (string) $body;
             })->all())) === 1) {
-                /* E3: según la implementación contratada. Con implementación se lo cargamos (sin prometer que es gratis); sin ella, lo sube él
-                   con el video y se le cuenta que existe el servicio de implementación. */
+                /* E3: según la implementación contratada. Con implementación se lo cargamos (sin prometer que es gratis); sin ella, se le cuenta
+                   que cargar sus datos es el servicio de implementación (pago único, lo hacemos nosotros). */
                 return $this->mandar($ticket, $message_id, $this->respuesta_de_carga_de_archivo($ticket));
             }
 
@@ -564,7 +564,7 @@ class PruebaRespaldoSoporteService
     }
 
     /**
-     * El acuse fijo de un documento mandado fuera del horario de Martín, según la implementación y el Excel gratis de la prueba.
+     * El acuse fijo de un documento mandado fuera del horario de Martín, según la implementación contratada.
      *
      * @param \App\Models\Client|null $client
      *
@@ -577,8 +577,8 @@ class PruebaRespaldoSoporteService
             return 'Recibí tu archivo. Martín lo revisa y te lo carga desde las ' . self::hora_de_martin() . '; te avisa por acá.';
         }
         if ($gestion->excel_gratis_en_la_prueba($client)) {
-            /* 29/11/2026: el Excel de artículos gratis de la prueba lo carga una persona del equipo. */
-            return 'Recibí tu archivo. Si es tu Excel de artículos, es el gratis de tu prueba y lo carga una persona del equipo; Martín te avisa por acá desde las ' . self::hora_de_martin() . '.';
+            /* 02/12/2026: ya no se ofrece la carga gratis; el acuse es el mismo que sin implementación. */
+            return 'Recibí tu archivo. Martín lo mira desde las ' . self::hora_de_martin() . ' y te cuenta cómo cargar tus datos con la implementación.';
         }
 
         return 'Recibí tu archivo. Martín lo mira desde las ' . self::hora_de_martin() . ' y te dice cómo seguir.';
@@ -586,8 +586,8 @@ class PruebaRespaldoSoporteService
 
     /**
      * La respuesta fija cuando el lead pide cargar una lista desde un archivo (sin modelo). Según la implementación contratada:
-     * con ella se lo cargamos; sin ella pero con el Excel gratis de la prueba, el primer Excel de artículos lo carga una persona del
-     * equipo (lo demás lo sube él con el video); sin nada, lo sube él y se le cuenta que existe la implementación.
+     * con ella se lo cargamos; sin ella (política del 02/12/2026) se le cuenta que cargar sus datos es la implementación, un pago
+     * único que hacemos nosotros, y que la prueba se recorre con datos de ejemplo.
      *
      * @param SupportTicket $ticket
      *
@@ -608,20 +608,18 @@ class PruebaRespaldoSoporteService
         }
 
         if ($gestion->excel_gratis_en_la_prueba($ticket->client)) {
-            /* 29/11/2026 (igual que en ventas y en soporte.py): un Excel de artículos gratis en la prueba, que carga una persona del equipo. */
+            /* 02/12/2026: la carga de datos sólo se contrata; el mismo texto que sin implementación. */
             return [
-                'contenido' => 'Tu prueba incluye un Excel de artículos gratis: adjuntalo '
-                    . ($ticket->source === 'erp' ? 'con el clip, acá abajo' : 'por acá') . ' y lo carga una persona del equipo. '
-                    . 'Lo demás (clientes, proveedores u otro Excel) lo podés subir vos con el video; si preferís que te lo dejemos armado, existe el servicio de implementación.',
+                'contenido' => 'Tu prueba se recorre con datos de ejemplo. Cargar tus datos es el servicio de implementación, que hacemos nosotros con un pago único; Martín te cuenta cómo cuando vuelve.',
                 'videos' => $video,
-                'intro_del_video' => 'Acá te muestra cómo hacerlo vos',
+                'intro_del_video' => 'Acá te muestra cómo se importa',
             ];
         }
 
         return [
-            'contenido' => 'Lo podés subir vos mismo con el video de importar. Si preferís que te lo dejemos armado, Martín te cuenta del servicio de implementación cuando vuelve.',
+            'contenido' => 'Tu prueba se recorre con datos de ejemplo. Cargar tus datos es el servicio de implementación, que hacemos nosotros con un pago único; Martín te cuenta cómo cuando vuelve.',
             'videos' => $video,
-            'intro_del_video' => 'Acá te muestra cómo hacerlo',
+            'intro_del_video' => 'Acá te muestra cómo se importa',
         ];
     }
 }

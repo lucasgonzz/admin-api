@@ -19,7 +19,7 @@ use Tests\Feature\PruebaGratuita\BaseDeLaPrueba;
  *  - `cc_prueba_bienvenida_v4` y `cc_prueba_bienvenida_asistente_v4` (sin la dirección del sistema).
  *  - `cc_prueba_bienvenida_v5` y `cc_prueba_bienvenida_asistente_v5` (las v2 sin la oferta de cargar gratis).
  *  - `cc_prueba_paso_importo_v2`, que con Meta aprobada se usa PARA TODOS y nunca vuelve a usarse `cc_prueba_paso_importo`.
- * Y el correo del paso `importo` cambia su asunto a «Subí tus artículos a tu prueba».
+ * Y el correo del paso `importo` cambia su asunto a «Probá tu sistema con tu negocio» (02/12/2026: la carga de datos sólo se contrata como implementación).
  *
  * Hoy están EN ROJO: ninguna de esas plantillas existe.
  */
@@ -157,8 +157,9 @@ class PlantillasSinCargaGratisTest extends BaseDeLaPrueba
     {
         $paso = PruebaCorreoService::PASOS['importo'];
 
-        $this->assertSame('Subí tus artículos a tu prueba', $paso['asunto']);
+        $this->assertSame('Probá tu sistema con tu negocio', $paso['asunto']);
         $this->assertSame(0, preg_match('/sin costo|te cargamos|carguemos/i', $paso['asunto'] . ' ' . $paso['texto']));
-        $this->assertStringContainsString('video', $paso['texto']);
+        $this->assertStringContainsString('implementación', $paso['texto']);
+        $this->assertStringNotContainsString('vos mismo', $paso['texto']);
     }
 }

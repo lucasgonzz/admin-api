@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\Log;
  * Un Excel que el lead manda por el chat de VENTAS no queda sin dueño (misión simulacion-embudo-perfiles, U8a).
  *
  * El caso de la simulación del 28/11 (Seba): mandó su planilla de artículos por WhatsApp a Martín; el webhook guardó el adjunto y
- * nadie se enteró. Martín promete «te importamos gratis un Excel y 30 imágenes» y esa promesa la cumple una persona: este servicio
+ * nadie se enteró. Una persona tiene que atender ese Excel (política del 02/12/2026: la carga de datos sólo se contrata como implementación): este servicio
  * deja una tarea `lead_excel` para quien resuelve {@see AdminTaskAssignmentResolver::for_lead_task()} (los setters: Lucas), con el
  * link a la conversación y el adjunto, y con aviso.
  *
@@ -135,7 +135,7 @@ class LeadExcelRecibidoService
         $base = rtrim((string) config('app.frontend_url', env('FRONTEND_URL', 'https://admin.comerciocity.com')), '/');
 
         $contenido = implode("\n", [
-            'El lead mandó una planilla por el chat de ventas. Martín le prometió importar gratis un Excel y 30 imágenes en su prueba.',
+            'El lead mandó una planilla por el chat de ventas. Cargar sus datos es la implementación (pago único, la hacemos nosotros): revisá si corresponde ofrecérsela.',
             'Archivo: ' . ($adjunto->display_filename !== null ? $adjunto->display_filename : 'planilla'),
             $marca . ' · adjunto #' . (int) $adjunto->id,
             'Teléfono: ' . (trim((string) $lead->phone) !== '' ? trim((string) $lead->phone) : 'sin cargar'),
@@ -147,7 +147,7 @@ class LeadExcelRecibidoService
             'created_by_admin_id' => 0,
             'assigned_admin_id'   => null,
             'lead_id'             => (int) $lead->id,
-            'title'               => mb_substr('Importar el Excel de ' . $nombre . ' en su prueba (1 archivo + 30 imágenes gratis)', 0, 250),
+            'title'               => mb_substr('Atender el Excel de ' . $nombre . ' (ofrecer la implementación)', 0, 250),
             'content'             => $contenido,
             'todos'               => null,
             'is_done'             => false,

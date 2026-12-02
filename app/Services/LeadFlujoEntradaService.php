@@ -17,8 +17,8 @@ use Illuminate\Support\Facades\Log;
  * Flujo de entrada nuevo de Martín (misión embudo-whatsapp-precios, etapa E2, 21/11/2026).
  *
  * Qué resuelve: a todo lead nuevo de WhatsApp (del anuncio o de la web) se le manda, en orden, una presentación
- * corta, la pregunta por su rubro, las dos formas de arrancar (por su cuenta, gratis, o que se lo carguemos
- * nosotros con un pago único), la página y, sólo al lead de la web, el link de la prueba. Si el lead PREGUNTA algo,
+ * corta, la pregunta por su rubro, la propuesta de arranque (prueba gratis con datos de ejemplo y, para tener sus datos
+ * cargados, la implementación que hacemos nosotros con un pago único; el nombre «dos formas» quedó por compatibilidad), la página y, sólo al lead de la web, el link de la prueba. Si el lead PREGUNTA algo,
  * Martín contesta eso primero y el sistema completa, sin repetir, lo que todavía falta del flujo.
  *
  * 🔴 Interruptor apagado por defecto ({@see KEY_ACTIVO}): con él apagado ninguna función de acá cambia el
@@ -26,7 +26,7 @@ use Illuminate\Support\Facades\Log;
  * Se vuelve atrás apagándolo: no hay datos que migrar.
  *
  * LA CHARLA ANTES DE LA DEMO (misión leads-charla-antes-de-la-demo, 27/11/2026): es una VARIANTE del flujo, con su propio
- * interruptor ({@see KEY_CHARLA}, PRENDIDO por defecto). Con ella prendida el lead no recibe solo las dos formas de arrancar ni
+ * interruptor ({@see KEY_CHARLA}, PRENDIDO por defecto). Con ella prendida el lead no recibe solo la propuesta de arranque ni
  * el link de la prueba: la llegada pregunta el rubro, el agente charla (negocios, rubro, empleados, un dolor) y recién ahí ofrece
  * ver la plataforma; el «sí» pasa al lead a `acepto_probar` y lo llama Juan ({@see aplicar_acepto_probar()}). La prueba la ofrece
  * Lucas a mano. Con la charla apagada todo queda como antes de esa misión.
@@ -245,12 +245,16 @@ class LeadFlujoEntradaService
     /** Ídem para el pedido de la implementación. */
     public const CONFIRMACION_DE_JUAN_PARA_LA_IMPLEMENTACION = '¿Querés que Juan se comunique con vos para contarte cómo es la implementación?';
 
-    /** Texto por defecto de las dos formas de arrancar; `{precio_implementacion}` sale de PRECIOS VIGENTES. */
-    public const DEFAULT_RESPUESTA_1 = "Tenés dos formas de arrancar:\n"
+    /**
+     * Texto por defecto de la propuesta de arranque (el nombre `DEFAULT_RESPUESTA_1` y el kind `dos_formas` se conservan por
+     * compatibilidad con datos y jobs). Política del 02/12/2026: la implementación SÓLO se contrata y la hacemos nosotros;
+     * se mantiene la prueba gratis con datos de ejemplo. `{dias_prueba}` y `{precio_implementacion}` salen de PRECIOS VIGENTES.
+     */
+    public const DEFAULT_RESPUESTA_1 = "Podés arrancar así:\n"
         . "\n"
-        . "1️⃣ Por tu cuenta, gratis: creás tu prueba en 2 minutos y subís tu Excel con un video que te guía.\n"
+        . "1️⃣ Probá gratis {dias_prueba} días: creás tu prueba en 2 minutos y la recorrés con datos de ejemplo, sin tarjeta.\n"
         . "\n"
-        . '2️⃣ Te lo dejamos armado nosotros: nos pasás tu Excel, las listas, páginas web o los PDF de tus proveedores y te cargamos productos, precios, fotos y descripciones. También contás con desarrollos a medida de por vida. Todo esto con un pago único de {precio_implementacion}; podés arrancar con la mitad para probar completamente la plataforma con toda tu información ya cargada.';
+        . '2️⃣ Si querés tus datos cargados, la implementación la hacemos nosotros: nos pasás tu Excel, las listas, páginas web o los PDF de tus proveedores y te cargamos productos, precios, fotos y descripciones. También contás con desarrollos a medida de por vida. Es un pago único de {precio_implementacion}; podés arrancar con la mitad para probar completamente la plataforma con toda tu información ya cargada.';
 
     /** Texto por defecto de la página (no el link de la prueba: la página). */
     public const DEFAULT_RESPUESTA_2 = 'También te dejamos nuestra página para que veas más acerca del servicio y testimonios de nuestros clientes: comerciocity.com';
@@ -1175,17 +1179,17 @@ class LeadFlujoEntradaService
 
         /* Qué formas de arrancar ya recibió, con el precio vigente. */
         if (in_array('dos_formas', $entregados, true)) {
-            $txt .= "  - Ya se le dieron las dos formas de arrancar: por su cuenta, gratis; o que se lo carguemos nosotros con un pago único de "
-                . $precio . ". No se las repitas enteras: contestá lo que pregunte.\n";
+            $txt .= "  - Ya se le dio la propuesta de arranque: prueba gratis con datos de ejemplo; y, para tener sus datos cargados, la implementación que hacemos nosotros con un pago único de "
+                . $precio . ". No se la repitas entera: contestá lo que pregunte.\n";
         } else {
-            $txt .= "  - Todavía no se le dieron las dos formas de arrancar (por su cuenta, gratis; o que se lo carguemos nosotros con un pago\n"
-                . '    único de ' . $precio . "): las manda el flujo cuando conteste.\n";
+            $txt .= "  - Todavía no se le dio la propuesta de arranque (prueba gratis con datos de ejemplo; y, para tener sus datos cargados, la\n"
+                . '    implementación que hacemos nosotros con un pago único de ' . $precio . "): la manda el flujo cuando conteste.\n";
         }
 
         $txt .= "  - Tu objetivo es que elija cómo arrancar.\n";
 
         if ($hay_lugar) {
-            $txt .= "  - Si dice que quiere probar, empezar o hacerlo por su cuenta: mandale el link de la prueba textual, en un mensaje corto,\n"
+            $txt .= "  - Si dice que quiere probar o empezar: mandale el link de la prueba textual, en un mensaje corto,\n"
                 . "    con estado_sugerido: \"link_enviado\". Link (copiar textual, sin cambiarle nada): " . $link . "\n";
             /* Guarda de texto: la IA ofrecía el link en vez de mandarlo («¿te paso el link?», ensayo del lead 711). La guarda
                determinista de completar_paquete lo corrige igual, pero el agente tiene que saberlo. */
@@ -1209,28 +1213,25 @@ class LeadFlujoEntradaService
         }
 
         /* La carga (ensayo del 26/11/2026): Martín le ofreció «te doy una mano para subirlo» a quien pidió la carga gratis. Nunca una
-           ayuda informal por WhatsApp. Pero (decisión P4=A de la misión simulacion-embudo-perfiles, 29/11/2026) la prueba SÍ incluye
-           UN Excel de artículos importado gratis, igual que le dice Soporte: si lo manda por este chat se lo pasamos al equipo (el sistema
-           deja la tarea `lead_excel` para Lucas). La implementación paga es la carga completa. La prohibición va con o sin lugar en el pool. */
+           ayuda informal por WhatsApp. Política del 02/12/2026: la carga de sus datos es la IMPLEMENTACIÓN, que sólo se contrata (pago
+           único) y la hacemos nosotros; la prueba gratis se recorre con datos de ejemplo. (El comportamiento del Excel que llega por este
+           chat —tarea `lead_excel`— lo decide Lucas aparte; acá no se promete como beneficio gratuito.) La prohibición va con o sin lugar. */
         $txt .= "  - NO le ofrezcas ayuda con la carga: nada de «te doy una mano para subirlo», «te lo subo» ni «te lo cargo».\n"
-            . "  - En la PRUEBA le importamos gratis UN Excel de artículos (y le asignamos 30 imágenes). Si te manda su Excel por este chat,\n"
-            . "    agradecele y decile que ya se lo pasás al equipo para importarlo en su prueba (no le pidas que lo suba por otro lado). NO le\n"
-            . "    pidas listas ni PDF por WhatsApp. Cargar toda su lista, clientes, saldos, fotos o la configuración a su gusto es la\n"
-            . "    implementación paga, y la coordina Juan, no vos.\n";
+            . "  - La PRUEBA gratis se recorre con datos de ejemplo. Cargar SUS datos (su lista, clientes, saldos, fotos o la configuración a su\n"
+            . "    gusto) es la implementación: la hacemos nosotros, con un pago único, y la coordina Juan, no vos. NO le pidas listas, Excel ni PDF\n"
+            . "    por WhatsApp. Si igual te manda su Excel por este chat, agradecele y decile que se lo pasás al equipo (no le prometas que se\n"
+            . "    lo importamos gratis ni le pidas que lo suba por otro lado).\n";
 
         if ($hay_lugar) {
-            $txt .= "  - Si pide que se lo carguen GRATIS (o si le podés cargar vos los productos): mandale el link de la prueba textual y decile que\n"
-                . "    adentro de la prueba hay un video corto que lo guía para subir su Excel él mismo, y que además le importamos gratis UN Excel\n"
-                . "    de artículos: si prefiere, lo manda por acá y se lo pasás al equipo. Aclará que si quiere que carguemos todo (clientes, saldos,\n"
-                . "    fotos…), eso es la implementación paga (pago único de " . $precio . ") y la coordina Juan.\n"
-                . "    Link (copiar textual, sin cambiarle nada): " . $link . "\n";
+            $txt .= "  - Si pide que se lo carguen GRATIS (o si le podés cargar vos los productos): la carga de sus datos no es gratis, es la\n"
+                . "    implementación: la hacemos nosotros con un pago único de " . $precio . " (puede arrancar con la mitad) y la coordina Juan.\n"
+                . "    Contale que mientras tanto puede probar gratis con datos de ejemplo. Link de la prueba (copiar textual, sin cambiarle nada): " . $link . "\n";
         } else {
             /* Sin lugar no hay prueba ni video a donde mandarlo: la prohibición de ayudar con la carga sigue y, como se le
                promete que Juan escribe, se pide la intervención humana (la regla vigente de arriba para «probar»). */
             $txt .= "  - Si pide que se lo carguen GRATIS (o si le podés cargar vos los productos): hoy NO hay lugar, NO le pases ningún link ni\n"
-                . "    le ofrezcas ayuda con la carga. Decile: Juan te escribe para darte el acceso (con la prueba le importamos gratis UN Excel de\n"
-                . "    artículos); si prefiere que carguemos todo nosotros, eso es la\n"
-                . "    implementación paga (pago único de " . $precio . "). Y devolvé requiere_intervencion_humana: true con el motivo.\n";
+                . "    le ofrezcas ayuda con la carga. Decile: Juan te escribe para darte el acceso; la carga de sus datos es la implementación,\n"
+                . "    que hacemos nosotros con un pago único de " . $precio . ". Y devolvé requiere_intervencion_humana: true con el motivo.\n";
         }
 
         $txt .= "  - Si quiere que se lo carguen nosotros o pide la implementación: decile que lo llama Juan, del equipo, hoy, para contarle cómo es\n"
@@ -1261,7 +1262,7 @@ class LeadFlujoEntradaService
      */
     private static function bloque_de_la_charla(): string
     {
-        return "\n\nCHARLA ANTES DE LA DEMO (esto PISA lo que digan los bloques de arriba y los recursos sobre las dos formas de arrancar, el\n"
+        return "\n\nCHARLA ANTES DE LA DEMO (esto PISA lo que digan los bloques de arriba y los recursos sobre la propuesta de arranque, el\n"
             . "link de la prueba, calificar y agendar la demo):\n"
             . "  - Tu objetivo NO es que arranque solo: es charlar con él, entender su negocio y, si le interesa, que acepte ver la plataforma\n"
             . "    en una demo con Juan, del equipo.\n"
@@ -1279,7 +1280,7 @@ class LeadFlujoEntradaService
             . "    Sumá motivo_interes (demo, llamada o implementacion) y ficha_para_juan {dolor, horario_pedido, cotizado, prometido} con lo que sepas.\n"
             . "  - El primer mensaje del lead (el texto precargado del anuncio o del botón de la web, aunque diga «quiero probar») NO es un\n"
             . "    sí: arrancá la charla.\n"
-            . "  - NO le mandes el link de la prueba ni le expliques las dos formas de arrancar; NO le ofrezcas la implementación ni precios por\n"
+            . "  - NO le mandes el link de la prueba ni le expliques la propuesta de arranque; NO le ofrezcas la implementación ni precios por\n"
             . "    tu cuenta. La prueba la ofrece Lucas a mano después de la llamada de Juan.\n"
             . "  - Si PREGUNTA precios: contestá con PRECIOS VIGENTES (citá \"" . PreciosVigentesSettings::FUENTE_PARA_EL_GATE . "\" en fuentes_kb), sin\n"
             . "    ningún link, y retomá la charla.\n"
@@ -1299,7 +1300,7 @@ class LeadFlujoEntradaService
         return "\n\nESPERANDO A JUAN (este lead YA aceptó ver la plataforma; esto PISA lo que digan los bloques de arriba y los recursos):\n"
             . "  - Juan, del equipo, se va a comunicar con él para prepararle la demo de la plataforma. NO vuelvas a ofrecerle la demo.\n"
             . "  - Contestá sus dudas con información correcta y en pocas palabras; no le hagas más preguntas de calificación.\n"
-            . "  - NO le mandes el link de la prueba ni le expliques las dos formas de arrancar: la prueba la ofrece Lucas a mano después de\n"
+            . "  - NO le mandes el link de la prueba ni le expliques la propuesta de arranque: la prueba la ofrece Lucas a mano después de\n"
             . "    la llamada.\n"
             . "  - NO cambies su estado, salvo que pida que se lo carguemos nosotros (un sí explícito): ahí decile que lo llama Juan y devolvé\n"
             . "    estado_sugerido: \"implementacion_pedida\" con cita_del_si (sus palabras textuales).\n"
@@ -1325,7 +1326,7 @@ class LeadFlujoEntradaService
 
                 return 'tiene que decir que lo puede probar gratis y preguntar por su rubro.';
             case 'dos_formas':
-                return 'tiene que nombrar la forma gratis y el pago único de ' . self::precio_de_implementacion() . '.';
+                return 'tiene que nombrar la prueba gratis y el pago único de ' . self::precio_de_implementacion() . '.';
             case 'pagina':
                 return 'tiene que pasar la página comerciocity.com (sin ninguna ruta detrás).';
             default:
