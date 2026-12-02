@@ -693,6 +693,34 @@ class LeadWhatsappBlockTest extends TestCase
         $this->exigir_silencio($mensajes_antes, $leads_antes, $tareas_antes);
     }
 
+    /** Las fichas argentinas antiguas con 15 también bloquean el remitente real de WhatsApp. */
+    public function test_el_formato_argentino_con_15_no_deja_entrar_el_mensaje(): void
+    {
+        $admin = $this->crear_admin();
+        $formatos = [
+            '11 15 2345-6789' => '+5491123456789',
+            '(0341) 15-512-3456' => '+5493415123456',
+            '0354315567890' => '+5493543567890',
+        ];
+
+        foreach ($formatos as $guardado => $canonico) {
+            $lead = $this->crear_lead((string) $guardado);
+            $this->consultar($admin, $lead)->assertExactJson(['phone' => $canonico, 'blocked' => false]);
+            $this->cambiar($admin, $lead, $canonico, true)->assertOk();
+        }
+
+        $mensajes_antes = $this->total_de_mensajes();
+        $leads_antes = Lead::query()->count();
+        $tareas_antes = AdminTask::query()->count();
+
+        foreach ($formatos as $canonico) {
+            $this->postear_webhook($this->payload_entrante(substr($canonico, 1), 'wamid.LEGACY-' . $canonico))
+                ->assertOk();
+        }
+
+        $this->exigir_silencio($mensajes_antes, $leads_antes, $tareas_antes);
+    }
+
     /**
      * Otro remitente con el mismo sufijo (los últimos dígitos) y distinto prefijo NO está bloqueado: sigue
      * entrando y se le crea su propio lead. Evita la comparación por sufijo.
