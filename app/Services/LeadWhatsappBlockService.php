@@ -77,6 +77,12 @@ class LeadWhatsappBlockService
         // Sin `+`: el 0 de marcado local (011…) se descarta.
         $digits = ltrim($digits, '0');
 
+        // Formato móvil argentino anterior: área de 2 a 4 dígitos + 15 + abonado.
+        // Los diez dígitos de área y abonado se conservan completos.
+        if (strlen($digits) === 12 && preg_match('/^(11|[23][0-9]{2,3})15([0-9]+)$/D', $digits, $parts)) {
+            return '+549' . $parts[1] . $parts[2];
+        }
+
         if (strpos($digits, '54') === 0 && strlen($digits) >= 12) {
             return $this->canonical_from_digits($digits);
         }
