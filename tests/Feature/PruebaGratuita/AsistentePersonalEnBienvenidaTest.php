@@ -33,7 +33,7 @@ class AsistentePersonalEnBienvenidaTest extends BaseDeLaPrueba
         $this->assertSame('ya_enviada', $servicio->enviar_bienvenida($lead, $client)['estado']);
 
         $this->assertCount(1, $espia->plantillas);
-        $this->assertSame(PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE, $espia->plantillas[0]['template_name']);
+        $this->assertSame(PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V6, $espia->plantillas[0]['template_name']);
         $this->assertSame(['Marcela', self::NUMERO], $espia->plantillas[0]['variables']);
         $mensaje = SupportMessage::where('whatsapp_message_id', 'wamid.plantilla.1')->firstOrFail();
         $this->assertStringContainsString(self::NUMERO, $mensaje->body);
@@ -61,14 +61,14 @@ class AsistentePersonalEnBienvenidaTest extends BaseDeLaPrueba
     public function test_un_erp_anterior_o_un_dueno_distinto_posponen_el_numero_y_meta_no_frena_el_correo(): void
     {
         $espia = $this->espiar_sender();
-        $this->plantillas_de_la_prueba(true, [PruebaPlantillasService::BIENVENIDA]);
+        $this->plantillas_de_la_prueba(true, [PruebaPlantillasService::BIENVENIDA_V6]);
         $this->plantillas_de_la_prueba(false, [PruebaPlantillasService::ASISTENTE_LISTO]);
         [$client, $lead, $instancia] = $this->alta_lista();
         $servicio = app(PruebaWhatsappService::class);
 
         $this->disponibilidad([], 404);
         $servicio->enviar_bienvenida($lead, $client);
-        $this->assertSame(PruebaPlantillasService::BIENVENIDA, $espia->plantillas[0]['template_name']);
+        $this->assertSame(PruebaPlantillasService::BIENVENIDA_V6, $espia->plantillas[0]['template_name']);
         Mail::assertNothingSent();
 
         $this->disponibilidad(['disponible' => true, 'user_id' => (int) $client->user_id + 1]);

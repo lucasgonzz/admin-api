@@ -337,10 +337,10 @@ class PruebaWhatsappService
     {
         $url = (string) Prueba\PruebaCorreoService::url_del_sistema($client);
 
-        if (in_array($plantilla, [PruebaPlantillasService::BIENVENIDA_V2, PruebaPlantillasService::BIENVENIDA_V5], true)) {
+        if (in_array($plantilla, [PruebaPlantillasService::BIENVENIDA_V2, PruebaPlantillasService::BIENVENIDA_V5, PruebaPlantillasService::BIENVENIDA_V7], true)) {
             return $url;
         }
-        if (in_array($plantilla, [PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V2, PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V3, PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V5], true)) {
+        if (in_array($plantilla, [PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V2, PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V3, PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V5, PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V7], true)) {
             return [$url, (string) $numero_asistente];
         }
 
@@ -417,10 +417,10 @@ class PruebaWhatsappService
             }
 
             $url   = Prueba\PruebaCorreoService::url_del_sistema($client);
-            /* E3: la copia para el sistema usa el texto sin carga gratis (v5), con la dirección del sistema. */
+            /* E3: la copia para el sistema usa el texto sin carga gratis (v7), con la dirección del sistema. */
             $texto = $primer_recorrido
                 ? PruebaPlantillasService::cuerpo_de(PruebaPlantillasService::BIENVENIDA_PRIMER_RECORRIDO)
-                : PruebaPlantillasService::cuerpo_de(PruebaPlantillasService::BIENVENIDA_V5);
+                : PruebaPlantillasService::cuerpo_de(PruebaPlantillasService::BIENVENIDA_V7);
             if ($url === null) {
                 $texto = str_replace(PruebaPlantillasService::COMO_ENTRAR . ' ', '', $texto);
             }
@@ -935,8 +935,8 @@ class PruebaWhatsappService
                     : $this->silencio_por_pasos_saltados($saltados);
             }
 
-            /* E3: «importó» va siempre con la v2 (la vieja prometía cargar sin costo y está retirada). */
-            $plantilla = $proximo === 'importo' ? PruebaPlantillasService::PASO_IMPORTO_V2 : PruebaPlantillasService::plantilla_del_paso($proximo);
+            /* E3: «importó» va siempre con la v3 aprobada o la v2 (la vieja prometía cargar sin costo y está retirada). */
+            $plantilla = $proximo === 'importo' ? $this->plantillas->plantilla_del_paso_vigente('importo') : PruebaPlantillasService::plantilla_del_paso($proximo);
             $estado    = $this->plantillas->estado_para_enviar($plantilla);
             if ($estado['motivo'] !== null) {
                 return ['paso' => null, 'plantilla' => $plantilla, 'estado' => 'plantilla_no_disponible', 'detalle' => $plantilla . ': ' . $estado['motivo'], 'sin_plantilla' => $proximo];

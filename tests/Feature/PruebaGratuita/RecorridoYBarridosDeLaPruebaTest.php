@@ -49,7 +49,7 @@ class RecorridoYBarridosDeLaPruebaTest extends BaseDeLaPrueba
     {
         $this->crear_config_whatsapp();
         $this->admin();
-        foreach (PruebaPlantillasService::todas() as $nombre => $definicion) {
+        foreach (PruebaPlantillasService::todas() + self::bienvenidas_limpias() as $nombre => $definicion) {
             FollowupTemplate::create([
                 'template_name' => $nombre, 'estado' => PruebaPlantillasService::ESTADO, 'dia_numero' => 1,
                 'body_template' => $definicion['body'], 'language_code' => 'es_AR', 'activa' => true,

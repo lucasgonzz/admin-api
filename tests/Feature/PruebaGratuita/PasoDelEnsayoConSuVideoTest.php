@@ -173,7 +173,7 @@ class PasoDelEnsayoConSuVideoTest extends BaseDeLaPrueba
     /** @test */
     public function cada_paso_lleva_el_video_del_correo_y_ninguno_queda_prometiendo(): void
     {
-        foreach (array_keys(PruebaPlantillasService::todas()) as $plantilla) {
+        foreach (array_keys(PruebaPlantillasService::todas() + self::bienvenidas_limpias()) as $plantilla) {
             if (strpos($plantilla, PruebaPlantillasService::PASO_PREFIJO) !== 0) {
                 continue;
             }

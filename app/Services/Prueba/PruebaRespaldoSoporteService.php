@@ -605,8 +605,7 @@ class PruebaRespaldoSoporteService
 
         return [
             'contenido' => 'Tu prueba se recorre con datos de ejemplo. Cargar tus datos es el servicio de implementación, que hacemos nosotros con un pago único; Martín te cuenta cómo cuando vuelve.',
-            'videos' => $video,
-            'intro_del_video' => 'Acá te muestra cómo se importa',
+            'videos' => [],
         ];
     }
 }

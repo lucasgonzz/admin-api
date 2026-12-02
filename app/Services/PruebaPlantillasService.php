@@ -59,22 +59,44 @@ class PruebaPlantillasService
     const BIENVENIDA_V5 = 'cc_prueba_bienvenida_v5';
     const BIENVENIDA_CON_ASISTENTE_V5 = 'cc_prueba_bienvenida_asistente_v5';
 
+    /**
+     * Bienvenidas v6 y v7 (misión retirar-implementacion-gratis, ronda 2): la implementación SÓLO se contrata (la hacemos nosotros, pago
+     * único), sin prometer carga gratis ni auto-carga. Reemplazan a las v4 y v5 («subas tu Excel vos mismo») recién cuando Meta las aprueba;
+     * hasta entonces siguen las v4 y v5. v6 = la v4 limpia (sin dirección); v7 = la v5 limpia (con dirección).
+     */
+    const BIENVENIDA_V6 = 'cc_prueba_bienvenida_v6';
+    const BIENVENIDA_CON_ASISTENTE_V6 = 'cc_prueba_bienvenida_asistente_v6';
+    const BIENVENIDA_V7 = 'cc_prueba_bienvenida_v7';
+    const BIENVENIDA_CON_ASISTENTE_V7 = 'cc_prueba_bienvenida_asistente_v7';
+
     /** El empujón de «importó su información» sin carga gratis. Reemplaza a `cc_prueba_paso_importo`, que queda retirada. */
     const PASO_IMPORTO_V2 = 'cc_prueba_paso_importo_v2';
+
+    /** El empujón de «importó su información» sin auto-carga: reemplaza a la v2 («subir tu Excel vos mismo») cuando Meta la aprueba. */
+    const PASO_IMPORTO_V3 = 'cc_prueba_paso_importo_v3';
 
     /** Plantillas que NUNCA se vuelven a mandar (prometían cargar sin costo). */
     const PLANTILLAS_RETIRADAS = ['cc_prueba_paso_importo'];
 
+    /**
+     * Bienvenidas que prometen cargar los datos «sin costo» (v1, v2 y v3). No son elegibles para enviar: {@see self::bienvenida_vigente()}
+     * jamás las devuelve. Las definiciones siguen porque el historial de envíos las referencia.
+     */
+    const BIENVENIDAS_RETIRADAS = [
+        self::BIENVENIDA, self::BIENVENIDA_CON_ASISTENTE, self::BIENVENIDA_V2, self::BIENVENIDA_CON_ASISTENTE_V2, self::BIENVENIDA_CON_ASISTENTE_V3,
+    ];
+
     const BIENVENIDAS = [
         self::BIENVENIDA, self::BIENVENIDA_CON_ASISTENTE, self::BIENVENIDA_V2, self::BIENVENIDA_CON_ASISTENTE_V2, self::BIENVENIDA_CON_ASISTENTE_V3,
         self::BIENVENIDA_V4, self::BIENVENIDA_CON_ASISTENTE_V4, self::BIENVENIDA_V5, self::BIENVENIDA_CON_ASISTENTE_V5,
+        self::BIENVENIDA_V6, self::BIENVENIDA_CON_ASISTENTE_V6, self::BIENVENIDA_V7, self::BIENVENIDA_CON_ASISTENTE_V7,
         self::BIENVENIDA_PRIMER_RECORRIDO,
     ];
 
     /** Las bienvenidas que presentan el número del asistente personal. */
     const BIENVENIDAS_CON_ASISTENTE = [
         self::BIENVENIDA_CON_ASISTENTE, self::BIENVENIDA_CON_ASISTENTE_V2, self::BIENVENIDA_CON_ASISTENTE_V3, self::BIENVENIDA_CON_ASISTENTE_V4,
-        self::BIENVENIDA_CON_ASISTENTE_V5,
+        self::BIENVENIDA_CON_ASISTENTE_V5, self::BIENVENIDA_CON_ASISTENTE_V6, self::BIENVENIDA_CON_ASISTENTE_V7,
     ];
 
     /** El pedido de la encuesta al que NO contrató, cuando la prueba terminó. `{{2}}` = el enlace. */
@@ -289,10 +311,10 @@ class PruebaPlantillasService
      */
     public function plantilla_del_paso_vigente(string $hito, ?\App\Models\Client $client = null): string
     {
-        /* E3: «importó su información» NUNCA vuelve a la plantilla vieja (prometía cargar sin costo): siempre la v2, para todos. Si Meta
-           todavía no la aprobó, el paso no sale ese día. */
+        /* E3: «importó su información» NUNCA vuelve a la plantilla vieja (prometía cargar sin costo): la v3 (sin auto-carga) si Meta ya la
+           aprobó y, hasta entonces, la v2, para todos. Si Meta tampoco aprobó la v2, el paso no sale ese día. */
         if ($hito === 'importo') {
-            return self::PASO_IMPORTO_V2;
+            return $this->estado_para_enviar(self::PASO_IMPORTO_V3)['motivo'] === null ? self::PASO_IMPORTO_V3 : self::PASO_IMPORTO_V2;
         }
 
         $v1 = self::plantilla_del_paso($hito);
@@ -331,6 +353,39 @@ class PruebaPlantillasService
             'uso'  => 'Prueba gratuita: la bienvenida v2 con asistente sin la oferta de cargar gratis. Reemplaza a cc_prueba_bienvenida_asistente_v2 cuando Meta la aprueba. {{2}} es la dirección del sistema y {{3}} el número del asistente.',
             'ejemplo_2' => 'https://ferreteria-lopez.comerciocity.com',
             'ejemplo_3' => '+54 9 11 1234-5678',
+        ],
+    ];
+
+    /**
+     * Las plantillas limpias de la ronda 2 de retirar-implementacion-gratis: sin carga gratis ni auto-carga. La implementación la hace el
+     * equipo con un pago único. Se crean con `prueba:crear-plantillas` y reemplazan a las v4/v5 y a `cc_prueba_paso_importo_v2` cuando
+     * Meta las aprueba. Se mandan a aprobar a mano: este código no las envía a Meta por sí solo.
+     *
+     * @var array<string, array<string, string>>
+     */
+    const PLANTILLAS_LIMPIAS = [
+        self::BIENVENIDA_V6 => [
+            'body' => 'Hola {{1}}, soy Martín, del equipo de ComercioCity. Ya tenés tu sistema armado con datos de ejemplo para que lo pruebes tranquilo. Si después querés tenerlo con tus productos, existe el servicio de implementación, con pago único: lo hacemos nosotros. Decime y te llama Juan.',
+            'uso'  => 'Prueba gratuita: bienvenida de Martín que sólo ofrece la implementación contratada. Reemplaza a cc_prueba_bienvenida_v4 cuando Meta la aprueba.',
+        ],
+        self::BIENVENIDA_CON_ASISTENTE_V6 => [
+            'body' => 'Hola {{1}}, soy Martín, del equipo de ComercioCity. Tu prueba de siete días ya está lista con datos de ejemplo. Si después querés tenerla con tus productos, existe el servicio de implementación, con pago único: lo hacemos nosotros. Decime y te llama Juan. Tu asistente personal te atiende por WhatsApp en el {{2}}. ' . \App\Services\Prueba\PruebaAsistenteService::USO,
+            'uso'  => 'Prueba gratuita: bienvenida de Martín con el WhatsApp del asistente personal que sólo ofrece la implementación contratada. Reemplaza a cc_prueba_bienvenida_asistente_v4 cuando Meta la aprueba.',
+        ],
+        self::BIENVENIDA_V7 => [
+            'body' => 'Hola {{1}}, soy Martín, del equipo de ComercioCity. Ya tenés tu sistema armado con datos de ejemplo para que lo pruebes tranquilo. ' . self::COMO_ENTRAR . ' Adentro, en Agentes, tenés dos ayudas: Soporte, que soy yo (te contesto y te paso los videos; pedime un recorrido guiado y te lo muestro en tu pantalla), y tu Asistente personal, al que le preguntás por tu negocio, por ejemplo cuánto vendiste hoy. Si después querés tenerlo con tus productos, existe el servicio de implementación, con pago único: lo hacemos nosotros. Decime y te llama Juan.',
+            'uso'  => 'Prueba gratuita: la bienvenida con cómo entrar y los agentes, que sólo ofrece la implementación contratada. Reemplaza a cc_prueba_bienvenida_v5 cuando Meta la aprueba. {{2}} es la dirección del sistema.',
+            'ejemplo_2' => 'https://ferreteria-lopez.comerciocity.com',
+        ],
+        self::BIENVENIDA_CON_ASISTENTE_V7 => [
+            'body' => 'Hola {{1}}, soy Martín, del equipo de ComercioCity. Tu prueba de siete días ya está lista con datos de ejemplo. ' . self::COMO_ENTRAR . ' Adentro, en Agentes, tenés dos ayudas: Soporte, que soy yo (te contesto y te paso los videos; pedime un recorrido guiado y te lo muestro en tu pantalla), y tu Asistente personal, al que le preguntás por tu negocio, por ejemplo cuánto vendiste hoy. Si después querés tenerla con tus productos, existe el servicio de implementación, con pago único: lo hacemos nosotros. Decime y te llama Juan. Tu Asistente personal también te atiende por WhatsApp en el {{3}}. ' . \App\Services\Prueba\PruebaAsistenteService::USO,
+            'uso'  => 'Prueba gratuita: la bienvenida con asistente que sólo ofrece la implementación contratada. Reemplaza a cc_prueba_bienvenida_asistente_v5 cuando Meta la aprueba. {{2}} es la dirección del sistema y {{3}} el número del asistente.',
+            'ejemplo_2' => 'https://ferreteria-lopez.comerciocity.com',
+            'ejemplo_3' => '+54 9 11 1234-5678',
+        ],
+        self::PASO_IMPORTO_V3 => [
+            'body' => 'Hola {{1}}, para que el sistema quede con lo tuyo existe el servicio de implementación, con pago único: lo hacemos nosotros. Respondeme por acá y te cuento cómo es.',
+            'uso'  => 'Prueba gratuita: el negocio no importó su información (sólo ofrece la implementación contratada). Reemplaza a cc_prueba_paso_importo_v2 cuando Meta la aprueba.',
         ],
     ];
 
@@ -388,7 +443,7 @@ class PruebaPlantillasService
      */
     public static function todas_para_crear(): array
     {
-        return self::todas() + self::PLANTILLAS_NUEVAS + self::PLANTILLAS_EMBUDO;
+        return self::todas() + self::PLANTILLAS_NUEVAS + self::PLANTILLAS_LIMPIAS + self::PLANTILLAS_EMBUDO;
     }
 
     /**
@@ -402,11 +457,14 @@ class PruebaPlantillasService
     }
 
     /**
-     * La plantilla de bienvenida que corresponde mandar HOY: la v2 si el setting no la apaga
-     * (`prueba_bienvenida_version`, default `v2`) y Meta ya la aprobó; si no, la v1 de siempre.
+     * La plantilla de bienvenida que corresponde mandar HOY. Sólo se elige entre las que NO prometen cargar sin costo (misión
+     * retirar-implementacion-gratis, ronda 2): las v1, v2 y v3 ({@see self::BIENVENIDAS_RETIRADAS}) nunca salen.
      *
-     * Con un cliente, además respeta el alcance de las novedades (`prueba_novedades_alcance`): fuera del alcance
-     * sale siempre la v1.
+     * Orden: v7 (si hoy corresponde la versión con dirección del sistema) > v6 > v5 (idem) > v4, la primera que Meta ya aprobó (con asistente, la v7 común va antes que las que no dicen cómo entrar). Si
+     * ninguna está aprobada devuelve la limpia más nueva (v7 o v6) para que el envío quede `en_cola` (no sale nada por WhatsApp) y deja
+     * un aviso en el log; así tampoco se muestra un texto que prometa gratis en la conversación del sistema de un ensayo.
+     *
+     * Con un cliente, además respeta el alcance de las novedades (`prueba_novedades_alcance`) y que haya dirección del sistema.
      *
      * @param bool                    $con_asistente true = la variante que presenta el número del asistente personal.
      * @param \App\Models\Client|null $client
@@ -415,46 +473,35 @@ class PruebaPlantillasService
      */
     public function bienvenida_vigente(bool $con_asistente, ?\App\Models\Client $client = null): string
     {
-        $v1 = $con_asistente ? self::BIENVENIDA_CON_ASISTENTE : self::BIENVENIDA;
-        $v2 = $con_asistente ? self::BIENVENIDA_CON_ASISTENTE_V2 : self::BIENVENIDA_V2;
         $v4 = $con_asistente ? self::BIENVENIDA_CON_ASISTENTE_V4 : self::BIENVENIDA_V4;
         $v5 = $con_asistente ? self::BIENVENIDA_CON_ASISTENTE_V5 : self::BIENVENIDA_V5;
+        $v6 = $con_asistente ? self::BIENVENIDA_CON_ASISTENTE_V6 : self::BIENVENIDA_V6;
+        $v7 = $con_asistente ? self::BIENVENIDA_CON_ASISTENTE_V7 : self::BIENVENIDA_V7;
 
-        /* E3: las versiones sin carga gratis van primero, apenas Meta las aprueba. La v5 es la v2 corregida (sólo si hoy corresponde la
-           v2); la v4 es la v1 corregida. Si ninguna está aprobada, sigue el orden de siempre. */
+        /* Las versiones con dirección del sistema (v5, v7) sólo si hoy corresponde la v2 (setting, alcance y dirección disponible). */
         $corresponde_la_v2 = \App\Services\Prueba\PruebaSettings::bienvenida_version() === 'v2'
             && ($client === null || (\App\Services\Prueba\PruebaSettings::novedades_para($client) && \App\Services\Prueba\PruebaCorreoService::url_del_sistema($client) !== null));
-        if ($corresponde_la_v2 && $this->estado_para_enviar($v5)['motivo'] === null) {
-            return $v5;
-        }
-        if ($this->estado_para_enviar($v4)['motivo'] === null) {
-            return $v4;
-        }
 
-        if (\App\Services\Prueba\PruebaSettings::bienvenida_version() !== 'v2'
-            || ($client !== null && ! \App\Services\Prueba\PruebaSettings::novedades_para($client))
-            /* La v2 dice desde dónde se entra: sin la dirección del sistema no se puede armar. */
-            || ($client !== null && \App\Services\Prueba\PruebaCorreoService::url_del_sistema($client) === null)) {
-            return $v1;
+        $candidatas = $corresponde_la_v2 ? [$v7, $v6, $v5, $v4] : [$v6, $v4];
+        if ($con_asistente && $corresponde_la_v2) {
+            /* Con asistente, antes que las que no dicen cómo entrar va la v7 SIN asistente (explica los agentes y la dirección); el número
+               del asistente sale después por `cc_prueba_asistente_listo`. */
+            $candidatas = [self::BIENVENIDA_CON_ASISTENTE_V7, self::BIENVENIDA_V7, self::BIENVENIDA_CON_ASISTENTE_V5, self::BIENVENIDA_CON_ASISTENTE_V6, self::BIENVENIDA_CON_ASISTENTE_V4];
         }
-
-        if ($this->estado_para_enviar($v2)['motivo'] === null) {
-            return $v2;
-        }
-
-        if ($con_asistente) {
-            /* La variante corta, si existe y está aprobada. */
-            if ($this->estado_para_enviar(self::BIENVENIDA_CON_ASISTENTE_V3)['motivo'] === null) {
-                return self::BIENVENIDA_CON_ASISTENTE_V3;
-            }
-            /* Ninguna v2 con asistente aprobada: antes que la bienvenida vieja (que no explica los agentes ni cómo
-               entrar) va la v2 SIN asistente; el número del asistente sale después por `cc_prueba_asistente_listo`. */
-            if ($this->estado_para_enviar(self::BIENVENIDA_V2)['motivo'] === null) {
-                return self::BIENVENIDA_V2;
+        foreach ($candidatas as $candidata) {
+            if ($this->estado_para_enviar($candidata)['motivo'] === null) {
+                return $candidata;
             }
         }
 
-        return $v1;
+        /* Ninguna aprobada: la limpia más nueva, que queda en cola. Nunca una que prometa gratis. */
+        $pendiente = $corresponde_la_v2 ? $v7 : $v6;
+        Log::channel('daily')->warning('PruebaPlantillasService: ninguna bienvenida sin carga gratis está aprobada en Meta; no sale plantilla (queda en cola).', [
+            'pendiente'     => $pendiente,
+            'con_asistente' => $con_asistente,
+        ]);
+
+        return $pendiente;
     }
 
     /**

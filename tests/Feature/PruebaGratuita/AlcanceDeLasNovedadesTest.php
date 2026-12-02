@@ -44,7 +44,7 @@ class AlcanceDeLasNovedadesTest extends BaseDeLaPrueba
         Mail::fake();
         $this->crear_config_whatsapp();
         $this->admin();
-        foreach (PruebaPlantillasService::todas() as $nombre => $definicion) {
+        foreach (PruebaPlantillasService::todas() + self::bienvenidas_limpias() as $nombre => $definicion) {
             FollowupTemplate::create([
                 'template_name' => $nombre, 'estado' => PruebaPlantillasService::ESTADO, 'dia_numero' => 1,
                 'body_template' => $definicion['body'], 'language_code' => 'es_AR', 'activa' => true,
@@ -60,7 +60,7 @@ class AlcanceDeLasNovedadesTest extends BaseDeLaPrueba
 
         if ($con_bienvenida) {
             PruebaWhatsappEnvio::create([
-                'client_id' => $client->id, 'lead_id' => $lead->id, 'plantilla' => PruebaPlantillasService::BIENVENIDA,
+                'client_id' => $client->id, 'lead_id' => $lead->id, 'plantilla' => PruebaPlantillasService::BIENVENIDA_V6,
                 'estado' => PruebaWhatsappEnvio::ESTADO_ENVIADO, 'dia' => now(PruebaWhatsappService::ZONA)->subDay()->toDateString(),
                 'enviado_at' => now()->subDay(),
             ]);
@@ -137,7 +137,7 @@ class AlcanceDeLasNovedadesTest extends BaseDeLaPrueba
         $this->la_instancia_contesta([]);
 
         $this->assertSame('enviado', app(PruebaWhatsappService::class)->enviar_bienvenida($lead, $client)['estado']);
-        $this->assertSame(PruebaPlantillasService::BIENVENIDA, $espia->plantillas[0]['template_name'], 'La v2 está aprobada, pero no es para él.');
+        $this->assertSame(PruebaPlantillasService::BIENVENIDA_V6, $espia->plantillas[0]['template_name'], 'La v2 está aprobada, pero no es para él.');
 
         /* Otro negocio real, con la bienvenida en cola: no se le abre el ticket ni se le deja la copia. */
         FollowupTemplate::where('template_name', 'like', 'cc_prueba_bienvenida%')->update(['activa' => false, 'meta_status' => 'PENDING']);
@@ -204,7 +204,7 @@ class AlcanceDeLasNovedadesTest extends BaseDeLaPrueba
         $this->assertTrue(PruebaSettings::novedades_para($client));
 
         $this->assertSame('enviado', $servicio->enviar_bienvenida($lead, $client)['estado']);
-        $this->assertSame(PruebaPlantillasService::BIENVENIDA_V2, $espia->plantillas[0]['template_name']);
+        $this->assertSame(PruebaPlantillasService::BIENVENIDA_V7, $espia->plantillas[0]['template_name']);
 
         PruebaWhatsappEnvio::where('client_id', $client->id)->update(['dia' => now(PruebaWhatsappService::ZONA)->subDay()->toDateString()]);
         $this->assertSame('enviado', $servicio->empujar($client, $lead)['estado']);

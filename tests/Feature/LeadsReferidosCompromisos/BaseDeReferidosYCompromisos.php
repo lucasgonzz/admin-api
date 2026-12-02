@@ -719,7 +719,7 @@ abstract class BaseDeReferidosYCompromisos extends BaseDelTableroDeJuan
      */
     protected function negocio_en_prueba_con_bienvenida(): array
     {
-        foreach (\App\Services\PruebaPlantillasService::PLANTILLAS as $nombre => $definicion) {
+        foreach (\App\Services\PruebaPlantillasService::PLANTILLAS + [\App\Services\PruebaPlantillasService::BIENVENIDA_V6 => \App\Services\PruebaPlantillasService::PLANTILLAS_LIMPIAS[\App\Services\PruebaPlantillasService::BIENVENIDA_V6]] as $nombre => $definicion) {
             FollowupTemplate::create([
                 'template_name' => $nombre, 'estado' => \App\Services\PruebaPlantillasService::ESTADO, 'dia_numero' => 1,
                 'body_template' => $definicion['body'], 'language_code' => 'es_AR', 'activa' => true, 'meta_status' => 'APPROVED',
@@ -739,7 +739,7 @@ abstract class BaseDeReferidosYCompromisos extends BaseDelTableroDeJuan
         ]);
 
         \App\Models\PruebaWhatsappEnvio::create([
-            'client_id' => (int) $negocio->id, 'lead_id' => (int) $lead->id, 'plantilla' => \App\Services\PruebaPlantillasService::BIENVENIDA,
+            'client_id' => (int) $negocio->id, 'lead_id' => (int) $lead->id, 'plantilla' => \App\Services\PruebaPlantillasService::BIENVENIDA_V6,
             'hito' => null, 'estado' => \App\Models\PruebaWhatsappEnvio::ESTADO_ENVIADO,
             'dia' => Carbon::now(\App\Services\PruebaWhatsappService::ZONA)->subDay()->toDateString(), 'enviado_at' => Carbon::now()->subDay(),
         ]);

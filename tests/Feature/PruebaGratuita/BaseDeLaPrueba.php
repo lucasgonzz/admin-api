@@ -154,6 +154,17 @@ abstract class BaseDeLaPrueba extends BaseDelCanal
     }
 
     /**
+     * Las bienvenidas limpias (v6 y v7, sin carga gratis) para registrar junto a las de siempre; sin el paso de importar v3, que los
+     * tests que lo necesitan registran a propósito.
+     *
+     * @return array<string, array<string, string>>
+     */
+    protected static function bienvenidas_limpias(): array
+    {
+        return array_diff_key(PruebaPlantillasService::PLANTILLAS_LIMPIAS, [PruebaPlantillasService::PASO_IMPORTO_V3 => true]);
+    }
+
+    /**
      * Las plantillas de la prueba registradas, aprobadas (o no).
      *
      * @param bool          $aprobadas
@@ -163,7 +174,25 @@ abstract class BaseDeLaPrueba extends BaseDelCanal
      */
     protected function plantillas_de_la_prueba(bool $aprobadas = true, ?array $solo = null): void
     {
-        foreach (PruebaPlantillasService::PLANTILLAS as $nombre => $definicion) {
+        /* Retirar-implementacion-gratis (ronda 2): las bienvenidas v1 («sin costo») ya no se mandan nunca. Quien registra la bienvenida
+           (o la con asistente) registra con ella su reemplazo limpio, la v6, que es la que sale; las v7 (con dirección del sistema) sólo
+           si se piden por nombre. */
+        $plantillas = PruebaPlantillasService::PLANTILLAS + self::bienvenidas_limpias();
+        $reemplazos = [
+            PruebaPlantillasService::BIENVENIDA => PruebaPlantillasService::BIENVENIDA_V6,
+            PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE => PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V6,
+        ];
+        if ($solo === null) {
+            $solo = array_values(array_diff(array_keys($plantillas), [PruebaPlantillasService::BIENVENIDA_V7, PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V7]));
+        } else {
+            foreach ($reemplazos as $vieja => $limpia) {
+                if (in_array($vieja, $solo, true) && ! in_array($limpia, $solo, true)) {
+                    $solo[] = $limpia;
+                }
+            }
+        }
+
+        foreach ($plantillas as $nombre => $definicion) {
             if ($solo !== null && ! in_array($nombre, $solo, true)) {
                 continue;
             }
