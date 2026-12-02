@@ -36,6 +36,7 @@ use App\Services\LeadAiSuggestionScheduler;
 use App\Services\LeadBroadcastService;
 use App\Services\LeadConversationAiState;
 use App\Services\LeadStatusCardsService;
+use App\Services\LeadWhatsappBlockService;
 use App\Services\LeadSuggestionSendService;
 use App\Services\LeadWhatsappOnboardingService;
 use App\Services\LeadWhatsAppPasteCleaner;
@@ -5969,6 +5970,57 @@ class LeadController extends Controller
             'followups_retried' => $followups_result['retried'],
             'followups_skipped' => $followups_result['skipped_followups'],
         ]);
+    }
+
+    /**
+     * Estado del bloqueo de WhatsApp del número de la ficha (misión `bloquear-numero-lead`).
+     *
+     * @param int|string $id Id del lead.
+     *
+     * @return \Illuminate\Http\JsonResponse Cuerpo `phone` (E.164 con `+` o null) y `blocked`.
+     */
+    public function whatsapp_block_show_json($id)
+    {
+        /* Ficha abierta: 404 si no existe. */
+        $lead = Lead::findOrFail($id);
+
+        return response()->json(app(LeadWhatsappBlockService::class)->state($lead));
+    }
+
+    /**
+     * Bloquea o desbloquea el número de la ficha, idempotente. El teléfono que manda la pantalla debe ser el
+     * que la ficha tiene ahora (409 si cambió) y tiene que haber un teléfono utilizable (422).
+     *
+     * @param Request    $request Body: `phone` (string) y `blocked` (bool).
+     * @param int|string $id      Id del lead.
+     *
+     * @return \Illuminate\Http\JsonResponse Misma forma que el GET.
+     */
+    public function whatsapp_block_update_json(Request $request, $id)
+    {
+        /* El estado se exige para que un pedido incompleto nunca desbloquee un número. */
+        $blocked = $request->input('blocked');
+        $phone = $request->input('phone');
+        if (! is_bool($blocked)) {
+            return response()->json(['message' => 'El estado pedido no es válido.'], 422);
+        }
+        if (! is_string($phone)) {
+            return response()->json(['message' => 'Ingresá un teléfono válido.'], 422);
+        }
+
+        /* Resultado de operar bajo lock sobre la ficha. */
+        $outcome = app(LeadWhatsappBlockService::class)->set_blocked((int) $id, $phone, $blocked);
+
+        switch ($outcome['result']) {
+            case LeadWhatsappBlockService::RESULT_NOT_FOUND:
+                return response()->json(['message' => 'Lead no encontrado.'], 404);
+            case LeadWhatsappBlockService::RESULT_NO_PHONE:
+                return response()->json(['message' => 'La ficha no tiene un teléfono utilizable.'], 422);
+            case LeadWhatsappBlockService::RESULT_STALE:
+                return response()->json(['message' => 'El teléfono de la ficha cambió. Recargá la conversación.'], 409);
+        }
+
+        return response()->json($outcome['state']);
     }
 }
 

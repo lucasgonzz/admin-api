@@ -1552,6 +1552,9 @@ Route::prefix('admin')->group(function () {
         /* Marca manual "el lead ya no recibe mensajes": saca sus entregas fallidas del rojo de la
            grilla, que está reservado para lo que se puede reintentar. Es un toggle. */
         Route::put('lead/{id}/toggle-no-recibe-mensajes', [LeadController::class, 'toggle_no_recibe_mensajes_json']);
+        /* Bloqueo del número de WhatsApp de la ficha (misión bloquear-numero-lead): se bloquea el número completo, no el lead. */
+        Route::get('lead/{id}/whatsapp-block', [LeadController::class, 'whatsapp_block_show_json'])->whereNumber('id');
+        Route::put('lead/{id}/whatsapp-block', [LeadController::class, 'whatsapp_block_update_json'])->whereNumber('id');
         Route::post('lead/{id}/promote', [LeadController::class, 'store_promote_json']);
         Route::post('lead/{id}/promote-to-client', [LeadController::class, 'promote_to_client_json']);
         Route::post('lead/{id}/run-user-setup', [LeadController::class, 'run_user_setup_json']);
