@@ -166,6 +166,21 @@ class WhatsappWebhookController extends Controller
             return response()->json(['ok' => true], 200);
         }
 
+        /* 🔴 Número bloqueado desde la ficha del lead (misión bloquear-numero-lead): sólo en el canal institucional,
+           antes de reacciones, persistencia, tareas, IA y notificaciones. 200 mudo: no se guarda ni se responde nada.
+           Si la consulta falla, el proveedor puede reintentar cuando esté disponible. */
+        if ($config->proposito === WhatsappConfig::PROPOSITO_PRINCIPAL) {
+            try {
+                if (app(\App\Services\LeadWhatsappBlockService::class)->is_sender_blocked((string) ($parsed['from_crudo'] ?? ''))) {
+                    return response()->json(['ok' => true, 'ignorado' => true], 200);
+                }
+            } catch (\Illuminate\Database\QueryException $exception) {
+                Log::channel('daily')->warning('WhatsApp webhook: no se pudo consultar el bloqueo de número.');
+
+                return response()->json(['message' => 'WhatsApp integration unavailable.'], 503);
+            }
+        }
+
         // Reacciones: actualizar el mensaje original; no crear fila nueva ni consultar a Claude.
         $reaction_service = new LeadWhatsappReactionService();
         $reaction_data = $reaction_service->extract_reaction($payload, $parsed);
@@ -2104,6 +2119,18 @@ class WhatsappWebhookController extends Controller
     {
         $onboarding_service = new LeadWhatsappOnboardingService();
         $lead = $this->find_lead_by_phone($parsed['from']);
+
+        /* El buscador histórico tolera sufijos. Un remitente permitido con otro número no debe
+           terminar en el hilo bloqueado ni disparar una respuesta hacia ese teléfono. */
+        if ($lead !== null) {
+            $block_service = app(\App\Services\LeadWhatsappBlockService::class);
+            $lead_phone = $block_service->canonical_from_stored($lead->phone);
+            $sender_phone = $block_service->canonical_from_sender($this->telefono_del_remitente($parsed));
+            if ($lead_phone !== null && $lead_phone !== $sender_phone && $block_service->is_blocked($lead_phone)) {
+                $lead = null;
+            }
+        }
+
         $display_name = $onboarding_service->resolve_display_name($parsed, $payload, $lead);
 
         if ($lead === null) {
