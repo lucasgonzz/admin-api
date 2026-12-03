@@ -313,6 +313,22 @@ class ClientProperties
                 'not_show_on_table' => true,
                 'width' => 260,
             ],
+            /**
+             * La casilla por negocio del asistente para sus empleados (misión asistente-empleados, 3/12/2026).
+             *
+             * 🔴 `value => true`, a diferencia de `asistente_whatsapp_activo`: nace ENCENDIDA y sirve para
+             * APAGAR la funcionalidad en un negocio puntual. El empleado se atiende sólo si también está
+             * prendido el asistente del negocio. Si su sistema todavía no tiene la ruta de empleados, el
+             * empleado recibe el aviso de que hace falta actualizar (no se le abre nada).
+             */
+            [
+                'key' => 'asistente_empleados_activo',
+                'text' => 'Sus empleados también hablan con el asistente',
+                'type' => 'checkbox',
+                'value' => true,
+                'not_show_on_table' => true,
+                'width' => 260,
+            ],
             [
                 'key' => 'implementation',
                 'text' => 'Implementación',
