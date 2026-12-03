@@ -70,10 +70,11 @@ class LeadEmbudoSeguimientosService
     private const PREFIJO_TEXTO_PYR = 'lead_embudo_paso_pyr_';
 
     /**
-     * Seguimiento `conversando_22h` de quien YA contó su dolor EN MODO «PRUEBA Y REUNIÓN»: retoma lo que contó y le ofrece el link de la prueba
-     * (en la charla ofrecía a Juan; ya no hay llamadas de Juan).
+     * Seguimiento `conversando_22h` de quien YA contó su dolor EN MODO «PRUEBA Y REUNIÓN»: retoma lo que contó y le pregunta si lo quiere resolver
+     * en las próximas semanas (el tercer criterio de un lead calificado). Ronda 2 (3/12/2026): ya no ofrece el link de la prueba, porque Martín no
+     * lo pasa; al que cumple los tres criterios lo contacta Lucas. Tampoco nombra a Juan.
      */
-    public const TEXTO_CONVERSANDO_CON_DOLOR_PYR = '¿Seguimos con lo que me contaste? Si querés, te paso el link para que pruebes el sistema gratis 7 días con tu negocio.';
+    public const TEXTO_CONVERSANDO_CON_DOLOR_PYR = '¿Seguimos con lo que me contaste? Si lo querés resolver en las próximas semanas, contame y te cuento cómo seguimos.';
 
     /**
      * Textos por defecto de los pasos de texto libre EN MODO «PRUEBA Y REUNIÓN». `nuevo_30m` es el quinto mensaje de la bienvenida (la página, a los
@@ -870,6 +871,32 @@ class LeadEmbudoSeguimientosService
     // ------------------------------------------------------------------------------------------
     // Cancelar
     // ------------------------------------------------------------------------------------------
+
+    /**
+     * Cancela TODOS los pasos pendientes del embudo del lead con el motivo `cambio_de_estado` (ronda 2 del modo «prueba y reunión»).
+     *
+     * Lo usa `LeadCalificadoService` cuando un lead pasa a calificado: ya lo va a contactar Lucas, así que los seguimientos automáticos no
+     * tienen que seguir saliendo. Hace falta además del cambio de estado normal porque un lead que ya estaba en `link_enviado` no cambia de
+     * estado al calificarse (no retrocede) y sus pasos del link seguirían pendientes.
+     *
+     * @param Lead $lead
+     *
+     * @return int Cuántos pasos se cancelaron.
+     */
+    public static function cancelar_pendientes_del_embudo(Lead $lead): int
+    {
+        $pendientes = LeadScheduledMessage::query()
+            ->where('lead_id', (int) $lead->id)
+            ->whereNotNull('paso_embudo')
+            ->where('status', LeadScheduledMessage::STATUS_PENDIENTE)
+            ->get();
+
+        foreach ($pendientes as $paso) {
+            self::cancelar($paso, LeadScheduledMessage::CANCELED_CAMBIO_DE_ESTADO);
+        }
+
+        return $pendientes->count();
+    }
 
     /**
      * Cancela los pasos pendientes del lead que se programaron para un estado distinto del dado.

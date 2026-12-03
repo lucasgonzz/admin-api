@@ -670,6 +670,16 @@ class PreciosVigentesSettings
         $lineas[] = '4. Explicale que el precio final de la implementación depende de lo que necesite su negocio (modificaciones, adaptaciones), para poder garantizarle'
             . ' que la plataforma de ComercioCity le va a solucionar todos sus problemas de gestión.';
         $lineas[] = '5. Si insiste en el desglose, dale el monto de cada implementación: ' . implode('; ', $partes) . '. Nunca inventes descuentos ni combos.';
+        /* Ronda 2 (3/12/2026): con el modo «prueba y reunión» Martín no pasa ningún link; el siguiente paso es la calificación de los tres puntos y,
+           si los cumple, el sistema le avisa que lo contactamos (lo contacta Lucas). */
+        if (\App\Services\LeadPruebaYReunionService::activo()) {
+            $lineas[] = '6. Cerrá con un siguiente paso concreto, sólo si el lead todavía no tiene una prueba creada: si cumple los tres puntos (al menos 1 empleado,'
+                . ' un problema concreto que resolver y ganas de resolverlo en 1 a 6 semanas), seguí el bloque PRUEBA Y REUNIÓN: el sistema le avisa que lo contactamos para'
+                . ' pasarle el acceso a la prueba gratis de ' . $dias_de_prueba . ' días. Si le falta algún dato, preguntalo con naturalidad. No pases ningún enlace de prueba.';
+
+            return $lineas;
+        }
+
         $lineas[] = '6. Cerrá con un siguiente paso concreto, sólo si el lead todavía no tiene una prueba creada: si es del rubro (distribuidora, ferretería, supermercado)'
             . ' invitalo a la prueba gratis de ' . $dias_de_prueba . ' días con su propio negocio, sin tarjeta, y pasale el link de la prueba textual si lo tenés en tu contexto.'
             . ' Si más abajo hay un bloque de la prueba y la reunión o del flujo de entrada, ese bloque manda sobre este paso.';

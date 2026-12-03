@@ -1687,6 +1687,7 @@ class LeadFlujoEntradaService
         /* Ronda 8 (Seba #2548): el lead mandó una planilla y todavía no tiene su prueba: el mensaje tiene que llevar el link (el mismo
            que usa el flujo, no uno escrito acá). */
         if (strpos($mensaje, LeadOfertaDePruebaService::link()) === false
+            && ! LeadPruebaYReunionService::activo() /* ronda 2: con el modo prendido Martín no pasa el link */
             && ! LeadOfertaDePruebaService::tiene_prueba($lead)
             && self::es_lead_de_venta($lead)
             && ! self::ya_se_le_paso_el_link($lead)
