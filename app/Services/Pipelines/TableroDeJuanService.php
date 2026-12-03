@@ -215,7 +215,7 @@ class TableroDeJuanService
 
     /**
      * El lead quedó calificado (ronda 2): su tarjeta entra a «Calificados» (clave `interesados`) con la nota tal cual, sin el «Entró solo:». Si ya
-     * tiene una tarjeta abierta en CUALQUIER columna no se la mueve (Lucas la está trabajando): se le suma la nota.
+     * tiene una tarjeta abierta en CUALQUIER columna no se la mueve (Lucas la está trabajando): se le suma la nota y pasa a Lucas de responsable.
      *
      * @param Lead   $lead
      * @param string $nota Qué contó el lead (empleados, problema, plazo) o el motivo del pase.
@@ -233,7 +233,13 @@ class TableroDeJuanService
         if ($abierta !== null) {
             $this->oportunidades->agregar_nota($abierta, $nota, null, null, null);
 
-            return $abierta;
+            /* Al calificar, la tarjeta que ya existía pasa a Lucas (era de Juan); la columna no se mueve. */
+            $responsable = $this->responsable();
+            if ($responsable !== null && (int) $abierta->owner_admin_id !== $responsable) {
+                $this->oportunidades->actualizar($abierta, ['owner_admin_id' => $responsable], null);
+            }
+
+            return $abierta->fresh();
         }
 
         return $this->alta_en($lead, self::ETAPA_INTERESADOS, $nota);

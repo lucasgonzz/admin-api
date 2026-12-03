@@ -146,6 +146,11 @@ class LeadEmbudoSeguimientosService
      */
     public static function pasos_del_estado(string $estado): array
     {
+        /* Ronda 2: con el modo prendido Martín no pasa el link, así que no hay seguimientos del link (su texto trae el link). */
+        if ($estado === 'link_enviado' && LeadPruebaYReunionService::activo()) {
+            return [];
+        }
+
         if ($estado === 'nuevo' && LeadPruebaYReunionService::activo()) {
             return [
                 ['paso' => 'nuevo_30m', 'minutos' => 30, 'modo' => self::TEXTO],
@@ -227,6 +232,13 @@ class LeadEmbudoSeguimientosService
             foreach ($pendientes_por_compromiso as $paso_pendiente) {
                 self::cancelar($paso_pendiente, LeadScheduledMessage::CANCELED_COMPROMISO_VIGENTE);
             }
+
+            return;
+        }
+
+        /* Ronda 2: un lead en `link_enviado` no recibe los pasos del link con el modo prendido, y los que había pendientes de antes se cancelan. */
+        if ((string) $lead->status === 'link_enviado' && LeadPruebaYReunionService::activo()) {
+            self::cancelar_pendientes_del_embudo($lead);
 
             return;
         }

@@ -114,6 +114,11 @@ class LeadCalificadoService
         $en_el_guardado = isset($parsed['guardar_calificacion']['empleados']) ? self::leer_empleados($parsed['guardar_calificacion']['empleados']) : null;
         $en_el_objeto   = isset($objeto['empleados']) ? self::leer_empleados($objeto['empleados']) : null;
         $empleados      = $en_el_guardado !== null ? $en_el_guardado : $en_el_objeto;
+        /* Un lead ya calificado (`calificado_at` sellado) no tiene que repetir lo que ya contó: lo que el paquete no trae sale de la ficha. */
+        $ya_calificado = ! empty($ficha['calificado_at']);
+        if ($empleados === null && $ya_calificado && isset($ficha['empleados'])) {
+            $empleados = self::leer_empleados($ficha['empleados']);
+        }
         if ($empleados === null && $lead->cantidad_empleados !== null) {
             $empleados = (int) $lead->cantidad_empleados;
         }
@@ -128,6 +133,14 @@ class LeadCalificadoService
         $plazo_semanas = null;
         if (isset($objeto['plazo_semanas']) && is_numeric($objeto['plazo_semanas']) && (float) $objeto['plazo_semanas'] >= 0) {
             $plazo_semanas = (int) round((float) $objeto['plazo_semanas']);
+        }
+
+        $plazo = isset($objeto['plazo']) && is_scalar($objeto['plazo']) ? trim((string) $objeto['plazo']) : '';
+        if ($plazo_semanas === null && $ya_calificado && isset($ficha['plazo_semanas']) && is_numeric($ficha['plazo_semanas'])) {
+            $plazo_semanas = (int) $ficha['plazo_semanas'];
+            if ($plazo === '' && isset($ficha['plazo']) && is_scalar($ficha['plazo'])) {
+                $plazo = trim((string) $ficha['plazo']);
+            }
         }
 
         $faltan = [];
@@ -148,7 +161,7 @@ class LeadCalificadoService
                 'empleados'            => $empleados,
                 'empleados_del_objeto' => $en_el_guardado === null && $en_el_objeto !== null,
                 'problema'             => $problema,
-                'plazo'                => isset($objeto['plazo']) && is_scalar($objeto['plazo']) ? trim((string) $objeto['plazo']) : '',
+                'plazo'                => $plazo,
                 'plazo_semanas'        => $plazo_semanas,
                 'pidio_demo'           => ! empty($objeto['pidio_demo']),
             ],
@@ -174,17 +187,22 @@ class LeadCalificadoService
         $trae_el_objeto = isset($parsed['calificado']) && is_array($parsed['calificado']);
         $actual        = (string) $lead->status;
 
+        $ficha_previa = is_array($lead->ficha_vendedor) ? $lead->ficha_vendedor : [];
+        $ya_calificado = ! empty($ficha_previa['calificado_at']);
+
+        /* La única promesa de contacto es el aviso que agrega el sistema al calificado: a quien no está calificado (ni lo estaba) se le saca la que
+           escriba Martín, venga o no el objeto `calificado` en el paquete. Un lead calificado a mano, o que ya tiene su prueba (lo trabaja Lucas), conserva
+           lo que dijo. */
+        $lo_trabaja_lucas = $ya_calificado || $actual === 'calificado' || LeadOfertaDePruebaService::tiene_prueba($lead);
+
         if (! $trae_el_objeto && $sugerido !== 'calificado') {
-            return $parsed;
+            return ($derivado || $lo_trabaja_lucas) ? $parsed : self::sin_promesa_de_contacto($parsed);
         }
 
         /* El agente repite `calificado` como estado base de un lead que ya lo es: no hay nada que validar ni que sacar. */
         if (! $trae_el_objeto && $actual === 'calificado') {
             return $parsed;
         }
-
-        $ficha_previa = is_array($lead->ficha_vendedor) ? $lead->ficha_vendedor : [];
-        $ya_calificado = ! empty($ficha_previa['calificado_at']);
 
         /* Un paquete derivado a una persona no crea tarjeta ni ficha ni aviso (mismo criterio que la reunión de la ronda 1). */
         if ($derivado) {
@@ -204,7 +222,7 @@ class LeadCalificadoService
             if ($sugerido === 'calificado') {
                 $parsed['estado_sugerido'] = $actual;
             }
-            if (! $ya_calificado) {
+            if (! $lo_trabaja_lucas) {
                 $parsed = self::sin_promesa_de_contacto($parsed);
             }
 
@@ -371,7 +389,7 @@ class LeadCalificadoService
 
         $limpio = self::sacar_oraciones($mensaje, function (string $oracion): bool {
             /* Normalizada: minúsculas, sin tildes ni signos («Te vamos a contactar…» → «te vamos a contactar»). */
-            return preg_match('/\bte (vamos a contactar|contactamos|contacta)\b/', LeadOrigenService::normalizar($oracion)) === 1;
+            return preg_match('/\b(te (vamos a|va a) (contactar|escribir|llamar|pasar)|te (contactamos|contacta|contactara|escribimos|llamamos)|lucas te (contacta|contactara|escribe|escribira|llama|llamara|va a)|te (escribe|llama|contacta) lucas)\b/', LeadOrigenService::normalizar($oracion)) === 1;
         });
 
         if ($limpio !== $mensaje) {
