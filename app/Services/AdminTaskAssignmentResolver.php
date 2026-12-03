@@ -93,6 +93,28 @@ class AdminTaskAssignmentResolver
     }
 
     /**
+     * Ids de los admins que reciben las tareas de la reunión con Lucas (misión embudo-prueba-y-reunion-lucas): coordinar o preparar
+     * la videollamada con un lead al que le gustó la prueba.
+     *
+     * Orden: el admin de `lead_reunion_admin_id` (Lucas, el dueño); si falta o no existe, el de `implementation_assigned_admin_id`; si
+     * falta, los setters ({@see for_lead_task()}), igual que el resto de las tareas de leads.
+     *
+     * @return array<int> Ids de admins; vacío si no hay ninguno (la tarea queda sin asignar: la puede tomar cualquiera).
+     */
+    public static function for_reunion_task(): array
+    {
+        foreach (['lead_reunion_admin_id', 'implementation_assigned_admin_id'] as $clave) {
+            $admin_id = (int) \App\Models\AdminSetting::get($clave, 0);
+
+            if ($admin_id > 0 && Admin::query()->whereKey($admin_id)->exists()) {
+                return [$admin_id];
+            }
+        }
+
+        return self::for_lead_task();
+    }
+
+    /**
      * El admin que hace de «Juan» (el vendedor): primero los del perfil «Sólo Leads»; si no hay, un vendedor que NO sea closer; si no hay,
      * el closer. Es el orden que evita que el closer, marcado también como vendedor por `ventas:migrar-licencias` y más viejo que Juan,
      * le gane (misión embudo-juan-pipeline, E3 ronda 2).
