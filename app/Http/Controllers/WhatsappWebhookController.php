@@ -1537,6 +1537,14 @@ class WhatsappWebhookController extends Controller
             return;
         }
 
+        /* El EMPLEADO de un negocio (misión asistente-empleados, 3/12/2026). Va DESPUÉS del dueño y ANTES de
+           la demo del lead y del texto "ajeno". Sólo por el número del asistente: por el institucional el
+           empleado sigue yendo a soporte. Si es ambiguo, apagado o ninguno, sigue de largo al camino de
+           siempre; el sin vínculo recibe su propio texto y termina acá. */
+        if ($this->handle_empleado_del_asistente($parsed, $desde, $config)) {
+            return;
+        }
+
         /* El lead dentro de su turno de demo (o el que escribe antes/después). Va DESPUÉS del dueño y ANTES
            del texto "ajeno": un dueño que además es lead sigue por su camino de siempre, y a un lead sin
            turno se le dice qué pasa en vez de la frase de los dueños. */
@@ -1584,6 +1592,95 @@ class WhatsappWebhookController extends Controller
                 $texto,
                 'Remitente ajeno al numero del asistente'
             );
+    }
+
+    /**
+     * Qué se hace con un mensaje del número del asistente cuando el remitente es un EMPLEADO de un negocio.
+     *
+     * Misión asistente-empleados (3/12/2026). La identificación la resuelve
+     * `AsistenteWhatsappService::empleado_por_telefono_exacto()` (estricta, sin adivinar el negocio):
+     *
+     *   - **listo**: el mensaje entra al asistente con su hilo propio (`recibir()` con el empleado) y el job
+     *     lo manda por la ruta de empleados del sistema del cliente.
+     *   - **sin vínculo** (cargado a mano en el admin, sin usuario de empresa): no se atiende; recibe
+     *     `TEXTO_EMPLEADO_SIN_VINCULO` una vez cada seis horas por teléfono.
+     *   - **ambiguo** (el teléfono es de empleados de dos negocios): no se atiende y queda logueado como
+     *     `asistente-empleado-ambiguo`; sigue el camino del texto ajeno.
+     *   - **apagado** o **ninguno**: devuelve false y todo sigue exactamente como antes.
+     *
+     * @param array<string, mixed> $parsed Mensaje entrante ya parseado.
+     * @param string               $desde  Teléfono del remitente TAL CUAL llegó en el payload.
+     * @param WhatsappConfig       $config Número del asistente por el que entró.
+     *
+     * @return bool True si el mensaje quedó tramitado acá.
+     */
+    private function handle_empleado_del_asistente(array $parsed, string $desde, WhatsappConfig $config): bool
+    {
+        $asistente = app(AsistenteWhatsappService::class);
+        $resultado = $asistente->empleado_por_telefono_exacto($desde);
+
+        if ($resultado['estado'] === AsistenteWhatsappService::EMPLEADO_AMBIGUO) {
+            Log::channel('daily')->info('WhatsApp webhook: el teléfono es de empleados de más de un negocio; no se atiende.', [
+                'from'  => $parsed['from'],
+                'type'  => $parsed['type'],
+                'route' => 'asistente-empleado-ambiguo',
+            ]);
+
+            return false;
+        }
+
+        /** @var ClientEmployee|null $empleado */
+        $empleado = $resultado['empleado'];
+
+        if ($empleado === null) {
+            return false;
+        }
+
+        if ($resultado['estado'] === AsistenteWhatsappService::EMPLEADO_LISTO) {
+            $asistente->recibir($parsed, $empleado->client, null, null, $empleado);
+            Log::channel('daily')->info('WhatsApp webhook: mensaje del empleado enrutado al asistente del cliente.', [
+                'from'               => $parsed['from'],
+                'type'               => $parsed['type'],
+                'route'              => 'asistente-empleado',
+                'client_id'          => $empleado->client_id,
+                'client_employee_id' => $empleado->id,
+                'cito'               => ! empty($parsed['reply_to_message_id']),
+            ]);
+
+            return true;
+        }
+
+        if ($resultado['estado'] !== AsistenteWhatsappService::EMPLEADO_SIN_VINCULO) {
+            return false;
+        }
+
+        Log::channel('daily')->info('WhatsApp webhook: empleado sin vínculo con un usuario del sistema escribe al asistente.', [
+            'from'               => $parsed['from'],
+            'route'              => 'asistente-empleado-sin-vinculo',
+            'client_id'          => $empleado->client_id,
+            'client_employee_id' => $empleado->id,
+        ]);
+
+        /* Mismas dos guardas que el texto ajeno: sólo remitentes argentinos (el envío normaliza como
+           argentino) y una respuesta cada seis horas por teléfono (este mensaje no se guarda en ninguna
+           tabla, y un autorespondedor del otro lado armaría un bucle). */
+        if (strpos(ltrim((string) preg_replace('/\D+/', '', $desde), '0'), '54') !== 0) {
+            return true;
+        }
+
+        if (! Cache::add('whatsapp_texto_empleado_sin_vinculo_' . md5((string) preg_replace('/\D+/', '', $desde)), 1, now()->addHours(6))) {
+            return true;
+        }
+
+        app(WhatsappSendService::class)
+            ->para($config)
+            ->send_text(
+                $desde,
+                $asistente->texto_con_negocio(AsistenteWhatsappService::TEXTO_EMPLEADO_SIN_VINCULO, $empleado->client),
+                'Empleado sin vinculo escribe al asistente'
+            );
+
+        return true;
     }
 
     /**

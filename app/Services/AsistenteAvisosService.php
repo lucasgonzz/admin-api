@@ -1058,7 +1058,9 @@ class AsistenteAvisosService
     }
 
     /**
-     * La última fila entrante del cliente en las últimas 24 hs, o null.
+     * La última fila entrante del DUEÑO del cliente en las últimas 24 hs, o null.
+     *
+     * Las filas de los empleados no cuentan: ver el comentario del filtro.
      *
      * @param Client $client Cliente.
      *
@@ -1072,6 +1074,9 @@ class AsistenteAvisosService
             ->where('created_at', '>=', now()->subHours(self::HORAS_DE_ACTIVIDAD))
             ->whereNotNull('telefono')
             ->where('telefono', '!=', '')
+            /* 🔴 Sólo filas del DUEÑO (misión asistente-empleados, 3/12/2026): un aviso que no sabe de qué
+             * conversación viene es del negocio, y nunca le tiene que caer a un empleado que escribió último. */
+            ->whereNull('client_employee_id')
             ->orderBy('id', 'desc')
             ->first();
     }

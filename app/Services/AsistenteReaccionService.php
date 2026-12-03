@@ -29,6 +29,7 @@ class AsistenteReaccionService
      *
      * Una reacción es "del asistente" cuando el `wamid` reaccionado es de una fila SALIENTE de un
      * dueño real (`client_id` > 0, sin instancia de demo) y el teléfono que reacciona es el de esa fila.
+     * Las filas de un empleado se ignoran (misión asistente-empleados, 3/12/2026).
      *
      * @param array<string, mixed> $reaction_data Salida de `LeadWhatsappReactionService::extract_reaction()`
      *                                            (usa `target_whatsapp_message_id` y `from`).
@@ -55,6 +56,12 @@ class AsistenteReaccionService
         foreach ($candidatas as $fila) {
             // Hilo de demo de un lead: nunca se reenvía.
             if ($fila->es_de_demo()) {
+                continue;
+            }
+
+            // Las reacciones de los empleados quedan fuera de alcance (misión asistente-empleados): no valoran
+            // nada en nombre del dueño.
+            if ($fila->es_de_empleado()) {
                 continue;
             }
 
