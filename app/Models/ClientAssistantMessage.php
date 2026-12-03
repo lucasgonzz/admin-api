@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Model;
  * para el porqué de cada columna.
  *
  * @property int         $client_id                    Cliente dueño del hilo (0 en el hilo de un lead durante su demo).
+ * @property int|null    $client_employee_id           Empleado (`client_employees.id`) dueño del hilo; null = hilo del dueño del cliente.
  * @property int|null    $demo_id                      Instancia de demo a la que se le habla; null = hilo de un dueño.
  * @property int|null    $lead_id                      Lead que escribió durante su turno; null = hilo de un dueño.
  * @property string      $telefono                     E.164 normalizado del dueño.
@@ -76,6 +77,7 @@ class ClientAssistantMessage extends Model
      */
     protected $casts = [
         'client_id'          => 'integer',
+        'client_employee_id' => 'integer',
         'demo_id'            => 'integer',
         'lead_id'            => 'integer',
         'ai_conversation_id' => 'integer',
@@ -105,6 +107,30 @@ class ClientAssistantMessage extends Model
     public function es_de_demo(): bool
     {
         return $this->demo_id !== null && (int) $this->demo_id > 0;
+    }
+
+    /**
+     * Si esta fila es del hilo de un empleado del cliente y no del de su dueño.
+     *
+     * Las filas del dueño dejan `client_employee_id` en null; sólo las de un empleado lo llevan, y con eso
+     * el job sabe que la ida va por la ruta de empleados (con su `empresa_user_id`) y que el hilo, la cita
+     * y los avisos de ese empleado no se mezclan con los del dueño.
+     *
+     * @return bool
+     */
+    public function es_de_empleado(): bool
+    {
+        return $this->client_employee_id !== null && (int) $this->client_employee_id > 0;
+    }
+
+    /**
+     * Empleado dueño del hilo (sólo las filas de un empleado lo tienen).
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\BelongsTo
+     */
+    public function client_employee()
+    {
+        return $this->belongsTo(ClientEmployee::class, 'client_employee_id');
     }
 
     /**
@@ -164,24 +190,36 @@ class ClientAssistantMessage extends Model
      * conversación la decide el `empresa-api` con su corte por tiempo, que es el reparto que fija
      * el plan.
      *
-     * @param int         $client_id   Cliente dueño del hilo.
-     * @param string|null $reply_to_id wamid citado por el dueño, si el payload lo trajo.
+     * 🔴 **Cada persona tiene su hilo** (misión asistente-empleados, 3/12/2026): con `$client_employee_id`
+     * sólo se miran las filas de ese empleado; sin él (null), sólo las del dueño. Así quien cita una
+     * respuesta de otra persona no se engancha a su conversación.
+     *
+     * @param int         $client_id          Cliente dueño del hilo.
+     * @param string|null $reply_to_id        wamid citado por quien escribe, si el payload lo trajo.
+     * @param int|null    $client_employee_id Empleado que escribe; null = el dueño del cliente.
      *
      * @return int|null ID de la conversación del `empresa-api`, o null si no se pudo resolver.
      */
-    public static function conversacion_por_cita(int $client_id, ?string $reply_to_id): ?int
+    public static function conversacion_por_cita(int $client_id, ?string $reply_to_id, ?int $client_employee_id = null): ?int
     {
         $reply_to_id = trim((string) $reply_to_id);
         if ($reply_to_id === '') {
             return null;
         }
 
-        $fila = self::query()
+        $consulta = self::query()
             ->where('client_id', $client_id)
             ->where('whatsapp_message_id', $reply_to_id)
-            ->whereNotNull('ai_conversation_id')
-            ->orderBy('id', 'desc')
-            ->first();
+            ->whereNotNull('ai_conversation_id');
+
+        /* El hilo de un empleado es suyo; el del dueño, el que no tiene empleado. */
+        if ($client_employee_id !== null) {
+            $consulta->where('client_employee_id', $client_employee_id);
+        } else {
+            $consulta->whereNull('client_employee_id');
+        }
+
+        $fila = $consulta->orderBy('id', 'desc')->first();
 
         if ($fila === null) {
             return null;

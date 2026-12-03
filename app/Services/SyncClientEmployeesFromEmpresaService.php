@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Helpers\WhatsappNormalizer;
 use App\Models\Client;
 use App\Models\ClientEmployee;
 use Illuminate\Support\Facades\Http;
@@ -21,6 +22,12 @@ class SyncClientEmployeesFromEmpresaService
     const EMPLOYEES_PATH = 'api/admin-sync/employees';
 
     /**
+     * Error del sync automático cuando el sistema del cliente no confirma que filtra por dueño.
+     */
+    const ERROR_SIN_MARCA = 'El sistema del cliente no confirmó que filtra los empleados por dueño '
+        . '(filtrado_por_dueno); no se sincroniza.';
+
+    /**
      * @var ClientEmpresaApiUrlResolver
      */
     protected $api_url_resolver;
@@ -36,11 +43,19 @@ class SyncClientEmployeesFromEmpresaService
     /**
      * Sincroniza empleados del cliente desde su empresa-api.
      *
-     * @param Client $client Cliente admin con api_key y URL de empresa-api configuradas.
+     * 🔴 `$exigir_filtrado_por_dueno` (misión asistente-empleados, 3/12/2026) es lo que hace seguro al sync
+     * AUTOMÁTICO (`asistente:sincronizar-empleados`). Un `empresa-api` viejo sobre una base compartida
+     * devuelve los empleados de TODOS los comercios: aplicarlos contaminaría `client_employees` (que
+     * también usa soporte) y le abriría el asistente de un negocio a empleados de otro. Con `true`, si la
+     * respuesta no trae `filtrado_por_dueno === true` (estricto) NO se escribe nada y se devuelve un error
+     * con `sin_marca = true`. El botón manual de la ficha no lo manda, y se comporta como siempre.
      *
-     * @return array{created: int, updated: int, employees: \Illuminate\Support\Collection, error: string|null}
+     * @param Client $client                    Cliente admin con api_key y URL de empresa-api configuradas.
+     * @param bool   $exigir_filtrado_por_dueno Con true, sólo aplica lo que viene con la marca de filtrado.
+     *
+     * @return array{created: int, updated: int, employees: \Illuminate\Support\Collection, error: string|null, sin_marca: bool}
      */
-    public function sync(Client $client): array
+    public function sync(Client $client, bool $exigir_filtrado_por_dueno = false): array
     {
         /** URL GET de empleados en el empresa-api del cliente. */
         $sync_url = $this->api_url_resolver->admin_sync_url($client, self::EMPLOYEES_PATH);
@@ -81,6 +96,17 @@ class SyncClientEmployeesFromEmpresaService
                 );
             }
 
+            /* 🔴 Sin la marca de filtrado, el sync automático no escribe nada: la lista puede ser de otros negocios. */
+            if ($exigir_filtrado_por_dueno && $response->json('filtrado_por_dueno') !== true) {
+                Log::warning('SyncClientEmployeesFromEmpresaService: el cliente #' . $client->id
+                    . ' no confirmó filtrado_por_dueno; no se sincronizan sus empleados.');
+
+                $resultado              = $this->error_result(self::ERROR_SIN_MARCA);
+                $resultado['sin_marca'] = true;
+
+                return $resultado;
+            }
+
             /** Lista remota de empleados { id, name, phone }. */
             $remote_employees = $response->json('models', []);
             if (! is_array($remote_employees)) {
@@ -90,6 +116,11 @@ class SyncClientEmployeesFromEmpresaService
             /** Contadores para el resumen de la operación. */
             $created_count = 0;
             $updated_count = 0;
+
+            /* 🔴 Teléfonos de dueños: un usuario de empresa con el teléfono de un dueño NO se vuelve contacto
+             * (misión asistente-empleados, ronda 2). Un `ClientEmployee` con ese teléfono hace que el dueño
+             * deje de reconocerse como dueño y que soporte lo tome por empleado. Se saltea y se loguea. */
+            $telefonos_de_duenos = $this->telefonos_de_duenos($client);
 
             foreach ($remote_employees as $remote_row) {
                 if (! is_array($remote_row)) {
@@ -107,6 +138,13 @@ class SyncClientEmployeesFromEmpresaService
                 $phone = trim((string) ($remote_row['phone'] ?? ''));
 
                 if ($name === '') {
+                    continue;
+                }
+
+                if ($this->es_telefono_de_dueno($phone, $telefonos_de_duenos)) {
+                    Log::warning('SyncClientEmployeesFromEmpresaService: el usuario #' . $empresa_employee_id
+                        . ' del cliente #' . $client->id . ' tiene el teléfono de un dueño; no se sincroniza.');
+
                     continue;
                 }
 
@@ -141,6 +179,7 @@ class SyncClientEmployeesFromEmpresaService
                 'updated'    => $updated_count,
                 'employees'  => $employees,
                 'error'      => null,
+                'sin_marca'  => false,
             ];
         } catch (\Throwable $exception) {
             Log::warning('SyncClientEmployeesFromEmpresaService exception: ' . $exception->getMessage());
@@ -152,11 +191,61 @@ class SyncClientEmployeesFromEmpresaService
     }
 
     /**
+     * Teléfonos que pertenecen a dueños: el personal de cada cliente activo y el del propio cliente.
+     *
+     * @param Client $client Cliente que se sincroniza.
+     *
+     * @return array<int, string>
+     */
+    protected function telefonos_de_duenos(Client $client): array
+    {
+        /** Teléfonos acumulados, sin vacíos. */
+        $telefonos = [];
+
+        $clientes = Client::query()->where('is_active', true)->get();
+        $clientes->push($client);
+
+        foreach ($clientes as $otro) {
+            foreach ([(string) $otro->telefono_personal(), (string) $otro->phone] as $telefono) {
+                if (trim($telefono) !== '') {
+                    $telefonos[] = $telefono;
+                }
+            }
+        }
+
+        return $telefonos;
+    }
+
+    /**
+     * Si un teléfono coincide (estricto) con el de algún dueño.
+     *
+     * @param string             $phone     Teléfono del usuario de empresa.
+     * @param array<int, string> $duenos    Teléfonos de dueños.
+     *
+     * @return bool
+     */
+    protected function es_telefono_de_dueno(string $phone, array $duenos): bool
+    {
+        if (trim($phone) === '') {
+            return false;
+        }
+
+        foreach ($duenos as $telefono_del_dueno) {
+            if (WhatsappNormalizer::equals_estricto($phone, $telefono_del_dueno)
+                || WhatsappNormalizer::equals_estricto($telefono_del_dueno, $phone)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Arma resultado de error uniforme.
      *
      * @param string $message Mensaje para el operador.
      *
-     * @return array{created: int, updated: int, employees: \Illuminate\Support\Collection, error: string}
+     * @return array{created: int, updated: int, employees: \Illuminate\Support\Collection, error: string, sin_marca: bool}
      */
     protected function error_result(string $message): array
     {
@@ -165,6 +254,7 @@ class SyncClientEmployeesFromEmpresaService
             'updated'   => 0,
             'employees' => collect(),
             'error'     => $message,
+            'sin_marca' => false,
         ];
     }
 }

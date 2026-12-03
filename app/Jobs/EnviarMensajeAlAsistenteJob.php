@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Models\Client;
 use App\Models\ClientAssistantMessage;
+use App\Models\ClientEmployee;
 use App\Models\Demo;
 use App\Models\WhatsappConfig;
 use App\Services\AsistenteAvisosService;
@@ -75,6 +76,17 @@ class EnviarMensajeAlAsistenteJob implements ShouldQueue
      * Ruta del endpoint del asistente en el `empresa-api` del cliente.
      */
     const RUTA_MENSAJES = 'api/admin-sync/asistente/mensajes';
+
+    /**
+     * Ruta del endpoint del asistente para el turno de un EMPLEADO (misión asistente-empleados, 3/12/2026).
+     *
+     * 🔴 Es una ruta APARTE y no un campo opcional de `RUTA_MENSAJES` a propósito: un `empresa-api` viejo
+     * ignoraría el campo y correría el turno COMO EL DUEÑO, con todos sus permisos. Con una ruta nueva, el
+     * sistema viejo contesta 404 y el turno nunca corre. Por eso un 404 acá NO cae jamás a `RUTA_MENSAJES`:
+     * se le contesta al empleado que hace falta actualizar. El polling de la respuesta sí usa
+     * `RUTA_MENSAJES/{id}` (el mensaje se busca por negocio).
+     */
+    const RUTA_MENSAJES_EMPLEADO = 'api/admin-sync/asistente/empleados/mensajes';
 
     /**
      * Esperas entre una consulta y la siguiente, en segundos.
@@ -408,11 +420,17 @@ class EnviarMensajeAlAsistenteJob implements ShouldQueue
          * cedido el cierre a esta (su temporizador vio una más nueva y salió en silencio) quedaban
          * `esperando` para siempre con la URL guardada: ningún otro temporizador iba a volver por
          * ellas. */
-        if (! PruebaAsistenteService::puede_atender($client, (string) $fila->telefono)) {
+        /* 🔴 La fila de un empleado además exige la casilla de empleados del negocio (misión
+         * asistente-empleados): apagarla corta también lo que está en vuelo. */
+        $apagado_para_empleados = $fila->es_de_empleado() && ! (bool) $client->asistente_empleados_activo;
+
+        if ($apagado_para_empleados || ! PruebaAsistenteService::puede_atender($client, (string) $fila->telefono)) {
             $estaba_esperando = (string) $fila->estado === ClientAssistantMessage::ESTADO_ESPERANDO;
 
             $fila->estado = ClientAssistantMessage::ESTADO_ERROR;
-            $fila->error  = 'El canal del asistente se apagó para este cliente antes de mandar el mensaje.';
+            $fila->error  = $apagado_para_empleados
+                ? 'El asistente para empleados se apagó para este cliente antes de mandar el mensaje.'
+                : 'El canal del asistente se apagó para este cliente antes de mandar el mensaje.';
             $this->soltar_media_en_espera($fila);
             $fila->save();
 
@@ -621,7 +639,29 @@ class EnviarMensajeAlAsistenteJob implements ShouldQueue
             return;
         }
 
-        $url = $urls->admin_sync_url($client, self::RUTA_MENSAJES);
+        /* 🔴 El empleado va por SU ruta y con el id de su usuario en empresa. Si el contacto ya no existe, o
+         * perdió el vínculo, no hay a quién atribuirle el turno: nunca se manda por la ruta del dueño. */
+        $es_de_empleado     = $fila->es_de_empleado();
+        $empresa_user_id    = 0;
+
+        if ($es_de_empleado) {
+            $contacto        = ClientEmployee::find((int) $fila->client_employee_id);
+            $empresa_user_id = $contacto !== null ? (int) $contacto->empresa_employee_id : 0;
+
+            if ($empresa_user_id <= 0) {
+                $this->cerrar_empleado_no_habilitado(
+                    $asistente,
+                    $fila,
+                    $client,
+                    $sender,
+                    'El empleado ya no está vinculado a un usuario del sistema del cliente (sin empresa_employee_id).'
+                );
+
+                return;
+            }
+        }
+
+        $url = $urls->admin_sync_url($client, $es_de_empleado ? self::RUTA_MENSAJES_EMPLEADO : self::RUTA_MENSAJES);
         if ($url === '') {
             $this->cerrar_con_error(
                 $asistente,
@@ -643,6 +683,11 @@ class EnviarMensajeAlAsistenteJob implements ShouldQueue
             'tipo'                => $this->tipo_del_contrato((string) $fila->tipo),
             'whatsapp_message_id' => (string) $fila->whatsapp_message_id,
         ];
+
+        /* Quién habla: sólo el turno de un empleado lleva `empresa_user_id`; la ida del dueño no cambia. */
+        if ($es_de_empleado) {
+            $cuerpo['empresa_user_id'] = $empresa_user_id;
+        }
 
         /* Solo viaja si la dedujo de una CITA. Sin este campo, la conversación la elige el
          * `empresa-api` con su corte por tiempo, que es el reparto que fija el plan: el admin sabe
@@ -782,7 +827,26 @@ class EnviarMensajeAlAsistenteJob implements ShouldQueue
 
         /* 404: el cliente todavía no tiene la ruta. NO es un error y NO se reintenta. */
         if ($status === 404) {
-            $this->degradar_sin_endpoint($asistente, $fila, $client, $sender);
+            if ($es_de_empleado) {
+                $this->degradar_empleado_sin_actualizacion($asistente, $fila, $client, $sender);
+            } else {
+                $this->degradar_sin_endpoint($asistente, $fila, $client, $sender);
+            }
+
+            return;
+        }
+
+        /* 422 `empleado_invalido`: empresa dice que ese usuario ya no es un empleado de este dueño (lo
+         * borraron). La autoridad es siempre empresa: se le contesta al empleado, sin avisar a los admins.
+         * Cualquier otro 422 sigue siendo un desacuerdo de contrato, más abajo. */
+        if ($status === 422 && $es_de_empleado && $respuesta->json('code') === 'empleado_invalido') {
+            $this->cerrar_empleado_no_habilitado(
+                $asistente,
+                $fila,
+                $client,
+                $sender,
+                'El sistema del cliente respondió 422 empleado_invalido: el usuario ya no es un empleado habilitado.'
+            );
 
             return;
         }
@@ -1872,6 +1936,137 @@ class EnviarMensajeAlAsistenteJob implements ShouldQueue
             'assistant_message_id' => $fila->id,
             'client_id'            => $client->id,
         ]);
+    }
+
+    /**
+     * El sistema del cliente todavía no tiene la ruta de empleados (404): se lo dice al empleado.
+     *
+     * Misión asistente-empleados (3/12/2026). La fila queda `degradado` y el empleado recibe
+     * `TEXTO_EMPLEADO_SIN_ACTUALIZACION`. 🔴 El mensaje NUNCA se reintenta por la ruta del dueño: lo
+     * atendería con los permisos del dueño. A los admins se les avisa como mucho una vez por cliente y por
+     * día (`avisar_cliente_sin_soporte_de_empleados()`, con su propia clave de caché).
+     *
+     * @param AsistenteWhatsappService $asistente
+     * @param ClientAssistantMessage   $fila      Mensaje del empleado.
+     * @param Client                   $client
+     * @param WhatsappSendService      $sender
+     *
+     * @return void
+     */
+    private function degradar_empleado_sin_actualizacion(
+        AsistenteWhatsappService $asistente,
+        ClientAssistantMessage $fila,
+        Client $client,
+        WhatsappSendService $sender
+    ): void {
+        $fila->estado = ClientAssistantMessage::ESTADO_DEGRADADO;
+        $fila->error  = 'El empresa-api de este cliente no tiene la ruta ' . self::RUTA_MENSAJES_EMPLEADO . ' (404).';
+        $fila->save();
+
+        $this->contestar_texto_fijo_al_empleado(
+            $asistente,
+            $fila,
+            $client,
+            $sender,
+            AsistenteWhatsappService::TEXTO_EMPLEADO_SIN_ACTUALIZACION,
+            ClientAssistantMessage::ESTADO_DEGRADADO,
+            'Asistente por WhatsApp, empleado sin ruta de empleados - cliente #' . $client->id
+        );
+
+        $asistente->avisar_cliente_sin_soporte_de_empleados($client);
+
+        Log::channel('daily')->warning('AsistenteWhatsapp: el sistema del cliente no tiene la ruta de empleados.', [
+            'assistant_message_id' => $fila->id,
+            'client_id'            => $client->id,
+            'client_employee_id'   => $fila->client_employee_id,
+        ]);
+    }
+
+    /**
+     * El empleado ya no está habilitado en el sistema del cliente: se lo dice, sin avisar a los admins.
+     *
+     * Misión asistente-empleados (3/12/2026). Pasa con un 422 `empleado_invalido` (lo borraron en
+     * empresa, o ya no es de ese dueño) o cuando el contacto perdió su vínculo. La fila queda `error` y el
+     * empleado recibe `TEXTO_EMPLEADO_NO_HABILITADO`: es una situación esperable, no una falla del canal.
+     *
+     * @param AsistenteWhatsappService $asistente
+     * @param ClientAssistantMessage   $fila      Mensaje del empleado.
+     * @param Client                   $client
+     * @param WhatsappSendService      $sender
+     * @param string                   $detalle   Qué pasó, para la columna `error`.
+     *
+     * @return void
+     */
+    private function cerrar_empleado_no_habilitado(
+        AsistenteWhatsappService $asistente,
+        ClientAssistantMessage $fila,
+        Client $client,
+        WhatsappSendService $sender,
+        string $detalle
+    ): void {
+        $fila->estado = ClientAssistantMessage::ESTADO_ERROR;
+        $fila->error  = mb_strimwidth($detalle, 0, 1000, '…');
+        $fila->save();
+
+        $this->contestar_texto_fijo_al_empleado(
+            $asistente,
+            $fila,
+            $client,
+            $sender,
+            AsistenteWhatsappService::TEXTO_EMPLEADO_NO_HABILITADO,
+            ClientAssistantMessage::ESTADO_ERROR,
+            'Asistente por WhatsApp, empleado no habilitado - cliente #' . $client->id
+        );
+
+        Log::channel('daily')->warning('AsistenteWhatsapp: el empleado no está habilitado en el sistema del cliente.', [
+            'assistant_message_id' => $fila->id,
+            'client_id'            => $client->id,
+            'client_employee_id'   => $fila->client_employee_id,
+            'detalle'              => $detalle,
+        ]);
+    }
+
+    /**
+     * Manda un texto fijo (con el nombre del negocio) al empleado y deja la fila saliente.
+     *
+     * Sale por el número por el que entró el mensaje, igual que cualquier respuesta del canal.
+     *
+     * @param AsistenteWhatsappService $asistente
+     * @param ClientAssistantMessage   $fila            Mensaje del empleado al que se responde.
+     * @param Client                   $client
+     * @param WhatsappSendService      $sender
+     * @param string                   $texto           Constante con el marcador `{negocio}`.
+     * @param string                   $estado_saliente Estado de la fila saliente.
+     * @param string                   $contexto        Descripción del envío para el log del sender.
+     *
+     * @return void
+     */
+    private function contestar_texto_fijo_al_empleado(
+        AsistenteWhatsappService $asistente,
+        ClientAssistantMessage $fila,
+        Client $client,
+        WhatsappSendService $sender,
+        string $texto,
+        string $estado_saliente,
+        string $contexto
+    ): void {
+        if (! $this->preparar_salida_por_el_canal_de_entrada($sender, $fila)) {
+            return;
+        }
+
+        $texto_final = $asistente->texto_con_negocio($texto, $client);
+
+        $this->respetar_la_separacion_del_indicador($sender, $fila);
+        $whatsapp_message_id = $sender->send_text((string) $fila->telefono, $texto_final, $contexto);
+
+        $asistente->registrar_saliente(
+            $fila,
+            $texto_final,
+            $whatsapp_message_id,
+            $estado_saliente,
+            null,
+            $sender->phone_number_id_de_destino()
+        );
     }
 
     /**

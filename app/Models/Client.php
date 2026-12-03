@@ -80,6 +80,9 @@ class Client extends Model
         // Casteado a bool y no leído crudo porque el ruteo del webhook decide con un `if` sobre
         // esta columna, y un "0" string es verdadero en PHP.
         'asistente_whatsapp_activo' => 'boolean',
+        /* Casilla «Sus empleados también hablan con el asistente» (misión asistente-empleados, 3/12/2026):
+         * booleana por el mismo motivo (un "0" string es verdadero en PHP). Nace encendida: sirve para apagar. */
+        'asistente_empleados_activo' => 'boolean',
         /* Candado de sesión por pestaña (misión candado-sesion-por-pestana, 19/9/2026): booleana
          * por el mismo motivo que is_active/asistente_whatsapp_activo (un "0" string es verdadero
          * en PHP). `pestanas_synced_at` NO lleva cast a propósito, igual que `schedule_synced_at`:
