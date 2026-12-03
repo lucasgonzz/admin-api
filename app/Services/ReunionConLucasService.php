@@ -71,6 +71,9 @@ class ReunionConLucasService
     /** Frase fija con la que termina el mensaje cuando la reunión queda por confirmar (respaldo). */
     public const FRASE_A_CONFIRMAR = 'Lucas te escribe para confirmarte el horario.';
 
+    /** Frase con la que termina el mensaje cuando el evento quedó creado pero Google no devolvió el link de Meet. */
+    public const FRASE_LINK_PENDIENTE = 'Lucas te manda el link de la videollamada.';
+
     /** Zona horaria de los horarios. */
     private const ZONA = 'America/Argentina/Buenos_Aires';
 
@@ -465,9 +468,13 @@ class ReunionConLucasService
             ->first();
         if ($existente !== null) {
             $meet = self::meet_de_la_tarea($existente);
+            if ($meet !== '') {
+                return self::con_el_link_de_meet($parsed, $meet);
+            }
 
-            return $meet !== ''
-                ? self::con_el_link_de_meet($parsed, $meet)
+            /* Agendada pero sin link de Meet (Google creó el evento sin videollamada): el mensaje no dice «a confirmar», dice que Lucas manda el link. */
+            return strpos((string) $existente->content, 'Videollamada agendada') === 0
+                ? self::con_la_frase_del_link_pendiente($parsed)
                 : self::con_la_frase_a_confirmar($parsed);
         }
 
@@ -479,12 +486,15 @@ class ReunionConLucasService
             $evento = self::crear_el_evento($conexion, $lead, $inicio);
         }
 
-        if ($evento !== null && ! empty($evento['meet_url'])) {
-            self::crear_la_tarea($lead, 'agendada', $inicio, '', '', (string) $evento['meet_url']);
+        if ($evento !== null) {
+            /* El evento YA existe en el calendario: se considera agendado aunque Google no haya devuelto el link de Meet (caer al respaldo dejaría un
+               evento huérfano y una tarea de coordinar duplicada). Sin link, la tarea lo avisa y el mensaje dice que Lucas lo manda. */
+            $meet_url = isset($evento['meet_url']) ? trim((string) $evento['meet_url']) : '';
+            self::crear_la_tarea($lead, 'agendada', $inicio, '', '', $meet_url);
             self::dejar_constancia_en_el_hilo($lead, 'Reunión con ' . self::nombre() . ' agendada para el ' . $inicio->format('d/m/Y') . ' a las ' . $inicio->format('H:i') . '.');
-            $parsed = self::con_el_link_de_meet($parsed, (string) $evento['meet_url']);
+            $parsed = $meet_url !== '' ? self::con_el_link_de_meet($parsed, $meet_url) : self::con_la_frase_del_link_pendiente($parsed);
 
-            return self::sumar_nota($parsed, 'Reunión: evento con Meet creado para ' . $inicio->format('Y-m-d H:i') . '.');
+            return self::sumar_nota($parsed, 'Reunión: evento creado para ' . $inicio->format('Y-m-d H:i') . ($meet_url !== '' ? ' con Meet.' : ' SIN link de Meet (lo manda Lucas).'));
         }
 
         /* Respaldo: nada de horarios inventados; la tarea queda para coordinar y el mensaje no confirma nada. */
@@ -509,7 +519,7 @@ class ReunionConLucasService
     private static function crear_el_evento(AdminCalendarConnection $conexion, Lead $lead, Carbon $inicio): ?array
     {
         try {
-            return app(CloserGoogleCalendarEventService::class)->create_meeting_event(
+            $resultado = app(CloserGoogleCalendarEventService::class)->create_meeting_event(
                 $conexion,
                 $lead,
                 $inicio,
@@ -517,6 +527,13 @@ class ReunionConLucasService
                 '[CC] Reunión con ' . self::nombre() . ' — ' . self::nombre_del_lead($lead),
                 self::ficha_del_lead($lead)
             );
+
+            /* El evento nuevo ocupa ese día: se vacía la caché de ocupados para que el próximo lead no vea libre ese horario. */
+            if ($resultado !== null) {
+                Cache::forget(self::clave_de_cache($conexion, $inicio->format('Y-m-d')));
+            }
+
+            return $resultado;
         } catch (\Throwable $e) {
             Log::channel('disponibilidad')->warning('[REUNION] No se pudo crear el evento de la reunión: ' . $e->getMessage(), ['lead_id' => $lead->id]);
 
@@ -549,7 +566,7 @@ class ReunionConLucasService
         $lineas = [];
         if ($tipo === 'agendada' && $inicio !== null) {
             $lineas[] = 'Videollamada agendada: ' . $inicio->format('d/m/Y') . ' a las ' . $inicio->format('H:i') . ' (hora de Argentina).';
-            $lineas[] = 'Meet: ' . $meet_url;
+            $lineas[] = $meet_url !== '' ? 'Meet: ' . $meet_url : 'El evento quedó creado en el calendario pero Google no devolvió el link de Meet: mandale vos el link de la videollamada al lead.';
         } else {
             $lineas[] = 'El lead quiere la reunión y todavía NO hay horario confirmado: escribile para coordinarlo.';
             if ($dia_y_franja !== '') {
@@ -720,6 +737,25 @@ class ReunionConLucasService
         $link = 'Te dejo el link de la videollamada: ' . $meet_url;
 
         $parsed['mensaje_sugerido'] = $mensaje === '' ? $link : $mensaje . "\n---\n" . $link;
+
+        return $parsed;
+    }
+
+    /**
+     * Deja el mensaje de una reunión agendada sin link de Meet: termina con {@see FRASE_LINK_PENDIENTE}.
+     *
+     * @param array<string, mixed> $parsed
+     *
+     * @return array<string, mixed>
+     */
+    private static function con_la_frase_del_link_pendiente(array $parsed): array
+    {
+        $mensaje = isset($parsed['mensaje_sugerido']) ? trim((string) $parsed['mensaje_sugerido']) : '';
+        if (strpos($mensaje, self::FRASE_LINK_PENDIENTE) !== false) {
+            return $parsed;
+        }
+
+        $parsed['mensaje_sugerido'] = $mensaje === '' ? self::FRASE_LINK_PENDIENTE : $mensaje . "\n---\n" . self::FRASE_LINK_PENDIENTE;
 
         return $parsed;
     }

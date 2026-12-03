@@ -137,6 +137,14 @@ class EmbudoPruebaYReunionCommand extends Command
             $pendientes[] = 'modo';
         }
 
+        /* El sello de cuándo se prendió el modo por primera vez (sólo esa vez) y el flujo de entrada, que el modo necesita prendido. */
+        if (LeadPruebaYReunionService::activado_en() === null) {
+            $pendientes[] = 'sello';
+        }
+        if (! LeadFlujoEntradaService::activo()) {
+            $pendientes[] = 'flujo';
+        }
+
         if ((string) AdminSetting::get(LeadFlujoEntradaService::KEY_CHARLA, '1') !== '0') {
             $pendientes[] = 'charla';
         }
@@ -222,6 +230,19 @@ class EmbudoPruebaYReunionCommand extends Command
         $this->line('  - Para arrancar: ' . ($vigente['para_arrancar'] !== null ? PreciosVigentesSettings::formato_pesos((float) $vigente['para_arrancar']) : '(sin monto fijo)')
             . ' -> ' . PreciosVigentesSettings::formato_pesos((float) $cambios['implementaciones']['para_arrancar']));
 
+        $this->line('Flujo de entrada (' . LeadFlujoEntradaService::KEY_ACTIVO . '): ' . (LeadFlujoEntradaService::activo()
+            ? 'prendido desde ' . ($this->fecha_legible(LeadFlujoEntradaService::activado_en()))
+            : 'APAGADO -> con --aplicar se prende (con su fecha de encendido), el modo lo necesita'));
+        $sello = LeadPruebaYReunionService::activado_en();
+        $this->line('Modo prendido por primera vez (' . LeadPruebaYReunionService::KEY_ACTIVADO_EN . '): ' . ($sello !== null ? $this->fecha_legible($sello) : '(todavía no; se registra al aplicar)')
+            . '. Sólo los leads creados desde esa fecha reciben la bienvenida de 4 mensajes.');
+
+        $personalizados = $this->textos_personalizados_que_dejan_de_regir();
+        if (! empty($personalizados)) {
+            $this->warn('AVISO: estas claves de textos de seguimiento tienen un valor propio y dejan de regir con el modo prendido (rigen las lead_embudo_paso_pyr_*): '
+                . implode(', ', $personalizados));
+        }
+
         $this->line('Interruptores:');
         $this->line('  - ' . LeadPruebaYReunionService::KEY_ACTIVO . ': ' . (string) AdminSetting::get(LeadPruebaYReunionService::KEY_ACTIVO, '0') . ' -> 1');
         $this->line('  - ' . LeadFlujoEntradaService::KEY_CHARLA . ': ' . (string) AdminSetting::get(LeadFlujoEntradaService::KEY_CHARLA, '1') . ' -> 0');
@@ -247,6 +268,39 @@ class EmbudoPruebaYReunionCommand extends Command
     }
 
     /**
+     * Las claves `lead_embudo_paso_*` y `lead_embudo_paso_charla_*` con un valor propio que dejan de regir con el modo prendido (los pasos del
+     * link, `lead_embudo_paso_link_*`, siguen rigiendo; las `lead_embudo_paso_pyr_*` son las del modo).
+     *
+     * @return array<int, string>
+     */
+    private function textos_personalizados_que_dejan_de_regir(): array
+    {
+        $claves = AdminSetting::query()
+            ->where('key', 'like', 'lead\\_embudo\\_paso\\_%')
+            ->whereNotNull('value')
+            ->where('value', '!=', '')
+            ->orderBy('key')
+            ->pluck('key')
+            ->all();
+
+        return array_values(array_filter($claves, function ($clave) {
+            return strpos($clave, 'lead_embudo_paso_pyr_') !== 0 && strpos($clave, 'lead_embudo_paso_link_') !== 0;
+        }));
+    }
+
+    /**
+     * Una fecha para mostrar en el ensayo.
+     *
+     * @param \Carbon\Carbon|null $fecha
+     *
+     * @return string
+     */
+    private function fecha_legible($fecha): string
+    {
+        return $fecha === null ? '(sin fecha)' : $fecha->copy()->setTimezone(config('app.timezone'))->format('d/m/Y H:i');
+    }
+
+    /**
      * Escribe lo pendiente: precios (si difieren), interruptores y admin de la reunión. Los precios van primero: si fallan, nada más se escribe.
      *
      * @param array<string, mixed> $cambios             Resultado de {@see calcular_los_cambios()}.
@@ -265,6 +319,18 @@ class EmbudoPruebaYReunionCommand extends Command
                 return 1;
             }
             $this->info('Precios de implementación guardados.');
+        }
+
+        /* El flujo de entrada tiene que estar prendido: se enciende como lo hace el panel (activo + fecha de encendido). */
+        if (! LeadFlujoEntradaService::activo()) {
+            AdminSetting::set(LeadFlujoEntradaService::KEY_ACTIVO, '1');
+            LeadFlujoEntradaService::sellar_encendido();
+            $this->info('El flujo de entrada estaba apagado: quedó prendido (con su fecha de encendido).');
+        }
+
+        /* El sello del modo se escribe sólo la PRIMERA vez que se prende (idempotente). */
+        if (LeadPruebaYReunionService::activado_en() === null) {
+            AdminSetting::set(LeadPruebaYReunionService::KEY_ACTIVADO_EN, \Carbon\Carbon::now()->toIso8601String());
         }
 
         AdminSetting::set(LeadPruebaYReunionService::KEY_ACTIVO, '1');

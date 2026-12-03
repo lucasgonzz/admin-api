@@ -261,7 +261,7 @@ class LeadWhatsappOnboardingService
             && ! LeadOfertaDePruebaService::tiene_prueba($lead)) {
             /* Modo «prueba y reunión»: aunque el primer mensaje pregunte, primero salen los cuatro mensajes de la bienvenida y recién después contesta la
                IA (se agenda al salir el cuarto, en `enviar_puntos_del_flujo`). Sin el modo, con pregunta no sale ningún literal: contesta la IA. */
-            if (LeadFlujoEntradaService::tiene_pregunta($primer_mensaje) && ! LeadPruebaYReunionService::activo()) {
+            if (LeadFlujoEntradaService::tiene_pregunta($primer_mensaje) && ! LeadPruebaYReunionService::aplica_a_lead($lead)) {
                 Log::channel('daily')->info('LeadWhatsappOnboarding: flujo de entrada; el primer mensaje pregunta, le contesta la IA.', [
                     'lead_id' => $lead->id,
                 ]);

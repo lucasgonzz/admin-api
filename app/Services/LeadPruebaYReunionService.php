@@ -26,6 +26,9 @@ class LeadPruebaYReunionService
     /** Clave del interruptor del modo: '1' prende; '0' (default) deja todo como antes. */
     public const KEY_ACTIVO = 'lead_whatsapp_prueba_y_reunion_activa';
 
+    /** Clave con la fecha (ISO 8601) en que se prendió el modo por primera vez: sólo los leads creados desde entonces reciben la bienvenida nueva. */
+    public const KEY_ACTIVADO_EN = 'lead_prueba_y_reunion_activado_en';
+
     /** `system_message_kind` de la segunda burbuja (qué es ComercioCity). */
     public const KIND_QUE_ES = 'whatsapp_pyr_que_es';
 
@@ -89,6 +92,46 @@ class LeadPruebaYReunionService
     public static function activo(): bool
     {
         return (string) AdminSetting::get(self::KEY_ACTIVO, '0') === '1';
+    }
+
+    /**
+     * Desde cuándo rige la bienvenida nueva: el sello `lead_prueba_y_reunion_activado_en` (lo escribe el comando de despliegue la primera vez
+     * que prende el modo).
+     *
+     * @return \Carbon\Carbon|null null si el sello falta o no se entiende (en ese caso no hay corte por fecha).
+     */
+    public static function activado_en(): ?\Carbon\Carbon
+    {
+        $sello = trim((string) AdminSetting::get(self::KEY_ACTIVADO_EN, ''));
+        if ($sello === '') {
+            return null;
+        }
+
+        try {
+            return \Carbon\Carbon::parse($sello);
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
+    /**
+     * ¿Le corresponde a este lead la bienvenida de cuatro mensajes (los puntos `pyr_*`)? Sí si el modo está prendido, el lead NO es externo
+     * (referido, WhatsApp personal, llamada, otro) y fue creado en o después de {@see activado_en()}. Los que ya estaban en curso al prender el
+     * modo siguen con lo que tenían.
+     *
+     * @param Lead $lead
+     *
+     * @return bool
+     */
+    public static function aplica_a_lead(Lead $lead): bool
+    {
+        if (! self::activo() || LeadOrigenService::es_externo($lead)) {
+            return false;
+        }
+
+        $desde = self::activado_en();
+
+        return $desde === null || ($lead->created_at !== null && \Carbon\Carbon::parse($lead->created_at)->greaterThanOrEqualTo($desde));
     }
 
     // ------------------------------------------------------------------------------------------

@@ -463,11 +463,21 @@ class LeadFlujoEntradaService
      * Los puntos obligatorios que rigen AHORA: los de hoy ({@see PUNTOS}) o, con el modo «prueba y reunión» prendido, los cuatro mensajes de su
      * bienvenida ({@see LeadPruebaYReunionService::PUNTOS}), todos del paso 1 (el paso 2 no sale solo en ese modo).
      *
+     * Los cuatro nuevos valen SÓLO para un lead creado en o después de que se prendió el modo y que no sea externo
+     * ({@see LeadPruebaYReunionService::aplica_a_lead()}): quien ya estaba en curso sigue con sus puntos de hoy y un lead que llegó por otro
+     * medio (referido, WhatsApp personal…) nunca recibe un `pyr_*`.
+     *
+     * @param Lead|null $lead Lead al que se le piden los puntos (null = los del modo, si está prendido).
+     *
      * @return array<string, array{paso: int, clave: string, kind: string}>
      */
-    public static function puntos(): array
+    public static function puntos(?Lead $lead = null): array
     {
-        return LeadPruebaYReunionService::activo() ? LeadPruebaYReunionService::PUNTOS : self::PUNTOS;
+        if (! LeadPruebaYReunionService::activo()) {
+            return self::PUNTOS;
+        }
+
+        return $lead === null || LeadPruebaYReunionService::aplica_a_lead($lead) ? LeadPruebaYReunionService::PUNTOS : self::PUNTOS;
     }
 
     /**
@@ -479,17 +489,16 @@ class LeadFlujoEntradaService
      */
     public static function texto_del_punto(string $punto): string
     {
-        $puntos = self::puntos();
-        if (! isset($puntos[$punto])) {
-            return '';
-        }
-
-        /* Bienvenida del modo «prueba y reunión»: sus textos son propios. */
-        if (LeadPruebaYReunionService::activo()) {
+        /* Bienvenida del modo «prueba y reunión»: sus textos son propios (el punto se reconoce por su clave, no por el lead). */
+        if (isset(LeadPruebaYReunionService::PUNTOS[$punto])) {
             return LeadPruebaYReunionService::texto_del_punto($punto);
         }
 
-        switch ($puntos[$punto]['clave']) {
+        if (! isset(self::PUNTOS[$punto])) {
+            return '';
+        }
+
+        switch (self::PUNTOS[$punto]['clave']) {
             case 'llegada_1':
                 return self::texto_guardado_o_por_defecto(self::KEY_LLEGADA_1, self::DEFAULT_LLEGADA_1);
             case 'llegada_2':
@@ -521,9 +530,11 @@ class LeadFlujoEntradaService
      */
     public static function kind_del_punto(string $punto): ?string
     {
-        $puntos = self::puntos();
+        if (isset(LeadPruebaYReunionService::PUNTOS[$punto])) {
+            return LeadPruebaYReunionService::PUNTOS[$punto]['kind'];
+        }
 
-        return isset($puntos[$punto]) ? $puntos[$punto]['kind'] : null;
+        return isset(self::PUNTOS[$punto]) ? self::PUNTOS[$punto]['kind'] : null;
     }
 
     /**
@@ -695,7 +706,7 @@ class LeadFlujoEntradaService
                 ? $mensaje->edited_content
                 : $mensaje->content));
 
-            foreach (self::puntos() as $punto => $datos_del_punto) {
+            foreach (self::puntos($lead) as $punto => $datos_del_punto) {
                 $por_kind = (string) $mensaje->system_message_kind === $datos_del_punto['kind'];
                 if ($por_kind || ($texto !== '' && self::cumple_el_ancla($punto, $texto))) {
                     $entregados[$punto] = (int) $mensaje->id;
@@ -744,7 +755,7 @@ class LeadFlujoEntradaService
 
         $debidos = [];
         $ultimo_del_paso_1 = 0;
-        foreach (self::puntos() as $punto => $datos) {
+        foreach (self::puntos($lead) as $punto => $datos) {
             if ($datos['paso'] !== 1) {
                 continue;
             }
@@ -789,7 +800,7 @@ class LeadFlujoEntradaService
 
         /* Quién merece el link de la prueba: el lead de la web o el que, desde su primer mensaje, dice que quiere probar. */
         $quiere_probar = self::es_lead_de_la_web($lead) || self::quiere_probar_desde_el_primer_mensaje($lead);
-        foreach (self::puntos() as $punto => $datos) {
+        foreach (self::puntos($lead) as $punto => $datos) {
             if ($datos['paso'] !== 2 || isset($entregados[$punto])) {
                 continue;
             }
@@ -931,7 +942,7 @@ class LeadFlujoEntradaService
             return false;
         }
 
-        $puntos_vigentes = self::puntos();
+        $puntos_vigentes = self::puntos($lead);
         foreach ($debidos as $punto) {
             if (! isset($puntos_vigentes[$punto]) || $puntos_vigentes[$punto]['paso'] !== 2) {
                 return false;
@@ -1145,7 +1156,7 @@ class LeadFlujoEntradaService
 
         /* Modo «prueba y reunión»: el primer mensaje con pregunta recibe primero los cuatro mensajes y recién después contesta la IA; así que la IA
            responde ese primer mensaje cuando YA no se debe ninguno. */
-        if (LeadPruebaYReunionService::activo()) {
+        if (LeadPruebaYReunionService::aplica_a_lead($lead)) {
             return empty(self::puntos_debidos($lead));
         }
 
