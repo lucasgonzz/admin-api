@@ -20,6 +20,7 @@ use App\Services\DemoIndustriaCatalogo;
 use App\Services\LeadAtribucionService;
 use App\Services\LeadDocNumberGenerator;
 use App\Services\LeadOrigenService;
+use App\Services\LeadPruebaYReunionService;
 use App\Services\LeadTareaVendedorService;
 use App\Services\MetaConversionesService;
 use App\Services\SystemErrorWhatsappService;
@@ -117,7 +118,11 @@ class AltaDePruebaService
            acaba de crear su prueba. Es un aviso interno que corre siempre, con o sin el flujo de entrada nuevo. El
            servicio no tira (la prueba ya está creada), pero se envuelve igual: un aviso caído no puede cambiar el 201. */
         try {
-            LeadTareaVendedorService::crear($lead_listo, LeadTareaVendedorService::MOTIVO_PRUEBA_CREADA);
+            /* Modo «prueba y reunión» (misión embudo-prueba-y-reunion-lucas): ya no se le pide a Juan que llame al lead; la reunión con Lucas la
+               propone el agente o Soporte si al lead le gusta. La tarjeta del tablero (abajo) sí se crea. */
+            if (! LeadPruebaYReunionService::activo()) {
+                LeadTareaVendedorService::crear($lead_listo, LeadTareaVendedorService::MOTIVO_PRUEBA_CREADA);
+            }
         } catch (\Throwable $e) {
             Log::error('AltaDePrueba: no se pudo crear la tarea del embudo.', ['lead_id' => $lead_listo->id, 'error' => $e->getMessage()]);
         }

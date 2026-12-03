@@ -69,6 +69,19 @@ class PruebaPlantillasService
     const BIENVENIDA_V7 = 'cc_prueba_bienvenida_v7';
     const BIENVENIDA_CON_ASISTENTE_V7 = 'cc_prueba_bienvenida_asistente_v7';
 
+    /**
+     * Bienvenidas v8 y v9 (misión embudo-prueba-y-reunion-lucas, 3/12/2026): las v6 y v7 sin «decime y te llama Juan». Cierran ofreciendo una reunión con
+     * Lucas, el dueño de ComercioCity. Se eligen sólo con el modo «prueba y reunión» prendido y recién cuando Meta las aprueba; hasta entonces siguen
+     * las v6 y v7. v8 = la v6 sin Juan (sin dirección); v9 = la v7 sin Juan (con dirección). No se tocan las plantillas ya creadas en Meta.
+     */
+    const BIENVENIDA_V8 = 'cc_prueba_bienvenida_v8';
+    const BIENVENIDA_CON_ASISTENTE_V8 = 'cc_prueba_bienvenida_asistente_v8';
+    const BIENVENIDA_V9 = 'cc_prueba_bienvenida_v9';
+    const BIENVENIDA_CON_ASISTENTE_V9 = 'cc_prueba_bienvenida_asistente_v9';
+
+    /** Cierre de las bienvenidas v8 y v9: ofrece la reunión con Lucas en lugar de la llamada de Juan. */
+    const CIERRE_CON_REUNION = 'Si te gusta y querés tenerlo con tus productos, coordinamos una reunión con Lucas, el dueño de ComercioCity, para contarte cómo sería en tu negocio. Respondeme por acá.';
+
     /** El empujón de «importó su información» sin carga gratis. Reemplaza a `cc_prueba_paso_importo`, que queda retirada. */
     const PASO_IMPORTO_V2 = 'cc_prueba_paso_importo_v2';
 
@@ -90,6 +103,7 @@ class PruebaPlantillasService
         self::BIENVENIDA, self::BIENVENIDA_CON_ASISTENTE, self::BIENVENIDA_V2, self::BIENVENIDA_CON_ASISTENTE_V2, self::BIENVENIDA_CON_ASISTENTE_V3,
         self::BIENVENIDA_V4, self::BIENVENIDA_CON_ASISTENTE_V4, self::BIENVENIDA_V5, self::BIENVENIDA_CON_ASISTENTE_V5,
         self::BIENVENIDA_V6, self::BIENVENIDA_CON_ASISTENTE_V6, self::BIENVENIDA_V7, self::BIENVENIDA_CON_ASISTENTE_V7,
+        self::BIENVENIDA_V8, self::BIENVENIDA_CON_ASISTENTE_V8, self::BIENVENIDA_V9, self::BIENVENIDA_CON_ASISTENTE_V9,
         self::BIENVENIDA_PRIMER_RECORRIDO,
     ];
 
@@ -97,6 +111,7 @@ class PruebaPlantillasService
     const BIENVENIDAS_CON_ASISTENTE = [
         self::BIENVENIDA_CON_ASISTENTE, self::BIENVENIDA_CON_ASISTENTE_V2, self::BIENVENIDA_CON_ASISTENTE_V3, self::BIENVENIDA_CON_ASISTENTE_V4,
         self::BIENVENIDA_CON_ASISTENTE_V5, self::BIENVENIDA_CON_ASISTENTE_V6, self::BIENVENIDA_CON_ASISTENTE_V7,
+        self::BIENVENIDA_CON_ASISTENTE_V8, self::BIENVENIDA_CON_ASISTENTE_V9,
     ];
 
     /** El pedido de la encuesta al que NO contrató, cuando la prueba terminó. `{{2}}` = el enlace. */
@@ -390,6 +405,35 @@ class PruebaPlantillasService
     ];
 
     /**
+     * Las bienvenidas v8 y v9 de la misión embudo-prueba-y-reunion-lucas: las v6 y v7 sin «te llama Juan», que ofrecen una reunión con Lucas. Se
+     * crean con `prueba:crear-plantillas` (van a Meta a aprobar) y se eligen en {@see self::bienvenida_vigente()} sólo con el modo «prueba y
+     * reunión» prendido. Aparte de {@see self::PLANTILLAS_LIMPIAS}: esas son las que ofrecen la implementación con pago único.
+     *
+     * @var array<string, array<string, string>>
+     */
+    const PLANTILLAS_CON_REUNION = [
+        self::BIENVENIDA_V8 => [
+            'body' => 'Hola {{1}}, soy Martín, del equipo de ComercioCity. Ya tenés tu sistema armado con datos de ejemplo para que lo pruebes tranquilo. ' . self::CIERRE_CON_REUNION,
+            'uso'  => 'Prueba gratuita: bienvenida de Martín que ofrece la reunión con Lucas en lugar de la llamada de Juan. Reemplaza a cc_prueba_bienvenida_v6 en el modo «prueba y reunión» cuando Meta la aprueba.',
+        ],
+        self::BIENVENIDA_CON_ASISTENTE_V8 => [
+            'body' => 'Hola {{1}}, soy Martín, del equipo de ComercioCity. Tu prueba de siete días ya está lista con datos de ejemplo. ' . self::CIERRE_CON_REUNION . ' Tu asistente personal te atiende por WhatsApp en el {{2}}. ' . \App\Services\Prueba\PruebaAsistenteService::USO,
+            'uso'  => 'Prueba gratuita: bienvenida de Martín con el WhatsApp del asistente personal que ofrece la reunión con Lucas. Reemplaza a cc_prueba_bienvenida_asistente_v6 en el modo «prueba y reunión» cuando Meta la aprueba.',
+        ],
+        self::BIENVENIDA_V9 => [
+            'body' => 'Hola {{1}}, soy Martín, del equipo de ComercioCity. Ya tenés tu sistema armado con datos de ejemplo para que lo pruebes tranquilo. ' . self::COMO_ENTRAR . ' Adentro, en Agentes, tenés dos ayudas: Soporte, que soy yo (te contesto y te paso los videos; pedime un recorrido guiado y te lo muestro en tu pantalla), y tu Asistente personal, al que le preguntás por tu negocio, por ejemplo cuánto vendiste hoy. ' . self::CIERRE_CON_REUNION,
+            'uso'  => 'Prueba gratuita: la bienvenida con cómo entrar y los agentes que ofrece la reunión con Lucas. Reemplaza a cc_prueba_bienvenida_v7 en el modo «prueba y reunión» cuando Meta la aprueba. {{2}} es la dirección del sistema.',
+            'ejemplo_2' => 'https://ferreteria-lopez.comerciocity.com',
+        ],
+        self::BIENVENIDA_CON_ASISTENTE_V9 => [
+            'body' => 'Hola {{1}}, soy Martín, del equipo de ComercioCity. Tu prueba de siete días ya está lista con datos de ejemplo. ' . self::COMO_ENTRAR . ' Adentro, en Agentes, tenés dos ayudas: Soporte, que soy yo (te contesto y te paso los videos; pedime un recorrido guiado y te lo muestro en tu pantalla), y tu Asistente personal, al que le preguntás por tu negocio, por ejemplo cuánto vendiste hoy. ' . self::CIERRE_CON_REUNION . ' Tu Asistente personal también te atiende por WhatsApp en el {{3}}. ' . \App\Services\Prueba\PruebaAsistenteService::USO,
+            'uso'  => 'Prueba gratuita: la bienvenida con asistente que ofrece la reunión con Lucas. Reemplaza a cc_prueba_bienvenida_asistente_v7 en el modo «prueba y reunión» cuando Meta la aprueba. {{2}} es la dirección del sistema y {{3}} el número del asistente.',
+            'ejemplo_2' => 'https://ferreteria-lopez.comerciocity.com',
+            'ejemplo_3' => '+54 9 11 1234-5678',
+        ],
+    ];
+
+    /**
      * Las plantillas que faltaban (misión embudo-juan-pipeline, E3): el seguimiento del embudo del día 3 y los recordatorios de la prueba
      * vencida de los días 8, 14 y 30. Categoría MARKETING y estado `manual_embudo` (el prefijo `manual_` las aleja del cron viejo).
      * Quedan escritas y registradas por `prueba:crear-plantillas`; las claves `lead_embudo_plantilla_*` y `prueba_vencida_plantilla_dia_*`
@@ -443,7 +487,7 @@ class PruebaPlantillasService
      */
     public static function todas_para_crear(): array
     {
-        return self::todas() + self::PLANTILLAS_NUEVAS + self::PLANTILLAS_LIMPIAS + self::PLANTILLAS_EMBUDO;
+        return self::todas() + self::PLANTILLAS_NUEVAS + self::PLANTILLAS_LIMPIAS + self::PLANTILLAS_CON_REUNION + self::PLANTILLAS_EMBUDO;
     }
 
     /**
@@ -487,6 +531,26 @@ class PruebaPlantillasService
             /* Con asistente, antes que las que no dicen cómo entrar va la v7 SIN asistente (explica los agentes y la dirección); el número
                del asistente sale después por `cc_prueba_asistente_listo`. */
             $candidatas = [self::BIENVENIDA_CON_ASISTENTE_V7, self::BIENVENIDA_V7, self::BIENVENIDA_CON_ASISTENTE_V5, self::BIENVENIDA_CON_ASISTENTE_V6, self::BIENVENIDA_CON_ASISTENTE_V4];
+        }
+
+        /* Modo «prueba y reunión» (misión embudo-prueba-y-reunion-lucas): las v8 y v9, sin «te llama Juan», van primero cuando Meta ya las aprobó
+           (v9 > v8 > v7 > v6 > v5 > v4). La v9 lleva la dirección del sistema, así que sólo si hoy corresponde la v2. Con el modo apagado nunca se eligen. */
+        if (LeadPruebaYReunionService::activo()) {
+            $v8 = $con_asistente ? self::BIENVENIDA_CON_ASISTENTE_V8 : self::BIENVENIDA_V8;
+            $v9 = $con_asistente ? self::BIENVENIDA_CON_ASISTENTE_V9 : self::BIENVENIDA_V9;
+
+            $nuevas = [];
+            if ($corresponde_la_v2) {
+                $nuevas[] = $v9;
+                /* Con asistente, la v9 SIN asistente también sirve (explica los agentes y la dirección; el número sale después por
+                   `cc_prueba_asistente_listo`), igual que pasa con la v7. */
+                if ($con_asistente) {
+                    $nuevas[] = self::BIENVENIDA_V9;
+                }
+            }
+            $nuevas[] = $v8;
+
+            $candidatas = array_merge($nuevas, $candidatas);
         }
         foreach ($candidatas as $candidata) {
             if ($this->estado_para_enviar($candidata)['motivo'] === null) {

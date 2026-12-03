@@ -337,10 +337,10 @@ class PruebaWhatsappService
     {
         $url = (string) Prueba\PruebaCorreoService::url_del_sistema($client);
 
-        if (in_array($plantilla, [PruebaPlantillasService::BIENVENIDA_V2, PruebaPlantillasService::BIENVENIDA_V5, PruebaPlantillasService::BIENVENIDA_V7], true)) {
+        if (in_array($plantilla, [PruebaPlantillasService::BIENVENIDA_V2, PruebaPlantillasService::BIENVENIDA_V5, PruebaPlantillasService::BIENVENIDA_V7, PruebaPlantillasService::BIENVENIDA_V9], true)) {
             return $url;
         }
-        if (in_array($plantilla, [PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V2, PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V3, PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V5, PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V7], true)) {
+        if (in_array($plantilla, [PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V2, PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V3, PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V5, PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V7, PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V9], true)) {
             return [$url, (string) $numero_asistente];
         }
 
@@ -420,7 +420,7 @@ class PruebaWhatsappService
             /* E3: la copia para el sistema usa el texto sin carga gratis (v7), con la dirección del sistema. */
             $texto = $primer_recorrido
                 ? PruebaPlantillasService::cuerpo_de(PruebaPlantillasService::BIENVENIDA_PRIMER_RECORRIDO)
-                : PruebaPlantillasService::cuerpo_de(PruebaPlantillasService::BIENVENIDA_V7);
+                : PruebaPlantillasService::cuerpo_de(LeadPruebaYReunionService::activo() ? PruebaPlantillasService::BIENVENIDA_V9 : PruebaPlantillasService::BIENVENIDA_V7);
             if ($url === null) {
                 $texto = str_replace(PruebaPlantillasService::COMO_ENTRAR . ' ', '', $texto);
             }
@@ -1800,7 +1800,10 @@ class PruebaWhatsappService
 
         /* P4 (E3): el aviso va primero a Juan (perfil «Sólo Leads» con teléfono), después a un vendedor que no sea closer y, si no hay, al
            closer como hasta ahora. Los identificadores (`aviso_tomas`, `TOMAS_*`) no cambian: son contrato con el SPA. */
-        $closer = AdminTaskAssignmentResolver::vendedor_de_juan(true);
+        /* Modo «prueba y reunión» (misión embudo-prueba-y-reunion-lucas): ya no hay llamada de Juan; el aviso va a quien hace la reunión (Lucas, el admin de
+           `lead_reunion_admin_id`), si tiene teléfono cargado. Sin el modo, todo como hoy. */
+        $modo_reunion = LeadPruebaYReunionService::activo();
+        $closer       = $modo_reunion ? $this->admin_de_la_reunion_con_telefono() : AdminTaskAssignmentResolver::vendedor_de_juan(true);
         if ($closer === null) {
             /* Un solo `fallido` por motivo: el job diario pasa por acá cada mañana y no tiene que dejar una fila por día. */
             $ya_fallido = PruebaWhatsappEnvio::query()
@@ -1823,10 +1826,15 @@ class PruebaWhatsappService
         }
 
         $datos  = $this->pruebas->datos($client);
-        $texto  = $this->texto_para_tomas($client, $lead, $motivo, $datos);
+        $texto  = $modo_reunion ? $this->texto_para_la_reunion($client, $lead, $motivo, $datos) : $this->texto_para_tomas($client, $lead, $motivo, $datos);
         $titulo = 'Prueba gratuita: ' . $client->resolve_display_name();
 
-        $wamid = $this->sender->send_text(trim((string) $closer->phone_number), $texto, 'Aviso a Juan - prueba gratuita - cliente #' . $client->id, true);
+        $wamid = $this->sender->send_text(
+            trim((string) $closer->phone_number),
+            $texto,
+            ($modo_reunion ? 'Aviso de la reunión - prueba gratuita - cliente #' : 'Aviso a Juan - prueba gratuita - cliente #') . $client->id,
+            true
+        );
 
         try {
             AdminPushNotificationService::send_to_admin((int) $closer->id, $titulo, $texto, ['url' => $this->link_al_lead($lead)]);
@@ -1865,6 +1873,51 @@ class PruebaWhatsappService
         } else {
             $cuerpo = 'Pedido desde el admin: llamá a ' . $quien . ', que está en su prueba gratuita'
                 . ($datos['dias_restantes'] !== null ? ' (le quedan ' . (int) $datos['dias_restantes'] . ' días)' : '') . '.';
+        }
+
+        $link = $this->link_al_lead($lead);
+
+        return $link !== '' ? $cuerpo . "\n" . $link : $cuerpo;
+    }
+
+    /**
+     * El admin que hace la reunión con Lucas ({@see ReunionConLucasService::admin()}), sólo si tiene teléfono cargado (el aviso sale por WhatsApp).
+     *
+     * @return Admin|null
+     */
+    private function admin_de_la_reunion_con_telefono(): ?Admin
+    {
+        $admin = ReunionConLucasService::admin();
+
+        return $admin !== null && trim((string) $admin->phone_number) !== '' ? $admin : null;
+    }
+
+    /**
+     * El texto del aviso interno en el modo «prueba y reunión»: a quien hace la reunión se le dice que es el momento de ofrecerle la reunión al
+     * dueño del negocio (en lugar de «llamarlo para cerrar»). No nombra a Juan.
+     *
+     * @param Client               $client
+     * @param Lead|null            $lead
+     * @param string               $motivo Uno de los TOMAS_*.
+     * @param array<string, mixed> $datos  Datos de la prueba del cliente.
+     *
+     * @return string
+     */
+    protected function texto_para_la_reunion(Client $client, ?Lead $lead, string $motivo, array $datos): string
+    {
+        $negocio  = $client->resolve_display_name();
+        $contacto = $lead !== null ? trim((string) $lead->contact_name) : '';
+        $quien    = $contacto !== '' ? $negocio . ' (' . $contacto . ')' : $negocio;
+
+        if ($motivo === self::TOMAS_VENCIDA) {
+            $cuerpo = $quien . ' terminó su prueba gratuita. Ofrecele la reunión con vos para contarle cómo sería la implementación en su negocio.';
+        } elseif ($motivo === self::TOMAS_DIA_5) {
+            $restan = $datos['dias_restantes'] !== null ? (int) $datos['dias_restantes'] : 2;
+            $cuerpo = $quien . ' está en el día ' . (int) $datos['dia_actual'] . ' de su prueba gratuita (' . ($restan === 1 ? 'queda 1 día' : 'quedan ' . $restan . ' días')
+                . '): si le está gustando, es el momento de la reunión con vos.';
+        } else {
+            $cuerpo = 'Pedido desde el admin: ' . $quien . ' está en su prueba gratuita'
+                . ($datos['dias_restantes'] !== null ? ' (le quedan ' . (int) $datos['dias_restantes'] . ' días)' : '') . '; si le está gustando, ofrecele la reunión con vos.';
         }
 
         $link = $this->link_al_lead($lead);
