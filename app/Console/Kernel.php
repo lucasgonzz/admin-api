@@ -86,6 +86,22 @@ class Kernel extends ConsoleKernel
             ->withoutOverlapping(10)
             ->runInBackground();
 
+        /* Los teléfonos de los empleados, cada hora (misión asistente-empleados, 3/12/2026).
+         *
+         * El admin reconoce a un empleado que le escribe al asistente por el teléfono que tiene cargado en
+         * `client_employees`, y ese número sale del usuario del empleado en el sistema del cliente. Antes lo
+         * copiaba sólo el botón de la ficha; ahora lo copia este comando, y sólo aplica lo que el sistema
+         * del cliente confirma que filtró por dueño (`filtrado_por_dueno`).
+         *
+         * Mismo molde que `asistente:enviar-avisos`: en segundo plano y sin heredar el candado del cron
+         * (le pega en serie al `empresa-api` de cada cliente, y en primer plano clavaría `schedule:run`), y
+         * con `withoutOverlapping(30)` puesto a mano porque el default del candado son 24 HORAS: una corrida
+         * que muera sin soltarlo dejaría sin sincronizar todo un día. */
+        $schedule->exec(self::artisan_sin_el_lock_del_cron('asistente:sincronizar-empleados'))
+            ->hourly()
+            ->withoutOverlapping(30)
+            ->runInBackground();
+
         /* Los recordatorios de la Agenda por WhatsApp: «recordame el viernes a las 10 que…» (misión
          * cruzada recordatorios-whatsapp, 16/10/2026).
          *
