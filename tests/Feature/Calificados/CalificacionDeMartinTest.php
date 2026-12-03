@@ -281,8 +281,13 @@ class CalificacionDeMartinTest extends TestCase
      */
     public function test_link_enviado_entra_sin_retroceder_y_corta_seguimientos(): void
     {
+        /* Los pasos pendientes son de antes del modo (con el modo prendido ya no se programan): se arman con el modo apagado. */
+        \App\Models\AdminSetting::set(self::$KEY_PYR, '0');
+        \App\Models\AdminSetting::flush_memo();
         $lead = $this->lead_con_la_bienvenida('link_enviado');
         LeadEmbudoSeguimientosService::programar_para_estado($lead->fresh());
+        \App\Models\AdminSetting::set(self::$KEY_PYR, '1');
+        \App\Models\AdminSetting::flush_memo();
         $pendientes = $this->claves_pendientes($lead);
         $this->assertNotEmpty($pendientes, 'Precondición: el lead en link_enviado tiene pasos pendientes del embudo.');
 
