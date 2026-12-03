@@ -339,6 +339,12 @@ class LeadFlujoEntradaService
      */
     public static function charla_activa(): bool
     {
+        /* Misión embudo-prueba-y-reunion-lucas: el modo «prueba y reunión» REEMPLAZA a la charla. Con él prendido la charla no está activa
+           aunque su clave siga en '1': así todas sus guardas, bloques y textos se apagan solos, sin tocarlos uno por uno. */
+        if (LeadPruebaYReunionService::activo()) {
+            return false;
+        }
+
         return (string) AdminSetting::get(self::KEY_CHARLA, '1') === '1';
     }
 
@@ -454,6 +460,17 @@ class LeadFlujoEntradaService
     }
 
     /**
+     * Los puntos obligatorios que rigen AHORA: los de hoy ({@see PUNTOS}) o, con el modo «prueba y reunión» prendido, los cuatro mensajes de su
+     * bienvenida ({@see LeadPruebaYReunionService::PUNTOS}), todos del paso 1 (el paso 2 no sale solo en ese modo).
+     *
+     * @return array<string, array{paso: int, clave: string, kind: string}>
+     */
+    public static function puntos(): array
+    {
+        return LeadPruebaYReunionService::activo() ? LeadPruebaYReunionService::PUNTOS : self::PUNTOS;
+    }
+
+    /**
      * El texto literal de un punto, ya con el precio, los días y el link.
      *
      * @param string $punto Clave de {@see PUNTOS}.
@@ -462,11 +479,17 @@ class LeadFlujoEntradaService
      */
     public static function texto_del_punto(string $punto): string
     {
-        if (! isset(self::PUNTOS[$punto])) {
+        $puntos = self::puntos();
+        if (! isset($puntos[$punto])) {
             return '';
         }
 
-        switch (self::PUNTOS[$punto]['clave']) {
+        /* Bienvenida del modo «prueba y reunión»: sus textos son propios. */
+        if (LeadPruebaYReunionService::activo()) {
+            return LeadPruebaYReunionService::texto_del_punto($punto);
+        }
+
+        switch ($puntos[$punto]['clave']) {
             case 'llegada_1':
                 return self::texto_guardado_o_por_defecto(self::KEY_LLEGADA_1, self::DEFAULT_LLEGADA_1);
             case 'llegada_2':
@@ -498,7 +521,9 @@ class LeadFlujoEntradaService
      */
     public static function kind_del_punto(string $punto): ?string
     {
-        return isset(self::PUNTOS[$punto]) ? self::PUNTOS[$punto]['kind'] : null;
+        $puntos = self::puntos();
+
+        return isset($puntos[$punto]) ? $puntos[$punto]['kind'] : null;
     }
 
     /**
@@ -612,6 +637,11 @@ class LeadFlujoEntradaService
      */
     public static function cumple_el_ancla(string $punto, string $texto): bool
     {
+        /* Los cuatro puntos de la bienvenida del modo «prueba y reunión» tienen sus propias anclas. */
+        if (isset(LeadPruebaYReunionService::PUNTOS[$punto])) {
+            return LeadPruebaYReunionService::cumple_el_ancla($punto, $texto);
+        }
+
         $normalizado = LeadOrigenService::normalizar($texto);
         $envuelto    = ' ' . $normalizado . ' ';
 
@@ -665,8 +695,8 @@ class LeadFlujoEntradaService
                 ? $mensaje->edited_content
                 : $mensaje->content));
 
-            foreach (array_keys(self::PUNTOS) as $punto) {
-                $por_kind = (string) $mensaje->system_message_kind === self::PUNTOS[$punto]['kind'];
+            foreach (self::puntos() as $punto => $datos_del_punto) {
+                $por_kind = (string) $mensaje->system_message_kind === $datos_del_punto['kind'];
                 if ($por_kind || ($texto !== '' && self::cumple_el_ancla($punto, $texto))) {
                     $entregados[$punto] = (int) $mensaje->id;
                 }
@@ -714,13 +744,13 @@ class LeadFlujoEntradaService
 
         $debidos = [];
         $ultimo_del_paso_1 = 0;
-        foreach (self::PUNTOS as $punto => $datos) {
+        foreach (self::puntos() as $punto => $datos) {
             if ($datos['paso'] !== 1) {
                 continue;
             }
             /* A quien llegó por otro medio (referido, WhatsApp personal) no se le vuelve a presentar ComercioCity: ya
                sabe qué es y el recurso `referidos` lo prohíbe. El resto del flujo sigue igual. */
-            if ($punto === 'presentacion' && LeadOrigenService::es_externo($lead)) {
+            if (($punto === 'presentacion' || $punto === 'pyr_1') && LeadOrigenService::es_externo($lead)) {
                 continue;
             }
             if (isset($entregados[$punto])) {
@@ -733,6 +763,11 @@ class LeadFlujoEntradaService
         /* Mientras falte algo del paso 1, el paso 2 no se debe. */
         if (! empty($debidos)) {
             return $debidos;
+        }
+
+        /* Modo «prueba y reunión»: no tiene paso 2 literal; después de los cuatro mensajes contesta el agente. */
+        if (LeadPruebaYReunionService::activo()) {
+            return [];
         }
 
         /* Charla antes de la demo: el paso 2 (las dos formas, la página y el link de la prueba) NO sale solo, para ningún lead
@@ -754,7 +789,7 @@ class LeadFlujoEntradaService
 
         /* Quién merece el link de la prueba: el lead de la web o el que, desde su primer mensaje, dice que quiere probar. */
         $quiere_probar = self::es_lead_de_la_web($lead) || self::quiere_probar_desde_el_primer_mensaje($lead);
-        foreach (self::PUNTOS as $punto => $datos) {
+        foreach (self::puntos() as $punto => $datos) {
             if ($datos['paso'] !== 2 || isset($entregados[$punto])) {
                 continue;
             }
@@ -896,8 +931,9 @@ class LeadFlujoEntradaService
             return false;
         }
 
+        $puntos_vigentes = self::puntos();
         foreach ($debidos as $punto) {
-            if (self::PUNTOS[$punto]['paso'] !== 2) {
+            if (! isset($puntos_vigentes[$punto]) || $puntos_vigentes[$punto]['paso'] !== 2) {
                 return false;
             }
         }
@@ -982,7 +1018,8 @@ class LeadFlujoEntradaService
      */
     public static function kinds_automaticos(): array
     {
-        $kinds = array_column(self::PUNTOS, 'kind');
+        /* Los de hoy y los de la bienvenida del modo «prueba y reunión»: son automáticos aunque el modo se apague después. */
+        $kinds = array_merge(array_column(self::PUNTOS, 'kind'), array_column(LeadPruebaYReunionService::PUNTOS, 'kind'));
         $kinds[] = LeadWhatsappOnboardingService::KIND_AUTO;
         $kinds[] = self::KIND_EMBUDO_PASO;
 
@@ -1106,6 +1143,12 @@ class LeadFlujoEntradaService
             return false;
         }
 
+        /* Modo «prueba y reunión»: el primer mensaje con pregunta recibe primero los cuatro mensajes y recién después contesta la IA; así que la IA
+           responde ese primer mensaje cuando YA no se debe ninguno. */
+        if (LeadPruebaYReunionService::activo()) {
+            return empty(self::puntos_debidos($lead));
+        }
+
         return ! empty(self::puntos_debidos($lead));
     }
 
@@ -1129,6 +1172,16 @@ class LeadFlujoEntradaService
     {
         if (! self::en_el_flujo($lead)) {
             return '';
+        }
+
+        /* Modo «prueba y reunión»: su bloque reemplaza al de la charla y al de las dos formas y el link. Un lead que ya está en `acepto_probar` (de la
+           charla, esperando a Juan) conserva el suyo: no se toca (D5). */
+        if (LeadPruebaYReunionService::activo()) {
+            if ((string) $lead->status === 'acepto_probar' && ! LeadOfertaDePruebaService::tiene_prueba($lead)) {
+                return self::bloque_esperando_a_juan();
+            }
+
+            return LeadPruebaYReunionService::bloque_para_el_agente($lead);
         }
 
         if (! in_array((string) $lead->status, self::ESTADOS_CON_EL_BLOQUE, true) || LeadOfertaDePruebaService::tiene_prueba($lead)) {
@@ -1566,6 +1619,13 @@ class LeadFlujoEntradaService
         /* Ronda 8: nunca se le sugiere a un lead vender sin facturar ni elegir qué facturar (el prompt lo dice y el modelo a veces no lo
            respeta, Omar #2556). Va primero: vale para todo mensaje, esté o no en la charla. */
         $parsed = self::sin_facturacion_optativa($parsed, self::el_lead_habla_de_facturar($lead));
+
+        /* Modo «prueba y reunión»: sin demo, sin «acepto probar» y sin Juan; y la reunión con Lucas. Va antes que las guardas de la charla (que con este
+           modo prendido no corren: `charla_activa()` da false). */
+        if (LeadPruebaYReunionService::activo() && self::en_el_flujo($lead)) {
+            $derivado = $gate_rechazo || ! empty($parsed['requiere_intervencion_humana']);
+            $parsed   = LeadPruebaYReunionService::aplicar_las_guardas($lead, $parsed, $derivado);
+        }
 
         /* Charla antes de la demo: las guardas deterministas del sí y del link. Corren aunque el gate haya frenado el paquete o pida
            intervención humana (salvo el aviso de Juan, que no le agrega texto a un paquete derivado). */

@@ -179,6 +179,8 @@ class LeadWhatsappOnboardingSettings
             'flujo_textos_precargados'            => (string) AdminSetting::get(LeadFlujoEntradaService::KEY_TEXTOS_PRECARGADOS, ''),
             /* Charla antes de la demo (misión leads-charla-antes-de-la-demo): el interruptor, PRENDIDO por defecto. El SPA de hoy lo ignora. */
             'charla_antes_de_la_demo_activa'      => LeadFlujoEntradaService::charla_activa(),
+            /* Modo «prueba y reunión» (misión embudo-prueba-y-reunion-lucas): el interruptor, APAGADO por defecto. El SPA de hoy lo ignora. */
+            'prueba_y_reunion_activa'             => LeadPruebaYReunionService::activo(),
             /* Motor de compromisos y leads de otros medios (misión leads-referidos-compromisos, E2): los tres interruptores nacen
              * APAGADOS y los dos nombres de plantilla de Meta. El SPA de hoy los ignora. */
             'compromisos_activo'                  => LeadCompromisoService::activo(),
@@ -234,6 +236,10 @@ class LeadWhatsappOnboardingSettings
          * ni apagarla. Se escribe sólo si vino. */
         if (array_key_exists('charla_antes_de_la_demo_activa', $data) && $data['charla_antes_de_la_demo_activa'] !== null) {
             AdminSetting::set(LeadFlujoEntradaService::KEY_CHARLA, $data['charla_antes_de_la_demo_activa'] ? '1' : '0');
+        }
+        /* El interruptor del modo «prueba y reunión» también es OPCIONAL en el PUT (un SPA que no lo manda no lo cambia). Se escribe sólo si vino. */
+        if (array_key_exists('prueba_y_reunion_activa', $data) && $data['prueba_y_reunion_activa'] !== null) {
+            AdminSetting::set(LeadPruebaYReunionService::KEY_ACTIVO, $data['prueba_y_reunion_activa'] ? '1' : '0');
         }
         /* La textarea vacía llega como null (el middleware convierte '' en null): con la clave presente es «borrar los textos». */
         if (array_key_exists('flujo_textos_precargados', $data)) {

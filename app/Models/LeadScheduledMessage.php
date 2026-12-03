@@ -128,6 +128,12 @@ class LeadScheduledMessage extends Model
     public const CANCELED_ESCALADO = 'escalado';
 
     /**
+     * Misión embudo-prueba-y-reunion-lucas: el paso `nuevo_30m` (la página a los 30 minutos) no salió porque, después de programarlo, ya le llegó al
+     * lead un mensaje nuestro con comerciocity.com: no hace falta mandarle la página dos veces.
+     */
+    public const CANCELED_YA_TIENE_LA_PAGINA = 'ya_tiene_la_pagina';
+
+    /**
      * Estados de un lead a los que NO se les programa ni se les manda un mensaje comercial.
      *
      * 🔴 Es la MISMA lista para las dos puertas —programar y despachar— a propósito. Hasta el

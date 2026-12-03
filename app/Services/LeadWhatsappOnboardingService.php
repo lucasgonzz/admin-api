@@ -259,7 +259,9 @@ class LeadWhatsappOnboardingService
             && LeadFlujoEntradaService::en_el_flujo($lead)
             && (string) $lead->status === 'nuevo'
             && ! LeadOfertaDePruebaService::tiene_prueba($lead)) {
-            if (LeadFlujoEntradaService::tiene_pregunta($primer_mensaje)) {
+            /* Modo «prueba y reunión»: aunque el primer mensaje pregunte, primero salen los cuatro mensajes de la bienvenida y recién después contesta la
+               IA (se agenda al salir el cuarto, en `enviar_puntos_del_flujo`). Sin el modo, con pregunta no sale ningún literal: contesta la IA. */
+            if (LeadFlujoEntradaService::tiene_pregunta($primer_mensaje) && ! LeadPruebaYReunionService::activo()) {
                 Log::channel('daily')->info('LeadWhatsappOnboarding: flujo de entrada; el primer mensaje pregunta, le contesta la IA.', [
                     'lead_id' => $lead->id,
                 ]);
@@ -457,6 +459,18 @@ class LeadWhatsappOnboardingService
         }
         if (in_array('link_prueba', $debidos, true)) {
             LeadFlujoEntradaService::marcar_link_enviado($lead, LeadFlujoEntradaService::texto_del_punto('link_prueba'));
+        }
+
+        /* Modo «prueba y reunión» (misión embudo-prueba-y-reunion-lucas): salió el cuarto mensaje con el lead todavía en `nuevo`. Se programan la página a los
+           30 minutos (`nuevo_30m`) y el seguimiento de las 22 h, anclados en este momento. Y si el primer mensaje del lead traía una pregunta, recién
+           ahora se agenda la IA para contestarla: así el orden es siempre los cuatro mensajes y después la respuesta. */
+        if (in_array('pyr_4', $debidos, true) && (string) $lead->status === 'nuevo') {
+            LeadEmbudoSeguimientosService::programar_para_estado($lead, Carbon::now(), false);
+
+            $primero = LeadFlujoEntradaService::primer_mensaje_del_lead($lead);
+            if ($primero !== null && LeadFlujoEntradaService::tiene_pregunta($primero)) {
+                (new LeadAiSuggestionScheduler())->schedule_after_lead_inbound((int) $lead->id);
+            }
         }
     }
 

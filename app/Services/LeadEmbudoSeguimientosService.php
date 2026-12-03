@@ -66,6 +66,27 @@ class LeadEmbudoSeguimientosService
      */
     private const PASOS_SIN_CHARLA = ['conversando_dia_3'];
 
+    /** Prefijo de la clave de `admin_settings` que pisa el texto de un paso EN MODO «PRUEBA Y REUNIÓN» (misión embudo-prueba-y-reunion-lucas). */
+    private const PREFIJO_TEXTO_PYR = 'lead_embudo_paso_pyr_';
+
+    /**
+     * Seguimiento `conversando_22h` de quien YA contó su dolor EN MODO «PRUEBA Y REUNIÓN»: retoma lo que contó y le ofrece el link de la prueba
+     * (en la charla ofrecía a Juan; ya no hay llamadas de Juan).
+     */
+    public const TEXTO_CONVERSANDO_CON_DOLOR_PYR = '¿Seguimos con lo que me contaste? Si querés, te paso el link para que pruebes el sistema gratis 7 días con tu negocio.';
+
+    /**
+     * Textos por defecto de los pasos de texto libre EN MODO «PRUEBA Y REUNIÓN». `nuevo_30m` es el quinto mensaje de la bienvenida (la página, a los
+     * 30 minutos sin respuesta); `nuevo_22h` y `conversando_22h` siguen la charla (rubro y qué le cuesta). Ninguno nombra a Juan.
+     *
+     * @var array<string, string>
+     */
+    private const TEXTOS_PYR = [
+        'nuevo_30m'       => LeadPruebaYReunionService::DEFAULT_PAGINA,
+        'nuevo_22h'       => 'Te escribo de nuevo por si te quedó pendiente: contame qué tipo de negocio tenés y qué es lo que más te cuesta hoy (stock, precios, caja…), así te cuento cómo lo resolvemos.',
+        'conversando_22h' => '¿Seguimos? Contame qué es lo que más te complica hoy en el negocio y te cuento cómo lo resolvemos con ComercioCity.',
+    ];
+
     /** Prefijo de la clave de `admin_settings` con el nombre de la plantilla de un paso. */
     private const PREFIJO_PLANTILLA = 'lead_embudo_plantilla_';
 
@@ -113,6 +134,26 @@ class LeadEmbudoSeguimientosService
             ['paso' => 'link_dia_3', 'horas' => 72, 'modo' => self::PLANTILLA],
         ],
     ];
+
+    /**
+     * Los pasos de un estado, según el modo: los de {@see PASOS} o, con el modo «prueba y reunión» prendido, los de `nuevo` cambian: el de 3 horas se
+     * reemplaza por el de 30 minutos (la página). El desfase es `horas` o `minutos` (lo que traiga el paso).
+     *
+     * @param string $estado Estado del lead.
+     *
+     * @return array<int, array<string, mixed>> Vacío si el estado no tiene pasos.
+     */
+    public static function pasos_del_estado(string $estado): array
+    {
+        if ($estado === 'nuevo' && LeadPruebaYReunionService::activo()) {
+            return [
+                ['paso' => 'nuevo_30m', 'minutos' => 30, 'modo' => self::TEXTO],
+                ['paso' => 'nuevo_22h', 'horas' => 22, 'modo' => self::TEXTO],
+            ];
+        }
+
+        return isset(self::PASOS[$estado]) ? self::PASOS[$estado] : [];
+    }
 
     /**
      * Textos por defecto de los pasos de texto libre (borradores: se pisan desde `admin_settings`, clave
@@ -228,7 +269,8 @@ class LeadEmbudoSeguimientosService
         /* Lo programado para otro estado ya no corresponde: el lead cambió de estado. */
         self::cancelar_pendientes_de_otros_estados($lead, $estado);
 
-        if (! isset(self::PASOS[$estado])) {
+        $pasos_del_estado = self::pasos_del_estado($estado);
+        if (empty($pasos_del_estado)) {
             return;
         }
 
@@ -236,13 +278,13 @@ class LeadEmbudoSeguimientosService
         $ancla = $ancla !== null ? $ancla->copy() : self::ultimo_mensaje_del_lead($lead, $ahora);
         $expira = self::cuando_cierra_la_ventana($lead);
 
-        foreach (self::PASOS[$estado] as $definicion) {
+        foreach ($pasos_del_estado as $definicion) {
             $paso = $definicion['paso'];
             $es_texto = $definicion['modo'] === self::TEXTO;
 
             /* Charla antes de la demo: este paso no sale. Si ya había una fila pendiente (se programó antes de prender la charla), se
                cancela acá: el despacho (`LeadScheduledMessageService`) no se toca. Reusa `CANCELED_REANCLADO` (no hay constante propia). */
-            if (in_array($paso, self::PASOS_SIN_CHARLA, true) && LeadFlujoEntradaService::en_charla($lead)) {
+            if (in_array($paso, self::PASOS_SIN_CHARLA, true) && (LeadFlujoEntradaService::en_charla($lead) || LeadPruebaYReunionService::activo())) {
                 $sobrantes = LeadScheduledMessage::query()
                     ->where('lead_id', (int) $lead->id)
                     ->where('paso_embudo', $paso)
@@ -278,7 +320,11 @@ class LeadEmbudoSeguimientosService
                 continue;
             }
 
-            $cuando = self::momento_del_paso($ancla->copy()->addHours($definicion['horas']), $es_texto, $expira, $ahora);
+            /* El desfase de un paso es en horas o, si trae `minutos` (el de la página a los 30 minutos), en minutos. */
+            $momento_pedido = isset($definicion['minutos'])
+                ? $ancla->copy()->addMinutes((int) $definicion['minutos'])
+                : $ancla->copy()->addHours((int) $definicion['horas']);
+            $cuando = self::momento_del_paso($momento_pedido, $es_texto, $expira, $ahora);
 
             if ($cuando === null) {
                 /* No cabe (fuera de la ventana de 24 h): no se programa y, si había uno pendiente, se saca. */
@@ -306,7 +352,8 @@ class LeadEmbudoSeguimientosService
                 'template_name'            => $es_texto ? null : $plantilla,
                 'template_language'        => $es_texto ? null : self::idioma_de_la_plantilla($plantilla),
                 'template_variables'       => $es_texto ? null : [self::nombre_del_lead($lead)],
-                'cancel_if_lead_replies'   => false,
+                /* La página a los 30 minutos sólo sale si el lead NO escribió después de los cuatro mensajes. */
+                'cancel_if_lead_replies'   => $paso === 'nuevo_30m',
                 'baseline_lead_message_id' => self::id_del_ultimo_mensaje_del_lead($lead),
                 'status'                   => LeadScheduledMessage::STATUS_PENDIENTE,
                 'created_by_admin_id'      => null,
@@ -548,7 +595,8 @@ class LeadEmbudoSeguimientosService
      */
     public static function no_sale_en_la_charla(LeadScheduledMessage $paso, Lead $lead): bool
     {
-        return in_array((string) $paso->paso_embudo, self::PASOS_SIN_CHARLA, true) && LeadFlujoEntradaService::en_charla($lead);
+        return in_array((string) $paso->paso_embudo, self::PASOS_SIN_CHARLA, true)
+            && (LeadFlujoEntradaService::en_charla($lead) || LeadPruebaYReunionService::activo());
     }
 
     /**
@@ -592,6 +640,23 @@ class LeadEmbudoSeguimientosService
      */
     public static function texto_del_paso(string $paso, ?Lead $lead = null): string
     {
+        /* Modo «prueba y reunión»: los pasos con texto propio leen primero su clave `lead_embudo_paso_pyr_<paso>` y, si no, el texto del modo
+           ({@see TEXTOS_PYR}); quien ya contó su dolor recibe el seguimiento que ofrece el link de la prueba. Ninguno nombra a Juan. */
+        if (LeadPruebaYReunionService::activo() && isset(self::TEXTOS_PYR[$paso])) {
+            if ($paso === 'conversando_22h' && $lead !== null) {
+                $ficha = is_array($lead->ficha_vendedor) ? $lead->ficha_vendedor : [];
+                if (trim((string) ($ficha['dolor'] ?? '')) !== '') {
+                    return self::TEXTO_CONVERSANDO_CON_DOLOR_PYR;
+                }
+            }
+
+            return str_replace(
+                '{link_prueba}',
+                LeadOfertaDePruebaService::link(),
+                LeadPruebaYReunionService::texto_guardado_o_por_defecto(self::PREFIJO_TEXTO_PYR . $paso, self::TEXTOS_PYR[$paso])
+            );
+        }
+
         /* Quien ya contó su dolor no recibe de nuevo la pregunta genérica (solo en la charla, que es donde esa pregunta existe). */
         if ($paso === 'conversando_22h' && $lead !== null && LeadFlujoEntradaService::charla_activa()) {
             $ficha = is_array($lead->ficha_vendedor) ? $lead->ficha_vendedor : [];

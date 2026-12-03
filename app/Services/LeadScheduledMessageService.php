@@ -734,6 +734,11 @@ class LeadScheduledMessageService
         }
         LeadEmbudoSeguimientosService::poner_el_texto_de_la_charla($programado, $lead);
 
+        /* Modo «prueba y reunión»: la página a los 30 minutos no se manda si ya salió un mensaje nuestro con comerciocity.com después de programarla. */
+        if ((string) $programado->paso_embudo === 'nuevo_30m' && $this->ya_se_le_dio_la_pagina($programado)) {
+            return $this->marcar_cancelado($programado, LeadScheduledMessage::CANCELED_YA_TIENE_LA_PAGINA);
+        }
+
         if (! LeadEmbudoSeguimientosService::hay_conversacion_pendiente($lead)) {
             return null;
         }
@@ -755,6 +760,39 @@ class LeadScheduledMessageService
         $programado->save();
 
         return LeadScheduledMessage::STATUS_PENDIENTE;
+    }
+
+    /**
+     * ¿Ya le salió al lead, después de programado este paso, un mensaje nuestro (del sistema, de la IA o de un setter) que lleva la página
+     * comerciocity.com? Se mira lo efectivamente enviado (el texto editado, si lo hubo) y no los eventos de estado.
+     *
+     * @param LeadScheduledMessage $programado Paso `nuevo_30m`.
+     *
+     * @return bool
+     */
+    private function ya_se_le_dio_la_pagina(LeadScheduledMessage $programado): bool
+    {
+        $desde = $programado->created_at;
+
+        $mensajes = LeadMessage::query()
+            ->where('lead_id', (int) $programado->lead_id)
+            ->whereIn('sender', ['sistema', 'setter'])
+            ->where('status', 'enviado')
+            ->where('is_status_event', false)
+            ->whereNotNull('sent_at')
+            ->when($desde !== null, function ($query) use ($desde) {
+                $query->where('sent_at', '>=', $desde);
+            })
+            ->get();
+
+        foreach ($mensajes as $mensaje) {
+            $texto = trim((string) ($mensaje->edited_content !== null && trim((string) $mensaje->edited_content) !== '' ? $mensaje->edited_content : $mensaje->content));
+            if ($texto !== '' && LeadFlujoEntradaService::cumple_el_ancla('pagina', $texto)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
