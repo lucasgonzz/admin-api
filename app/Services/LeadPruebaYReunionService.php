@@ -167,6 +167,42 @@ class LeadPruebaYReunionService
         }
     }
 
+    /**
+     * ¿La IA todavía tiene que contestar el primer mensaje (con pregunta) de este lead, aunque las cuatro burbujas automáticas ya salieron?
+     *
+     * Las burbujas son mensajes del sistema con id de WhatsApp y por eso `has_unanswered_lead_messages()` ya no ve el primer mensaje como
+     * pendiente. Este chequeo lo cubre SÓLO con el modo prendido y SÓLO si: el lead tiene un único mensaje, ese mensaje pregunta, ya salieron los
+     * cuatro (`ia_contesta_el_primer_mensaje`) y todavía no hay una respuesta del agente (un mensaje del sistema, enviado o sugerido, que no sea de
+     * los kinds automáticos). Así no se duplica la respuesta si la IA ya contestó.
+     *
+     * @param Lead $lead
+     *
+     * @return bool
+     */
+    public static function la_ia_debe_contestar_el_primer_mensaje(Lead $lead): bool
+    {
+        if (! self::activo()) {
+            return false;
+        }
+
+        $mensajes_del_lead = \App\Models\LeadMessage::query()->where('lead_id', (int) $lead->id)->where('sender', 'lead')->where('is_status_event', false)->count();
+        if ($mensajes_del_lead !== 1 || ! LeadFlujoEntradaService::ia_contesta_el_primer_mensaje((int) $lead->id)) {
+            return false;
+        }
+
+        $ya_contesto = \App\Models\LeadMessage::query()
+            ->where('lead_id', (int) $lead->id)
+            ->where('sender', 'sistema')
+            ->where('is_status_event', false)
+            ->whereIn('status', ['enviado', 'sugerido'])
+            ->where(function ($query) {
+                $query->whereNull('system_message_kind')->orWhereNotIn('system_message_kind', LeadFlujoEntradaService::kinds_automaticos());
+            })
+            ->exists();
+
+        return ! $ya_contesto;
+    }
+
     // ------------------------------------------------------------------------------------------
     // Bloque para el agente
     // ------------------------------------------------------------------------------------------
