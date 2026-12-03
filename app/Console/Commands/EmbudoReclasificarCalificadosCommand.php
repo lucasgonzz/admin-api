@@ -158,7 +158,15 @@ class EmbudoReclasificarCalificadosCommand extends Command
         $falta_la_tarjeta   = $tarjeta === null;
         $esta_en_otra       = $tarjeta !== null && (int) $tarjeta->stage_id !== (int) $destino->id;
         $otro_responsable   = $tarjeta !== null && (int) $tarjeta->owner_admin_id !== $lucas_id;
-        $falta_el_sello     = empty($ficha['calificado_at']);
+        /* La ficha guarda el sello y, si se sabe, los empleados (no hace falta el plazo: eso lo contó o no el lead). */
+        $ficha_nueva        = $ficha;
+        if (empty($ficha_nueva['calificado_at'])) {
+            $ficha_nueva['calificado_at'] = '__sello__';
+        }
+        if (! isset($ficha_nueva['empleados']) && (int) $lead->cantidad_empleados > 0) {
+            $ficha_nueva['empleados'] = (int) $lead->cantidad_empleados;
+        }
+        $falta_el_sello     = $ficha_nueva !== $ficha;
         $tareas_de_juan     = $cambia_el_estado ? $this->tareas_de_juan_abiertas($lead) : 0;
 
         if (! $cambia_el_estado && ! $falta_la_tarjeta && ! $esta_en_otra && ! $otro_responsable && ! $falta_el_sello && $tareas_de_juan === 0) {
@@ -179,7 +187,7 @@ class EmbudoReclasificarCalificadosCommand extends Command
 
         $nota = 'Reclasificado como calificado (' . \App\Helpers\AppTime::now()->format('d/m/Y') . ').' . ($nota_extra !== '' ? ' ' . $nota_extra : '');
 
-        DB::transaction(function () use ($lead, $cambia_el_estado, $estado_final, $tarjeta, $falta_la_tarjeta, $esta_en_otra, $otro_responsable, $falta_el_sello, $ficha, $tablero, $oportunidades, $pipeline, $destino, $clave_destino, $lucas_id, $nota) {
+        DB::transaction(function () use ($lead, $cambia_el_estado, $estado_final, $tarjeta, $falta_la_tarjeta, $esta_en_otra, $otro_responsable, $falta_el_sello, $ficha_nueva, $tablero, $oportunidades, $pipeline, $destino, $clave_destino, $lucas_id, $nota) {
             /* 1. Estado: `Lead::saved` mete la tarjeta a Calificados si no tenía y cuenta como LeadSubmitted para Meta. Las tareas de Juan se cierran. */
             if ($cambia_el_estado) {
                 $lead->status = $estado_final;
@@ -189,7 +197,10 @@ class EmbudoReclasificarCalificadosCommand extends Command
 
             /* 2. Ficha: el sello evita que Martín le repita el aviso de que lo contactamos. */
             if ($falta_el_sello) {
-                $ficha['calificado_at'] = \App\Helpers\AppTime::now()->toIso8601String();
+                $ficha = $ficha_nueva;
+                if ($ficha['calificado_at'] === '__sello__') {
+                    $ficha['calificado_at'] = \App\Helpers\AppTime::now()->toIso8601String();
+                }
                 DB::table('leads')->where('id', (int) $lead->id)->update(['ficha_vendedor' => json_encode($ficha, JSON_UNESCAPED_UNICODE)]);
             }
 

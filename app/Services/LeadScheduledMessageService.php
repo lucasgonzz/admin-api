@@ -726,6 +726,11 @@ class LeadScheduledMessageService
             return $this->marcar_cancelado($programado, LeadScheduledMessage::CANCELED_CAMBIO_DE_ESTADO);
         }
 
+        /* Ronda 2 del modo «prueba y reunión»: los pasos `link_*` (con el link de la prueba) que quedaron pendientes de antes del modo no salen. */
+        if (LeadPruebaYReunionService::activo() && strpos((string) $programado->paso_embudo, 'link_') === 0) {
+            return $this->marcar_cancelado($programado, LeadScheduledMessage::CANCELED_SIN_LINK_EN_EL_MODO);
+        }
+
         /* Charla antes de la demo: una fila programada ANTES de prender la charla guarda el texto viejo (las dos formas, la prueba gratis) o es
            la plantilla del día 3 que ofrece el link. El día 3 no sale; los textos se reemplazan por el de la charla vigente. Reusa
            `CANCELED_REANCLADO` (no hay constante propia). */

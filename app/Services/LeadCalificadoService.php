@@ -216,6 +216,12 @@ class LeadCalificadoService
 
         $validacion = self::validar($lead, $parsed);
 
+        /* Un lead ya calificado (`calificado_at` sellado, por Martín o por la reclasificación) no se vuelve a validar: `{"pidio_demo": true}` solo alcanza. */
+        if ($ya_calificado) {
+            $validacion['ok']     = true;
+            $validacion['faltan'] = [];
+        }
+
         /* No cumple: el estado vuelve al actual, se quita el objeto y no se promete un contacto que nadie va a hacer (P1, opción A). */
         if (! $validacion['ok']) {
             unset($parsed['calificado']);
@@ -333,13 +339,19 @@ class LeadCalificadoService
      */
     private static function guardar_la_ficha(Lead $lead, array $ficha_previa, array $datos, bool $pidio_demo, bool $ya_calificado): void
     {
-        $ficha = array_merge($ficha_previa, [
+        /* Sólo se escribe lo que se sabe: un lead ya calificado sin plazo (reclasificado) no pierde lo que tenía por un vacío. */
+        $nuevos = [
             'empleados'     => $datos['empleados'],
             'dolor'         => $datos['problema'],
             'plazo'         => $datos['plazo'],
             'plazo_semanas' => $datos['plazo_semanas'],
-            'pidio_demo'    => $pidio_demo,
-        ]);
+        ];
+        foreach ($nuevos as $clave => $valor) {
+            if ($valor === null || $valor === '') {
+                unset($nuevos[$clave]);
+            }
+        }
+        $ficha = array_merge($ficha_previa, $nuevos, ['pidio_demo' => $pidio_demo]);
         if (! $ya_calificado) {
             $ficha['calificado_at'] = \App\Helpers\AppTime::now()->toIso8601String();
         }
@@ -389,7 +401,7 @@ class LeadCalificadoService
 
         $limpio = self::sacar_oraciones($mensaje, function (string $oracion): bool {
             /* Normalizada: minúsculas, sin tildes ni signos («Te vamos a contactar…» → «te vamos a contactar»). */
-            return preg_match('/\b(te (vamos a|va a) (contactar|escribir|llamar|pasar)|te (contactamos|contacta|contactara|escribimos|llamamos)|lucas te (contacta|contactara|escribe|escribira|llama|llamara|va a)|te (escribe|llama|contacta) lucas)\b/', LeadOrigenService::normalizar($oracion)) === 1;
+            return preg_match('/\b(te (vamos a )?contact(ar|amos)|lucas (te|lo) (contacta|escribe|llama|va a (contactar|escribir|llamar))|te (escribimos|llamamos|vamos a (escribir|llamar))|(cuando|apenas) (te|lo) contacte(mos)?|te contacte|lo contacte)\b/', LeadOrigenService::normalizar($oracion)) === 1;
         });
 
         if ($limpio !== $mensaje) {
