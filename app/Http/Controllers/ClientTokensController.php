@@ -318,6 +318,8 @@ class ClientTokensController extends Controller
         // Lo que quedó en el corte por modelo sin pareja: se agrega con la forma completa. Sus
         // llamadas son todas costeadas por definición: no hay otro corte contra el que falten.
         foreach ($por_id as $fila) {
+            // El corte por modelo no sabe el rol: esta persona sólo vino de ahí (misión asistente-empleados).
+            $fila['rol']                = null;
             $fila['cobertura_parcial']  = false;
             $fila['llamadas_costeadas'] = (int) $fila['llamadas'];
 

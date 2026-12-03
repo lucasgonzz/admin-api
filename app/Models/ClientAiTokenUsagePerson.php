@@ -20,6 +20,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property string      $fecha                       Día del consumo (en la zona del comercio).
  * @property int         $auth_user_id                Usuario de la base del cliente; 0 = automático.
  * @property string|null $nombre                      Nombre resuelto por el cliente.
+ * @property string|null $rol                         'dueno' | 'empleado'; null = no informado o proceso automático.
  * @property int         $llamadas                    Llamadas de esa persona ese día.
  * @property int         $input_tokens                Tokens de prompt que no salieron de la caché.
  * @property int         $output_tokens               Tokens generados.
@@ -50,6 +51,14 @@ class ClientAiTokenUsagePerson extends Model
      * puntas que lean esta tabla digan lo mismo.
      */
     const ETIQUETA_AUTOMATICO = 'Procesos automáticos';
+
+    /**
+     * Roles que el `empresa-api` puede informar para una persona (misión asistente-empleados, 3/12/2026).
+     * Cualquier otro valor se guarda null.
+     *
+     * @var array<int, string>
+     */
+    const ROLES = ['dueno', 'empleado'];
 
     /**
      * Los cuatro contadores que se suman. Mismo orden y mismos nombres que en `ClientAiTokenUsage`.
@@ -132,6 +141,7 @@ class ClientAiTokenUsagePerson extends Model
                     'auth_user_id'  => $clave === self::AUTOMATICO ? null : $clave,
                     'es_automatico' => $clave === self::AUTOMATICO,
                     'nombre'        => null,
+                    'rol'           => null,
                     'llamadas'      => 0,
                     'tokens'        => 0,
                 ];
@@ -144,6 +154,11 @@ class ClientAiTokenUsagePerson extends Model
             $nombre = trim((string) $fila->nombre);
             if ($nombre !== '') {
                 $personas[$clave]['nombre'] = $nombre;
+            }
+
+            /* El rol, igual que el nombre: gana el último informado (los días van de más viejo a más nuevo). */
+            if (in_array($fila->rol, self::ROLES, true)) {
+                $personas[$clave]['rol'] = $fila->rol;
             }
 
             $personas[$clave]['llamadas'] += (int) $fila->llamadas;
@@ -159,6 +174,8 @@ class ClientAiTokenUsagePerson extends Model
             // El centinela se nombra al leer, siempre igual, incluso si el cliente mandó un nombre.
             if ($persona['es_automatico']) {
                 $personas[$clave]['nombre'] = self::ETIQUETA_AUTOMATICO;
+                // Los procesos automáticos no tienen persona detrás, así que tampoco rol.
+                $personas[$clave]['rol']    = null;
                 continue;
             }
 

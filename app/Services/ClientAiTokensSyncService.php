@@ -507,9 +507,17 @@ class ClientAiTokensSyncService
 
             $nombre = trim((string) (isset($fila['nombre']) ? $fila['nombre'] : ''));
 
+            /* Rol de la persona (misión asistente-empleados, 3/12/2026): `dueno` o `empleado`. Cualquier otra
+             * cosa —un valor raro, un tipo que no es texto, o la ausencia del campo en un `empresa-api`
+             * viejo— se guarda null: el admin no inventa roles. Comparación estricta a propósito. */
+            $rol = isset($fila['rol']) && in_array($fila['rol'], ClientAiTokenUsagePerson::ROLES, true)
+                ? $fila['rol']
+                : null;
+
             ClientAiTokenUsagePerson::updateOrCreate($clave, [
                 // Vacío se guarda como null: "el cliente no informó el nombre" no es "se llama ''".
                 'nombre'                      => $nombre === '' ? null : mb_substr($nombre, 0, 120),
+                'rol'                         => $rol,
                 'llamadas'                    => (int) (isset($fila['llamadas']) ? $fila['llamadas'] : 0),
                 'input_tokens'                => (int) (isset($fila['input_tokens']) ? $fila['input_tokens'] : 0),
                 'output_tokens'               => (int) (isset($fila['output_tokens']) ? $fila['output_tokens'] : 0),
