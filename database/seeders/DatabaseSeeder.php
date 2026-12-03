@@ -68,6 +68,8 @@ class DatabaseSeeder extends Seeder
             PipelineLeadSeeder::class,
             // Las 8 columnas del tablero de Juan sobre el pipeline anterior (idempotente).
             PipelineLeadTableroJuanSeeder::class,
+            // Las columnas del embudo de calificados (Calificados, Demo, En prueba, Videollamada…) sobre el pipeline anterior (idempotente).
+            PipelineLeadCalificadosSeeder::class,
         ]);
 
         // Plantilla base de variables .env de empresa-api: solo siembra si no hay filas de ese scope.

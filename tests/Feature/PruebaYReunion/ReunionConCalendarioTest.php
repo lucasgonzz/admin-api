@@ -4,6 +4,7 @@ namespace Tests\Feature\PruebaYReunion;
 
 use App\Models\AdminTask;
 use App\Services\LeadFlujoEntradaService;
+use App\Services\ReunionConLucasService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Tests\TestCase;
@@ -68,7 +69,7 @@ class ReunionConCalendarioTest extends TestCase
     public function test_bloque_ofrece_horarios_libres(): void
     {
         $lead   = $this->lead_con_la_bienvenida('link_enviado');
-        $bloque = LeadFlujoEntradaService::bloque_para_el_agente($lead);
+        $bloque = ReunionConLucasService::bloque_para_el_agente(true);
 
         $this->assertTextoContieneSinMayusculas('REUNIÓN CON LUCAS', $bloque, 'El bloque es la reunión con Lucas');
         $this->assertTextoContiene('reunion_lucas', $bloque, 'Le dice cómo devolver la elección');
@@ -109,12 +110,12 @@ class ReunionConCalendarioTest extends TestCase
         $lead->email = 'dueno@ferreteria.test';
         $lead->save();
 
-        $horarios = $this->horarios_del_bloque(LeadFlujoEntradaService::bloque_para_el_agente($lead->fresh()));
+        $horarios = $this->horarios_del_bloque(ReunionConLucasService::bloque_para_el_agente(true));
         $this->assertNotEmpty($horarios, 'Precondición: el bloque ofrece horarios.');
         $elegido = $horarios[0];
         $inicio  = Carbon::parse($elegido, 'America/Argentina/Buenos_Aires');
 
-        $mensaje = $this->turno($lead, $this->paquete_ia(
+        $mensaje = $this->aplicar_la_reunion($lead, $this->paquete_ia(
             'Perfecto, quedamos para ese horario.',
             'link_enviado',
             'conversacional',
@@ -149,18 +150,37 @@ class ReunionConCalendarioTest extends TestCase
     public function test_idempotente(): void
     {
         $lead     = $this->lead_con_la_bienvenida('link_enviado');
-        $horarios = $this->horarios_del_bloque(LeadFlujoEntradaService::bloque_para_el_agente($lead));
+        $horarios = $this->horarios_del_bloque(ReunionConLucasService::bloque_para_el_agente(true));
         $this->assertNotEmpty($horarios, 'Precondición: el bloque ofrece horarios.');
         $paquete  = $this->paquete_ia('Perfecto, quedamos.', 'link_enviado', 'conversacional', [], ['reunion_lucas' => ['inicio' => $horarios[0]]]);
 
-        $this->turno($lead, $paquete);
+        $this->aplicar_la_reunion($lead, $paquete);
         $this->assertCount(1, $this->eventos_creados_en_google(), 'Precondición: el primer turno creó el evento.');
 
         $this->avanzar(120);
         $this->mensaje_del_lead($lead, 'Dale, confirmo');
-        $this->turno($lead, $paquete);
+        $this->aplicar_la_reunion($lead, $paquete);
 
         $this->assertCount(1, $this->eventos_creados_en_google(), 'El segundo turno no crea otro evento.');
         $this->assertSame(1, AdminTask::query()->where('lead_id', $lead->id)->where('created_via', 'reunion_lucas')->count(), 'Ni otra tarea.');
+    }
+
+    /**
+     * Aplica la reunión con Lucas sobre un paquete del agente y devuelve el mensaje resultante con la forma de un `LeadMessage` (`content`).
+     *
+     * Ronda 2 (3/12/2026): Martín ya NO propone ni agenda reuniones y `LeadPruebaYReunionService` descarta la clave `reunion_lucas`; el
+     * servicio de la reunión queda apagado pero intacto (E5). Estos tests lo siguen fijando por su punto de entrada propio
+     * (`ReunionConLucasService::aplicar`), con las mismas aserciones de la ronda 1.
+     *
+     * @param \App\Models\Lead        $lead
+     * @param array<string, mixed> $paquete Paquete del agente con `reunion_lucas`.
+     *
+     * @return \stdClass Con `content`: el `mensaje_sugerido` que sale al lead.
+     */
+    private function aplicar_la_reunion(\App\Models\Lead $lead, array $paquete): \stdClass
+    {
+        $resultado = \App\Services\ReunionConLucasService::aplicar($lead->fresh(), $paquete);
+
+        return (object) ['content' => (string) (isset($resultado['mensaje_sugerido']) ? $resultado['mensaje_sugerido'] : '')];
     }
 }

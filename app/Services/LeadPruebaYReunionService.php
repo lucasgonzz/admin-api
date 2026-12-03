@@ -11,7 +11,12 @@ use App\Services\Prueba\PruebaSettings;
  *
  * Lucas (3/12/2026) volvió a las bases: apuntar a los clientes ideales (distribuidoras, ferreterías y supermercados), sacar las llamadas de Juan
  * y que el agente de leads (Martín) haga tres cosas: (1) recibir al lead con cuatro mensajes cortos y, si no contesta en 30 minutos, mostrarle la
- * página; (2) cualificarlo y ofrecerle la prueba gratis de 7 días; (3) si le gusta, coordinar una reunión con Lucas, el dueño.
+ * página; (2) cualificarlo; (3) avisarle al calificado que lo contactamos.
+ *
+ * RONDA 2 (mismo día, «calificados para Lucas»): Martín ya NO manda el link de la prueba ni propone ni agenda reuniones. Califica con tres criterios
+ * (al menos 1 empleado, 1 problema claro, quiere resolverlo en 1 a 6 semanas; {@see LeadCalificadoService}); al calificado le avisa que lo vamos a
+ * contactar lo antes posible para pasarle el acceso a la prueba (o a la demo) y su tarjeta entra sola a «Calificados» del pipeline de leads, donde
+ * Lucas lo trabaja a mano (videollamada, prueba, demo). `ReunionConLucasService` queda apagado pero intacto.
  *
  * Este servicio concentra lo propio del modo para no engordar `LeadFlujoEntradaService` ni `LeadAiService`:
  *  - el interruptor ({@see activo()}), apagado por defecto: con el modo apagado el comportamiento es EXACTAMENTE el de antes;
@@ -253,9 +258,10 @@ class LeadPruebaYReunionService
     /**
      * El bloque que Martín lee en cada turno de un lead del flujo cuando el modo está prendido. Reemplaza al de la charla y al de las dos formas y el
      * link:
-     *  - lead sin prueba en `nuevo`, `contactado`, `calificado` o `en_pausa`: «PRUEBA Y REUNIÓN» (cualificar → prueba → reunión);
-     *  - lead en `link_enviado`: su variante (ayudarlo a crear la prueba con el mismo link y, si le gustó, la reunión);
-     *  - lead que ya tiene su prueba: el texto de «ya creó su prueba» más la sección de la reunión;
+     *  - lead sin prueba en `nuevo`, `contactado`, `calificado` o `en_pausa`: «PRUEBA Y REUNIÓN» (cualificar con los tres criterios);
+     *  - ese mismo lead, si ya fue calificado (`ficha_vendedor.calificado_at`): la variante corta «no repitas el aviso»;
+     *  - lead en `link_enviado` (recibió el link antes de la ronda 2): su variante «no se lo reenvíes»;
+     *  - lead que ya tiene su prueba: el texto de «ya creó su prueba» (sin la reunión: la coordina Lucas);
      *  - cualquier otro estado: '' (rige lo de siempre).
      *
      * @param Lead $lead
@@ -266,11 +272,12 @@ class LeadPruebaYReunionService
     {
         $estado = (string) $lead->status;
 
-        /* Lead que ya tiene su prueba (borde: el webhook lo suele mandar a Soporte, pero si escribe por esta línea): su texto de siempre y la reunión. */
+        /* Lead que ya tiene su prueba (borde: el webhook lo suele mandar a Soporte, pero si escribe por esta línea): su texto de siempre. */
         if (LeadOfertaDePruebaService::tiene_prueba($lead)) {
-            return LeadOfertaDePruebaService::bloque_para_el_agente($lead) . ReunionConLucasService::bloque_para_el_agente(true);
+            return LeadOfertaDePruebaService::bloque_para_el_agente($lead);
         }
 
+        $ficha = is_array($lead->ficha_vendedor) ? $lead->ficha_vendedor : [];
         if ($estado === 'link_enviado') {
             return self::bloque_con_el_link_enviado();
         }
@@ -279,84 +286,97 @@ class LeadPruebaYReunionService
             return '';
         }
 
-        return self::bloque_principal($estado);
+        if (! empty($ficha['calificado_at'])) {
+            return self::bloque_ya_calificado();
+        }
+
+        return self::bloque_principal();
     }
 
     /**
-     * El bloque principal «PRUEBA Y REUNIÓN» de un lead que todavía no tiene prueba.
-     *
-     * @param string $estado Estado del lead.
+     * Los tres criterios de un lead calificado y cómo devolverlo en el paquete (lo comparten los tres bloques que califican).
      *
      * @return string
      */
-    private static function bloque_principal(string $estado): string
+    private static function texto_de_los_tres_criterios(): string
     {
-        $hay_lugar = LeadFlujoEntradaService::hay_lugar_en_el_pool();
-        $link      = LeadOfertaDePruebaService::link();
-        $dias      = PruebaSettings::dias_default();
-
-        $txt = "\n\nPRUEBA Y REUNIÓN (esto PISA lo que digan los bloques de arriba y los recursos sobre la propuesta de arranque, calificar, la demo y las\n"
-            . "llamadas):\n"
-            . "  - El camino de este lead es: cualificarlo → prueba gratis de " . $dias . " días → si le gusta la plataforma, una reunión con "
-            . ReunionConLucasService::nombre() . ", el dueño de ComercioCity. No hay demo ni llamadas de nadie del equipo: no prometas ninguna llamada ni\n"
-            . "    ofrezcas una demo.\n"
-            . "  - Los cuatro mensajes de bienvenida (quién sos, qué es ComercioCity, para quién es y que migramos su información) salen solos: no los repitas\n"
-            . "    ni te vuelvas a presentar. Si todavía no salieron, el sistema los agrega solo.\n"
-            . "  - Nuestros clientes ideales son: distribuidoras y mayoristas; ferreterías (corralones, materiales de construcción, sanitarios, pinturerías,\n"
-            . "    buloneras) y supermercados (autoservicios y almacenes grandes). Un lead es CUALIFICADO si su negocio es de esos rubros.\n"
-            . "  - Cualificá con UNA pregunta por mensaje: el rubro (si todavía no lo dijo), algo de su negocio (cuántos negocios o personas, qué vende) y un\n"
-            . "    dolor (qué es lo que más le cuesta hoy: stock, precios, caja, ventas, compras…). Guardalo con guardar_calificacion. Respondé primero lo que\n"
-            . "    preguntó y cómo lo resuelve ComercioCity en una frase (citá el recurso \"posicionamiento\" en fuentes_kb si afirmás una función).\n";
-
-        if ($hay_lugar) {
-            $txt .= "  - Si es CUALIFICADO: ofrecele la prueba gratis de " . $dias . " días con su propio negocio, sin tarjeta, y pasale el link de la prueba textual, en un\n"
-                . "    mensaje corto, con estado_sugerido: \"link_enviado\". Link (copiar textual, sin cambiarle nada): " . $link . "\n"
-                . "  - Nunca preguntes si quiere el link («¿te paso el link?»): si corresponde, mandalo directamente.\n"
-                . "  - Si NO es de esos rubros: atendelo con amabilidad, contestá lo que pregunte y dejale comerciocity.com. No lo empujes a la prueba ni le ofrezcas la\n"
-                . "    reunión; si él pide probar, dale el link igual.\n"
-                . "  - Si pide «cómo arranco», «quiero probar» o dice que le interesa: mandale el link de la prueba textual (estado_sugerido \"link_enviado\"), no\n"
-                . "    comerciocity.com.\n";
-        } else {
-            $txt .= "  - Hoy NO hay lugar para crear pruebas nuevas: si quiere probar, NO le pases ningún link. Decile que una persona del equipo te escribe para darte\n"
-                . "    el acceso, y devolvé requiere_intervencion_humana: true con el motivo. Si NO es de esos rubros: atendelo con amabilidad, contestá lo que\n"
-                . "    pregunte y dejale comerciocity.com.\n";
-        }
-
-        $txt .= "  - Si pide hablar con alguien o que se lo muestren antes de probar: recomendale la prueba, que es la mejor forma de verlo con su propio negocio.\n"
-            . "    Si es CUALIFICADO e insiste en hablar, proponele la reunión (sección de abajo).\n"
-            . "  - Si PREGUNTA precios: contestá con PRECIOS VIGENTES (citá \"" . PreciosVigentesSettings::FUENTE_PARA_EL_GATE . "\" en fuentes_kb) siguiendo su guía.\n"
-            . "  - NO le ofrezcas ayuda con la carga («te doy una mano para subirlo», «pasame tu Excel») ni le pidas la contraseña. Cargar SUS datos es la\n"
-            . "    implementación, que hacemos nosotros: se explica en la reunión.\n"
-            . "  - NO devuelvas estado_sugerido \"acepto_probar\", \"implementacion_pedida\", \"solicita_disponibilidad\" ni \"demo_agendada\", ni agendar_demo:\n"
-            . "    en este modo no existen.\n";
-
-        /* Los leads recién llegados todavía no probaron nada: sólo la salida corta hacia la reunión (sin consultar el calendario). */
-        $txt .= ReunionConLucasService::bloque_para_el_agente($estado !== 'nuevo');
-
-        return $txt;
+        return "  - Un lead es CALIFICADO si cumple las TRES cosas: (1) su negocio tiene al menos 1 empleado (además del dueño; si dice «somos 2», vale),\n"
+            . "    (2) tiene al menos 1 problema concreto que la plataforma resuelve (stock, facturación/ARCA, venta por internet, cuentas corrientes, precios,\n"
+            . "    caja…) y (3) quiere resolverlo en el corto plazo: de 1 a 6 semanas.\n"
+            . "  - Cuando cumple las tres, devolvé estado_sugerido \"calificado\", guardar_calificacion con los empleados y este objeto (plazo_semanas es un\n"
+            . "    ENTERO: 0 si es «ya» o «esta semana»; «en un mes» = 4):\n"
+            . "      \"calificado\": {\"problema\": \"<con sus palabras>\", \"plazo\": \"<con sus palabras>\", \"plazo_semanas\": 2, \"pidio_demo\": false}\n"
+            . "    NO escribas vos el aviso de que lo contactamos: el sistema lo agrega solo al final de tu mensaje.\n";
     }
 
     /**
-     * El bloque de un lead en `link_enviado`: ya tiene el link; se lo ayuda a crear la prueba con el mismo link y, si le gustó o quiere avanzar, la
-     * reunión.
+     * El bloque principal «PRUEBA Y REUNIÓN» de un lead que todavía no fue calificado (sin prueba): cómo cualificarlo con los tres criterios.
+     *
+     * @return string
+     */
+    private static function bloque_principal(): string
+    {
+        $dias = PruebaSettings::dias_default();
+
+        return "\n\nPRUEBA Y REUNIÓN (esto PISA lo que digan los bloques de arriba y los recursos sobre la propuesta de arranque, calificar, la demo, las\n"
+            . "llamadas, el link de la prueba y las reuniones):\n"
+            . "  - Tu trabajo con este lead es CALIFICARLO. A quien cumple los tres criterios lo contacta " . ReunionConLucasService::nombre() . ", el dueño de\n"
+            . "    ComercioCity, para pasarle el acceso a una prueba gratuita de " . $dias . " días (o a la demo) y evaluar su caso. No hay llamadas de nadie más del equipo.\n"
+            . "  - Los cuatro mensajes de bienvenida (quién sos, qué es ComercioCity, para quién es y que migramos su información) salen solos: no los repitas\n"
+            . "    ni te vuelvas a presentar. Si todavía no salieron, el sistema los agrega solo.\n"
+            . "  - Nuestro público son distribuidoras y mayoristas, ferreterías (corralones, materiales de construcción, sanitarios, pinturerías, buloneras) y\n"
+            . "    supermercados (autoservicios y almacenes grandes), pero el rubro NO es un requisito: decide el criterio de las tres cosas.\n"
+            . self::texto_de_los_tres_criterios()
+            . "  - Averigualo con naturalidad, UNA pregunta por mensaje (cuántas personas trabajan, qué es lo que más le cuesta hoy, para cuándo lo quiere resolver),\n"
+            . "    y guardá lo que cuente con guardar_calificacion. Respondé primero lo que preguntó y cómo lo resuelve ComercioCity en una frase (citá el recurso\n"
+            . "    \"posicionamiento\" en fuentes_kb si afirmás una función).\n"
+            . "  - Si pide la demo antes de probar y cumple los tres criterios, devolvé el mismo objeto con \"pidio_demo\": true (el sistema le avisa que lo\n"
+            . "    contactamos para pasarle el acceso a la demo).\n"
+            . "  - Si pide probar, la demo o hablar con alguien y le falta algún dato de los tres, preguntalo con naturalidad antes de cerrar.\n"
+            . "  - Si NO cumple (trabaja solo, no tiene un problema claro o lo quiere para más adelante): atendelo con amabilidad, contestá lo que pregunte, dejale\n"
+            . "    comerciocity.com y decile que cuando esté por arrancar te escriba. NO le prometas que lo vamos a contactar.\n"
+            . "  - NO pases ningún link de prueba ni de demo, y NO ofrezcas ni agendes reuniones ni videollamadas: las coordina " . ReunionConLucasService::nombre() . " con los\n"
+            . "    leads calificados.\n"
+            . "  - Si PREGUNTA precios: contestá con PRECIOS VIGENTES (citá \"" . PreciosVigentesSettings::FUENTE_PARA_EL_GATE . "\" en fuentes_kb) siguiendo su guía.\n"
+            . "  - NO le ofrezcas ayuda con la carga («te doy una mano para subirlo», «pasame tu Excel») ni le pidas la contraseña. Cargar SUS datos es la\n"
+            . "    implementación, que hacemos nosotros.\n"
+            . "  - NO devuelvas estado_sugerido \"acepto_probar\", \"implementacion_pedida\", \"solicita_disponibilidad\", \"demo_agendada\" ni \"link_enviado\", ni agendar_demo:\n"
+            . "    en este modo no existen.\n";
+    }
+
+    /**
+     * El bloque de un lead que YA fue calificado (la ficha tiene `calificado_at`): ya se le avisó que lo contactamos.
+     *
+     * @return string
+     */
+    private static function bloque_ya_calificado(): string
+    {
+        return "\n\nPRUEBA Y REUNIÓN (este lead YA está calificado y YA le avisaste que lo contactamos; esto PISA lo que digan los bloques de arriba y los\n"
+            . "recursos sobre la propuesta de arranque, calificar, la demo, las llamadas, el link de la prueba y las reuniones):\n"
+            . "  - No repitas el aviso de que lo vamos a contactar ni vuelvas a calificarlo. Contestá sus dudas con naturalidad.\n"
+            . "  - Si ahora pide la demo, devolvé estado_sugerido \"calificado\" con el objeto calificado y \"pidio_demo\": true (el sistema le avisa que lo\n"
+            . "    contactamos para pasarle el acceso a la demo).\n"
+            . "  - NO pases ningún link de prueba ni de demo, y NO ofrezcas ni agendes reuniones ni videollamadas: las coordina " . ReunionConLucasService::nombre() . ".\n"
+            . "  - Si PREGUNTA precios: contestá con PRECIOS VIGENTES (citá \"" . PreciosVigentesSettings::FUENTE_PARA_EL_GATE . "\" en fuentes_kb) siguiendo su guía.\n"
+            . "  - NO le ofrezcas ayuda con la carga ni le pidas la contraseña.\n"
+            . "  - NO devuelvas estado_sugerido \"acepto_probar\", \"implementacion_pedida\", \"solicita_disponibilidad\", \"demo_agendada\" ni \"link_enviado\", ni agendar_demo.\n";
+    }
+
+    /**
+     * El bloque de un lead en `link_enviado`: recibió el link de la prueba antes de la ronda 2. No se le reenvía; se lo sigue calificando.
      *
      * @return string
      */
     private static function bloque_con_el_link_enviado(): string
     {
-        $link = LeadOfertaDePruebaService::link();
-
-        $txt = "\n\nPRUEBA Y REUNIÓN (este lead YA recibió el link de la prueba; esto PISA lo que digan los bloques de arriba y los recursos sobre la propuesta de\n"
-            . "arranque, calificar, la demo y las llamadas):\n"
-            . "  - Tu objetivo es que cree su prueba gratis. Si tiene dudas o no pudo crearla, ayudalo y pasale de nuevo el mismo link, copiado textual:\n"
-            . "    " . $link . "\n"
-            . "  - No hay demo ni llamadas de nadie del equipo: no prometas ninguna llamada ni ofrezcas una demo.\n"
-            . "  - Si le gustó la plataforma, quiere avanzar o pregunta cómo sigue o cómo es la implementación: proponele la reunión (sección de abajo).\n"
+        return "\n\nPRUEBA Y REUNIÓN (este lead ya recibió un link de prueba antes; esto PISA lo que digan los bloques de arriba y los recursos sobre la propuesta de\n"
+            . "arranque, calificar, la demo, las llamadas, el link de la prueba y las reuniones):\n"
+            . "  - Ya recibió un link de prueba antes: si la crea, perfecto; no se lo reenvíes ni le pases otro. Contestá sus dudas.\n"
+            . self::texto_de_los_tres_criterios()
+            . "  - NO ofrezcas ni agendes reuniones ni videollamadas: las coordina " . ReunionConLucasService::nombre() . ".\n"
             . "  - Si PREGUNTA precios: contestá con PRECIOS VIGENTES (citá \"" . PreciosVigentesSettings::FUENTE_PARA_EL_GATE . "\" en fuentes_kb) siguiendo su guía.\n"
-            . "  - NO le ofrezcas ayuda con la carga ni le pidas la contraseña. La prueba se crea sólo desde el link: no la crees por WhatsApp.\n"
+            . "  - NO le ofrezcas ayuda con la carga ni le pidas la contraseña.\n"
             . "  - NO devuelvas estado_sugerido \"acepto_probar\", \"implementacion_pedida\", \"solicita_disponibilidad\" ni \"demo_agendada\", ni agendar_demo.\n";
-
-        return $txt . ReunionConLucasService::bloque_para_el_agente(true);
     }
 
     // ------------------------------------------------------------------------------------------
@@ -367,10 +387,13 @@ class LeadPruebaYReunionService
      * Las guardas del modo sobre el paquete del agente. Se llama desde `LeadFlujoEntradaService::completar_paquete()` con el modo prendido y el
      * lead en el flujo.
      *
-     *  - `acepto_probar`, `implementacion_pedida`, `solicita_disponibilidad` y `demo_agendada`: no existen en este modo; el estado vuelve al actual con
-     *    una nota (sin tarea para nadie). Un lead que YA está en `acepto_probar` (de la charla, esperando a Juan) no se toca.
+     *  - `acepto_probar`, `implementacion_pedida`, `solicita_disponibilidad`, `demo_agendada` y `link_enviado`: no existen en este modo; el estado vuelve
+     *    al actual con una nota (sin tarea para nadie). Un lead que YA está en `acepto_probar` (de la charla, esperando a Juan) o en `link_enviado` (recibió
+     *    el link antes) no se toca.
      *  - `agendar_demo`, `cancelar_demo` y `solicita_disponibilidad: true` se descartan (no hay segunda llamada de horarios).
-     *  - `reunion_lucas` se aplica ({@see ReunionConLucasService::aplicar()}) si el paquete no está derivado a una persona; si lo está, se descarta.
+     *  - `reunion_lucas` se descarta SIEMPRE (ronda 2): la reunión la agenda Lucas a mano, Martín no crea eventos ni tareas.
+     *  - el link de la prueba se saca del mensaje (ronda 2): Martín no lo pasa.
+     *  - al final corre {@see LeadCalificadoService::aplicar()}: valida los tres criterios y, si se cumplen, deja la tarjeta, la ficha y el aviso.
      *
      * @param Lead                 $lead
      * @param array<string, mixed> $parsed       Paquete del agente.
@@ -390,6 +413,12 @@ class LeadPruebaYReunionService
             $parsed = self::sumar_nota($parsed, 'Prueba y reunión: ' . $sugerido . ' no aplica (en este modo no hay demo ni llamadas de Juan); el lead sigue en "' . $actual . '".');
         }
 
+        /* Ronda 2: Martín no manda el link, así que `link_enviado` tampoco existe (salvo para el lead que ya estaba ahí). */
+        if ($sugerido === 'link_enviado' && $actual !== 'link_enviado') {
+            $parsed['estado_sugerido'] = $actual;
+            $parsed = self::sumar_nota($parsed, 'Prueba y reunión: link_enviado no aplica (Martín no pasa el link de la prueba); el lead sigue en "' . $actual . '".');
+        }
+
         /* Cualquier forma de pedir o agendar la demo se descarta: no hay demo ni segunda llamada de horarios. */
         $pidio_la_demo = ! empty($parsed['solicita_disponibilidad']) || ! empty($parsed['agendar_demo']) || ! empty($parsed['cancelar_demo']);
         if ($pidio_la_demo) {
@@ -398,14 +427,47 @@ class LeadPruebaYReunionService
             $parsed = self::sumar_nota($parsed, 'Prueba y reunión: se descartó el pedido de demo (en este modo no hay demo).');
         }
 
-        /* La reunión con Lucas: sólo con un paquete que sale; uno derivado a una persona no crea evento ni tarea. */
+        /* Ronda 2: la reunión la agenda Lucas a mano. Se descarta sin crear tarea ni evento de Google (`ReunionConLucasService` queda apagado). */
         if (isset($parsed['reunion_lucas'])) {
-            $parsed = $derivado
-                ? array_diff_key($parsed, ['reunion_lucas' => true])
-                : ReunionConLucasService::aplicar($lead, $parsed);
+            unset($parsed['reunion_lucas']);
+            $parsed = self::sumar_nota($parsed, 'Prueba y reunión: la reunión la coordina Lucas, no Martín (se descartó reunion_lucas).');
         }
 
-        return $parsed;
+        /* Ronda 2: Martín no pasa el link de la prueba. Se saca del mensaje cualquier oración o burbuja que lo traiga. */
+        $parsed = self::sin_el_link_de_la_prueba($parsed);
+
+        /* La calificación: los tres criterios, la tarjeta en Calificados, la ficha y el aviso al lead. */
+        return LeadCalificadoService::aplicar($lead, $parsed, $derivado);
+    }
+
+    /**
+     * Saca del mensaje toda oración que lleve el link de la prueba (el textual o su base sin parámetros) y las burbujas que queden vacías. Si
+     * no queda nada, el mensaje pasa a ser una invitación a contar más (nunca un `mensaje_sugerido` vacío).
+     *
+     * @param array<string, mixed> $parsed Paquete del agente.
+     *
+     * @return array<string, mixed>
+     */
+    private static function sin_el_link_de_la_prueba(array $parsed): array
+    {
+        $mensaje = isset($parsed['mensaje_sugerido']) ? (string) $parsed['mensaje_sugerido'] : '';
+        if (trim($mensaje) === '') {
+            return $parsed;
+        }
+
+        $link = LeadOfertaDePruebaService::link();
+        $base = (string) strtok($link, '?');
+        if ($link === '' || (strpos($mensaje, $link) === false && ($base === '' || strpos($mensaje, $base) === false))) {
+            return $parsed;
+        }
+
+        $limpio = LeadCalificadoService::sacar_oraciones($mensaje, function (string $oracion) use ($link, $base): bool {
+            return strpos($oracion, $link) !== false || ($base !== '' && strpos($oracion, $base) !== false);
+        });
+
+        $parsed['mensaje_sugerido'] = $limpio !== '' ? $limpio : 'Contame un poco más de tu negocio.';
+
+        return self::sumar_nota($parsed, 'Prueba y reunión: se sacó el link de la prueba del mensaje (Martín no lo pasa).');
     }
 
     /**

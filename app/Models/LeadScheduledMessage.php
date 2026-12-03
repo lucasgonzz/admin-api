@@ -133,6 +133,9 @@ class LeadScheduledMessage extends Model
      */
     public const CANCELED_YA_TIENE_LA_PAGINA = 'ya_tiene_la_pagina';
 
+    /** Un paso `link_*` programado antes del modo «prueba y reunión»: con el modo prendido Martín no pasa el link y el paso no se envía. */
+    public const CANCELED_SIN_LINK_EN_EL_MODO = 'sin_link_en_el_modo';
+
     /**
      * Estados de un lead a los que NO se les programa ni se les manda un mensaje comercial.
      *

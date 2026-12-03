@@ -6,6 +6,7 @@ use App\Models\AdminSetting;
 use App\Models\AdminTask;
 use App\Services\AdminTaskAssignmentResolver;
 use App\Services\LeadFlujoEntradaService;
+use App\Services\ReunionConLucasService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Tests\TestCase;
 
@@ -64,12 +65,12 @@ class ReunionDeRespaldoTest extends TestCase
         $this->fakear_google();
         $lead = $this->lead_con_la_bienvenida('link_enviado');
 
-        $bloque = LeadFlujoEntradaService::bloque_para_el_agente($lead);
+        $bloque = ReunionConLucasService::bloque_para_el_agente(true);
         $this->assertTextoContieneSinMayusculas('REUNIÓN CON LUCAS', $bloque, 'El bloque de la reunión está igual');
         $this->assertSame([], $this->horarios_del_bloque($bloque), 'Sin calendario no se listan horarios.');
         $this->assertTextoContieneSinMayusculas('franja', $bloque, 'En cambio pide día y franja');
 
-        $mensaje = $this->turno($lead, $this->paquete_ia(
+        $mensaje = $this->aplicar_la_reunion($lead, $this->paquete_ia(
             'Dale, coordinamos para el jueves a la tarde.',
             'link_enviado',
             'conversacional',
@@ -100,11 +101,11 @@ class ReunionDeRespaldoTest extends TestCase
         $this->estado_del_freebusy = 500;
         $lead = $this->lead_con_la_bienvenida('link_enviado');
 
-        $bloque = LeadFlujoEntradaService::bloque_para_el_agente($lead);
+        $bloque = ReunionConLucasService::bloque_para_el_agente(true);
         $this->assertSame([], $this->horarios_del_bloque($bloque), 'Si Google falla no se ofrecen horarios inventados.');
         $this->assertTextoContieneSinMayusculas('franja', $bloque, 'Pasa al respaldo: pide día y franja');
 
-        $mensaje = $this->turno($lead, $this->paquete_ia(
+        $mensaje = $this->aplicar_la_reunion($lead, $this->paquete_ia(
             'Dale, coordinamos para el viernes a la mañana.',
             'link_enviado',
             'conversacional',
@@ -131,7 +132,7 @@ class ReunionDeRespaldoTest extends TestCase
         $this->fakear_google();
         $lead = $this->lead_con_la_bienvenida('link_enviado');
 
-        $mensaje = $this->turno($lead, $this->paquete_ia(
+        $mensaje = $this->aplicar_la_reunion($lead, $this->paquete_ia(
             'Quedó agendada la reunión para el sábado a las 10:00.',
             'link_enviado',
             'conversacional',
@@ -176,5 +177,24 @@ class ReunionDeRespaldoTest extends TestCase
 
         AdminSetting::set('implementation_assigned_admin_id', '');
         $this->assertSame([(int) $setter->id], AdminTaskAssignmentResolver::for_reunion_task(), 'Sin ninguno de los dos, los setters.');
+    }
+
+    /**
+     * Aplica la reunión con Lucas sobre un paquete del agente y devuelve el mensaje resultante con la forma de un `LeadMessage` (`content`).
+     *
+     * Ronda 2 (3/12/2026): Martín ya NO propone ni agenda reuniones y `LeadPruebaYReunionService` descarta la clave `reunion_lucas`; el
+     * servicio de la reunión queda apagado pero intacto (E5). Estos tests lo siguen fijando por su punto de entrada propio
+     * (`ReunionConLucasService::aplicar`), con las mismas aserciones de la ronda 1.
+     *
+     * @param \App\Models\Lead        $lead
+     * @param array<string, mixed> $paquete Paquete del agente con `reunion_lucas`.
+     *
+     * @return \stdClass Con `content`: el `mensaje_sugerido` que sale al lead.
+     */
+    private function aplicar_la_reunion(\App\Models\Lead $lead, array $paquete): \stdClass
+    {
+        $resultado = \App\Services\ReunionConLucasService::aplicar($lead->fresh(), $paquete);
+
+        return (object) ['content' => (string) (isset($resultado['mensaje_sugerido']) ? $resultado['mensaje_sugerido'] : '')];
     }
 }

@@ -1451,6 +1451,26 @@ class LeadFlujoEntradaService
     }
 
     /**
+     * ¿La oración-pregunta es por los empleados del negocio (el primer criterio del lead calificado, ronda 2)? Son los primeros siete patrones de
+     * {@see PATRONES_DE_PREGUNTA_DE_CALIFICACION}; el sistema que usa y el nombre no cuentan.
+     *
+     * @param string $oracion
+     *
+     * @return bool
+     */
+    private static function es_pregunta_de_empleados(string $oracion): bool
+    {
+        $normalizada = ' ' . LeadOrigenService::normalizar($oracion) . ' ';
+        foreach (array_slice(self::PATRONES_DE_PREGUNTA_DE_CALIFICACION, 0, 7) as $patron) {
+            if (preg_match($patron, $normalizada) === 1) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Clasifica una ORACIÓN que contiene una pregunta («¿…?») según lo que pide.
      *
      * Sólo mira oraciones con «¿» y un «?» posterior: una frase sin signos de pregunta nunca se toca (conservador: dejar pasar
@@ -1516,13 +1536,15 @@ class LeadFlujoEntradaService
      * @return array{mensaje: string, cambio: bool, califico: bool, reemplazo_el_link: bool} `mensaje` puede quedar '' si todo era
      *                                    calificación; quien llama decide qué hacer con eso.
      */
-    private static function limpiar_las_preguntas_del_mensaje(string $mensaje, bool $reemplazar_link): array
+    private static function limpiar_las_preguntas_del_mensaje(string $mensaje, bool $reemplazar_link, bool $modo_calificados = false): array
     {
         /* Los segmentos de salida, ya limpios. */
         $salida = [];
         /* Si se sacó alguna pregunta de calificación y si se puso el link en lugar de una oferta. */
         $califico          = false;
         $reemplazo_el_link = false;
+        /* Con `$modo_calificados` (ronda 2): si se sacó una oferta del link sin reemplazarla. */
+        $saco_la_oferta    = false;
 
         $segmentos = preg_split('/\R---\R/u', $mensaje) ?: [$mensaje];
         foreach ($segmentos as $segmento) {
@@ -1537,6 +1559,16 @@ class LeadFlujoEntradaService
                 $oracion   = $partes[$i];
                 $separador = $partes[$i + 1] ?? '';
                 $tipo      = self::tipo_de_oracion_de_pregunta($oracion);
+
+                /* Ronda 2 (modo «prueba y reunión»): la pregunta por los empleados es el primer criterio del lead calificado y NO se saca; la oferta del
+                   link se saca SIN reemplazarla por el link (Martín no lo pasa). */
+                if ($modo_calificados && $tipo === 'calificacion' && self::es_pregunta_de_empleados($oracion)) {
+                    $tipo = null;
+                }
+                if ($modo_calificados && $tipo === 'oferta_link') {
+                    $saco_la_oferta = true;
+                    continue;
+                }
 
                 if ($tipo === 'calificacion') {
                     $califico = true;
@@ -1575,13 +1607,14 @@ class LeadFlujoEntradaService
             }
         }
 
-        $cambio = $califico || $reemplazo_el_link;
+        $cambio = $califico || $reemplazo_el_link || $saco_la_oferta;
 
         return [
             'mensaje'           => $cambio ? implode("\n---\n", $salida) : $mensaje,
             'cambio'            => $cambio,
             'califico'          => $califico,
             'reemplazo_el_link' => $reemplazo_el_link,
+            'saco_la_oferta'    => $saco_la_oferta,
         ];
     }
 
@@ -1687,6 +1720,7 @@ class LeadFlujoEntradaService
         /* Ronda 8 (Seba #2548): el lead mandó una planilla y todavía no tiene su prueba: el mensaje tiene que llevar el link (el mismo
            que usa el flujo, no uno escrito acá). */
         if (strpos($mensaje, LeadOfertaDePruebaService::link()) === false
+            && ! LeadPruebaYReunionService::activo() /* ronda 2: con el modo prendido Martín no pasa el link */
             && ! LeadOfertaDePruebaService::tiene_prueba($lead)
             && self::es_lead_de_venta($lead)
             && ! self::ya_se_le_paso_el_link($lead)
@@ -1707,14 +1741,18 @@ class LeadFlujoEntradaService
                 && LeadOfertaDePruebaService::activa()
                 && ! LeadOfertaDePruebaService::tiene_prueba($lead)
                 && self::hay_lugar_en_el_pool()
+                && ! LeadPruebaYReunionService::activo() /* ronda 2: con el modo prendido la oferta del link no se convierte en link */
                 && ! self::cumple_el_ancla('link_prueba', $mensaje);
 
-            $limpieza = self::limpiar_las_preguntas_del_mensaje($mensaje, $reemplazar_link);
+            $limpieza = self::limpiar_las_preguntas_del_mensaje($mensaje, $reemplazar_link, LeadPruebaYReunionService::activo());
             if ($limpieza['cambio']) {
                 $se_limpio = true;
                 $mensaje   = trim($limpieza['mensaje']);
                 if ($limpieza['califico']) {
                     $parsed = self::sumar_nota_al_razonamiento($parsed, 'Flujo de entrada: se sacó una pregunta de calificación.');
+                }
+                if (! empty($limpieza['saco_la_oferta'])) {
+                    $parsed = self::sumar_nota_al_razonamiento($parsed, 'Flujo de entrada: se sacó la oferta del link (Martín no pasa el link de la prueba).');
                 }
                 if ($limpieza['reemplazo_el_link']) {
                     $parsed = self::sumar_nota_al_razonamiento($parsed, 'Flujo de entrada: se reemplazó la oferta del link por el link.');
