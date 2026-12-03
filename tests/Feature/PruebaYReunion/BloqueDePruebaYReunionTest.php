@@ -48,9 +48,9 @@ class BloqueDePruebaYReunionTest extends TestCase
     }
 
     /**
-     * CA6. Un lead `contactado` (los cuatro mensajes ya salieron) recibe el bloque «PRUEBA Y REUNIÓN»: los rubros ideales (distribuidora,
-     * ferretería, supermercado), «cualificado → ofrecé la prueba de 7 días con el link textual y `link_enviado`». No trae «CHARLA ANTES DE
-     * LA DEMO» ni «ESPERANDO A JUAN», y el bloque no nombra a Juan. Lo mismo para `nuevo`, `calificado` y `en_pausa`.
+     * CA6 (ronda 2: ajustado a los tres criterios). Un lead `contactado` (los cuatro mensajes ya salieron) recibe el bloque «PRUEBA Y
+     * REUNIÓN» con los tres criterios de un lead calificado y SIN el link de la prueba. No trae «CHARLA ANTES DE LA DEMO» ni «ESPERANDO A
+     * JUAN», y el bloque no nombra a Juan. Lo mismo para `nuevo`, `calificado` y `en_pausa`.
      *
      * @return void
      */
@@ -70,19 +70,18 @@ class BloqueDePruebaYReunionTest extends TestCase
         $lead   = $this->lead_con_la_bienvenida('contactado');
         $bloque = LeadFlujoEntradaService::bloque_para_el_agente($lead);
 
-        foreach (['distribuidora', 'ferretería', 'supermercado'] as $rubro) {
-            $this->assertTextoContieneSinMayusculas($rubro, $bloque, "El bloque dice que {$rubro} es un rubro ideal (cualificado).");
-        }
-        $this->assertTextoContiene(LeadOfertaDePruebaService::link(), $bloque, 'El bloque trae el link textual de la prueba.');
-        $this->assertTextoContiene('link_enviado', $bloque, 'Y le dice que, al pasar el link, el estado es link_enviado.');
-        $this->assertTextoContieneSinMayusculas('7 días', $bloque, 'La prueba que se ofrece es la de 7 días.');
-        $this->assertTextoContieneSinMayusculas('reunión', $bloque, 'Y está la salida hacia la reunión (si pide hablar o le gustó).');
+        /* Ronda 2 (3/12/2026): Martín ya no pasa el link ni propone la reunión; cualifica con los tres criterios de Lucas. */
+        $this->assertTextoContieneSinMayusculas('al menos 1 empleado', $bloque, 'El bloque dice los tres criterios de un lead calificado (empleados).');
+        $this->assertTextoContieneSinMayusculas('1 a 6 semanas', $bloque, 'Y el plazo.');
+        $this->assertTextoContieneSinMayusculas('7 días', $bloque, 'La prueba que se avisa es la de 7 días.');
+        $this->assertTextoNoContiene(LeadOfertaDePruebaService::link(), $bloque, 'El bloque ya no trae el link textual de la prueba.');
+        $this->assertTextoNoContiene('reunion_lucas', $bloque, 'Ni la clave de la reunión.');
         $this->assertTextoNoContiene('te llamamos', $bloque, 'Nunca «te llamamos».');
     }
 
     /**
-     * CA6. Un lead en `link_enviado` (ya tiene el link) recibe su variante: ayudarlo a crear la prueba con el mismo link y, si le gustó,
-     * la reunión con Lucas. Sin charla ni Juan.
+     * CA6 (ronda 2). Un lead en `link_enviado` (recibió el link antes) recibe su variante: «no se lo reenvíes», sin la reunión. Sin charla
+     * ni Juan.
      *
      * @return void
      */
@@ -94,8 +93,8 @@ class BloqueDePruebaYReunionTest extends TestCase
         $bloque   = LeadFlujoEntradaService::bloque_para_el_agente($lead);
 
         $this->assertTextoNoContiene('CHARLA ANTES DE LA DEMO', $contexto);
-        $this->assertTextoContiene(LeadOfertaDePruebaService::link(), $bloque, 'Para ayudarlo a crear la prueba usa el mismo link.');
-        $this->assertTextoContieneSinMayusculas('reunión', $bloque, 'Si le gustó o quiere avanzar: la reunión.');
+        $this->assertTextoContieneSinMayusculas('no se lo reenvíes', $bloque, 'Ya recibió el link antes: no se lo reenvía.');
+        $this->assertTextoNoContiene('REUNIÓN CON', $bloque, 'Ronda 2: Martín ya no propone la reunión.');
         $this->assertTextoNoContiene('Juan', $bloque, 'Sin Juan.');
     }
 
@@ -116,8 +115,8 @@ class BloqueDePruebaYReunionTest extends TestCase
     }
 
     /**
-     * CA6. Sin lugar en el pool de pruebas: el bloque no pasa ningún link, dice «una persona del equipo te escribe para darte el
-     * acceso» y pide intervención humana; en ningún lado aparece Juan.
+     * CA6 (ronda 2). Sin lugar en el pool de pruebas el bloque no cambia: Martín no da accesos (los pasa Lucas), así que no pasa ningún link
+     * y en ningún lado aparece Juan.
      *
      * @return void
      */
@@ -129,8 +128,6 @@ class BloqueDePruebaYReunionTest extends TestCase
         $bloque = LeadFlujoEntradaService::bloque_para_el_agente($lead);
 
         $this->assertTextoContiene('PRUEBA Y REUNIÓN', $this->contexto_del_turno($lead), 'Sin lugar sigue siendo el bloque PyR.');
-        $this->assertTextoContieneSinMayusculas('una persona del equipo', $bloque, 'Sin lugar: «una persona del equipo te escribe para darte el acceso».');
-        $this->assertTextoContiene('requiere_intervencion_humana', $bloque, 'Y pide la intervención humana.');
         $this->assertTextoNoContiene(LeadOfertaDePruebaService::link(), $bloque, 'Sin lugar no se pasa el link.');
         $this->assertTextoNoContiene('Juan', $bloque, 'Sin lugar tampoco se nombra a Juan.');
     }

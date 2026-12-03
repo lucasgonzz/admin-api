@@ -218,17 +218,17 @@ class AjustesDeLaRonda2Test extends TestCase
         $this->fakear_google();
 
         $lead     = $this->lead_con_la_bienvenida('link_enviado');
-        $horarios = $this->horarios_del_bloque(\App\Services\LeadFlujoEntradaService::bloque_para_el_agente($lead));
+        $horarios = $this->horarios_del_bloque(\App\Services\ReunionConLucasService::bloque_para_el_agente(true));
         $elegido  = $horarios[0];
 
-        $this->turno($lead, $this->paquete_ia('Dale.', 'link_enviado', 'conversacional', [], ['reunion_lucas' => ['inicio' => $elegido]]));
+        $this->aplicar_la_reunion($lead, $this->paquete_ia('Dale.', 'link_enviado', 'conversacional', [], ['reunion_lucas' => ['inicio' => $elegido]]));
 
         /* Google ahora informa ese horario como ocupado; sin vaciar la caché se seguiría ofreciendo. */
         $inicio = Carbon::parse($elegido, 'America/Argentina/Buenos_Aires');
         $this->ocupados_de_google = [[$inicio->toIso8601String(), $inicio->copy()->addMinutes(45)->toIso8601String()]];
 
         $otro = $this->lead_con_la_bienvenida('link_enviado');
-        $nuevos = $this->horarios_del_bloque(\App\Services\LeadFlujoEntradaService::bloque_para_el_agente($otro));
+        $nuevos = $this->horarios_del_bloque(\App\Services\ReunionConLucasService::bloque_para_el_agente(true));
         $this->assertNotContains($elegido, $nuevos, 'El horario tomado no se vuelve a ofrecer.');
     }
 
@@ -247,9 +247,9 @@ class AjustesDeLaRonda2Test extends TestCase
         $this->sin_meet = true;
 
         $lead     = $this->lead_con_la_bienvenida('link_enviado');
-        $horarios = $this->horarios_del_bloque(\App\Services\LeadFlujoEntradaService::bloque_para_el_agente($lead));
+        $horarios = $this->horarios_del_bloque(\App\Services\ReunionConLucasService::bloque_para_el_agente(true));
 
-        $mensaje = $this->turno($lead, $this->paquete_ia('Perfecto, quedamos.', 'link_enviado', 'conversacional', [], ['reunion_lucas' => ['inicio' => $horarios[0]]]));
+        $mensaje = $this->aplicar_la_reunion($lead, $this->paquete_ia('Perfecto, quedamos.', 'link_enviado', 'conversacional', [], ['reunion_lucas' => ['inicio' => $horarios[0]]]));
 
         $this->assertCount(1, $this->eventos_creados_en_google(), 'Un solo evento.');
         $tareas = AdminTask::query()->where('lead_id', $lead->id)->where('created_via', 'reunion_lucas')->get();
@@ -261,8 +261,27 @@ class AjustesDeLaRonda2Test extends TestCase
         /* Repetir el paquete no crea otro evento ni cambia la frase. */
         $this->avanzar(120);
         $this->mensaje_del_lead($lead, 'Dale, confirmo');
-        $otro = $this->turno($lead, $this->paquete_ia('Perfecto.', 'link_enviado', 'conversacional', [], ['reunion_lucas' => ['inicio' => $horarios[0]]]));
+        $otro = $this->aplicar_la_reunion($lead, $this->paquete_ia('Perfecto.', 'link_enviado', 'conversacional', [], ['reunion_lucas' => ['inicio' => $horarios[0]]]));
         $this->assertCount(1, $this->eventos_creados_en_google());
         $this->assertStringContainsString('Lucas te manda el link de la videollamada.', (string) $otro->content);
+    }
+
+    /**
+     * Aplica la reunión con Lucas sobre un paquete del agente y devuelve el mensaje resultante con la forma de un `LeadMessage` (`content`).
+     *
+     * Ronda 2 (3/12/2026): Martín ya NO propone ni agenda reuniones y `LeadPruebaYReunionService` descarta la clave `reunion_lucas`; el
+     * servicio de la reunión queda apagado pero intacto (E5). Estos tests lo siguen fijando por su punto de entrada propio
+     * (`ReunionConLucasService::aplicar`), con las mismas aserciones de la ronda 1.
+     *
+     * @param \App\Models\Lead        $lead
+     * @param array<string, mixed> $paquete Paquete del agente con `reunion_lucas`.
+     *
+     * @return \stdClass Con `content`: el `mensaje_sugerido` que sale al lead.
+     */
+    private function aplicar_la_reunion(\App\Models\Lead $lead, array $paquete): \stdClass
+    {
+        $resultado = \App\Services\ReunionConLucasService::aplicar($lead->fresh(), $paquete);
+
+        return (object) ['content' => (string) (isset($resultado['mensaje_sugerido']) ? $resultado['mensaje_sugerido'] : '')];
     }
 }

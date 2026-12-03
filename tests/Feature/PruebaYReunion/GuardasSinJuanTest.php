@@ -149,6 +149,6 @@ class GuardasSinJuanTest extends TestCase
         $con_dolor = LeadEmbudoSeguimientosService::texto_del_paso('conversando_22h', $lead->fresh());
         $this->assertStringNotContainsString('Juan', $con_dolor, 'Con la ficha de dolor tampoco se nombra a Juan.');
         $this->assertStringContainsString('lo que me contaste', $con_dolor, 'Quien ya contó su dolor recibe «¿Seguimos con lo que me contaste?…».');
-        $this->assertStringContainsString('link', $con_dolor, 'Y se le ofrece el link para que pruebe el sistema.');
+        $this->assertStringNotContainsString('link', $con_dolor, 'Ronda 2: ya no se le ofrece el link (Lucas lo contacta si cumple los tres criterios).');
     }
 }
