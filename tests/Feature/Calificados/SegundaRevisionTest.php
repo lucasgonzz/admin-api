@@ -120,7 +120,7 @@ class SegundaRevisionTest extends TestCase
      */
     public function test_frases_de_promesa_se_sacan(): void
     {
-        $frases = ['Eso lo ve Lucas cuando te contacte.', 'Lucas te escribe.', 'Te contactamos para el acceso.', 'Apenas te contactemos te pasamos todo.', 'Te escribimos mañana.'];
+        $frases = ['Eso lo ve Lucas cuando te contacte.', 'Lucas te escribe.', 'Te contactamos para el acceso.', 'Apenas te contactemos te pasamos todo.', 'Te escribimos mañana.', 'Lucas, el dueño de ComercioCity, te va a contactar.', 'Te va a contactar Lucas.', 'Una persona del equipo te va a contactar.', 'Te contacta Lucas en el día.', 'Te escribe Lucas mañana.', 'Lucas te va a llamar.'];
 
         foreach ($frases as $frase) {
             $lead = $this->lead_con_la_bienvenida('contactado');

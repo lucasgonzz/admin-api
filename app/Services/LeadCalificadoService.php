@@ -385,7 +385,7 @@ class LeadCalificadoService
     }
 
     /**
-     * Saca del mensaje toda oración (y toda burbuja que quede vacía) que promete un contacto: «te vamos a contactar», «te contactamos», «te contacta».
+     * Saca del mensaje toda oración (y toda burbuja que quede vacía) que promete un contacto: «te vamos a contactar», «te contactamos», «te va a contactar», «te contacta Lucas».
      * Un lead que no califica no tiene a nadie esperándolo.
      *
      * @param array<string, mixed> $parsed Paquete del agente.
@@ -401,7 +401,7 @@ class LeadCalificadoService
 
         $limpio = self::sacar_oraciones($mensaje, function (string $oracion): bool {
             /* Normalizada: minúsculas, sin tildes ni signos («Te vamos a contactar…» → «te vamos a contactar»). */
-            return preg_match('/\b(te (vamos a )?contact(ar|amos)|lucas (te|lo) (contacta|escribe|llama|va a (contactar|escribir|llamar))|te (escribimos|llamamos|vamos a (escribir|llamar))|(cuando|apenas) (te|lo) contacte(mos)?|te contacte|lo contacte)\b/', LeadOrigenService::normalizar($oracion)) === 1;
+            return preg_match('/\b(te (vamos a )?contact(ar|amos)|lucas (te|lo) (contacta|escribe|llama|va a (contactar|escribir|llamar))|te (escribimos|llamamos|vamos a (escribir|llamar))|(cuando|apenas) (te|lo) contacte(mos)?|te contacte|lo contacte|(te|lo) va a (contactar|escribir)|(te|lo) (contacta|escribe|llama) (lucas|alguien|una persona|el equipo|un asesor)|(lucas|alguien|persona|equipo|asesor)\b[a-z ]{0,40}\b(te|lo) va a llamar)\b/', LeadOrigenService::normalizar($oracion)) === 1;
         });
 
         if ($limpio !== $mensaje) {
