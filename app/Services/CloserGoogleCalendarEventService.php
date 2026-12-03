@@ -548,6 +548,63 @@ class CloserGoogleCalendarEventService
     }
 
     /**
+     * Crea un evento con Meet en el calendario de UNA conexión dada y con un título propio (misión embudo-prueba-y-reunion-lucas): la reunión
+     * con Lucas. A diferencia de {@see create_call_event_at()} no usa al closer ni los datos de la demo del lead: el calendario, el rango y el
+     * título los fija quien llama. Invita al lead si tiene mail (Google le manda la invitación con el link de Meet).
+     *
+     * @param AdminCalendarConnection $connection Conexión activa del calendario donde va el evento (con `google_calendar_id` elegido).
+     * @param Lead                    $lead       Lead con el que es la reunión.
+     * @param Carbon                  $inicio     Inicio de la reunión.
+     * @param Carbon                  $fin        Fin de la reunión.
+     * @param string                  $titulo     Título del evento («[CC] Reunión con Lucas — <lead>»).
+     * @param string                  $descripcion Texto del evento (la ficha del lead).
+     *
+     * @return array{google_event_id: ?string, meet_url: ?string}|null null si falló la llamada a Google.
+     */
+    public function create_meeting_event(AdminCalendarConnection $connection, Lead $lead, Carbon $inicio, Carbon $fin, string $titulo, string $descripcion = ''): ?array
+    {
+        $tz = 'America/Argentina/Buenos_Aires';
+
+        // Cuerpo del evento: fechas con el offset de Argentina y la solicitud de una videollamada de Meet.
+        $event_body = [
+            'summary'        => $titulo,
+            'description'    => $descripcion,
+            'start'          => ['dateTime' => $inicio->copy()->setTimezone($tz)->toIso8601String(), 'timeZone' => $tz],
+            'end'            => ['dateTime' => $fin->copy()->setTimezone($tz)->toIso8601String(), 'timeZone' => $tz],
+            'colorId'        => '2',
+            'conferenceData' => [
+                'createRequest' => [
+                    'requestId'             => 'cc-reunion-' . $lead->id . '-' . time(),
+                    'conferenceSolutionKey' => ['type' => 'hangoutsMeet'],
+                ],
+            ],
+        ];
+
+        // Invitado: sólo si el lead dejó su mail.
+        $lead_tiene_email = trim((string) $lead->email) !== '';
+        if ($lead_tiene_email) {
+            $event_body['attendees'] = [['email' => trim((string) $lead->email)]];
+        }
+
+        $result = $this->execute_calendar_event_creation($connection, $event_body, $lead_tiene_email);
+
+        if ($result === null) {
+            return null;
+        }
+
+        Log::channel('disponibilidad')->info(
+            '[CALENDAR_EVENT] Evento de la reunión con Lucas creado. lead_id=' . $lead->id
+            . ' google_event_id=' . $result['google_event_id']
+            . ' inicio=' . $inicio->toDateTimeString()
+        );
+
+        // El evento nuevo cambia lo que el calendario tiene ocupado ese día.
+        $this->busy_service->flush_cache_for_date($inicio->format('Y-m-d'));
+
+        return $result;
+    }
+
+    /**
      * Expone `calculate_event_times()` (protected) para que otros servicios puedan conocer el
      * rango [inicio, fin] de la reserva/llamada del closer de un lead sin duplicar la fórmula --
      * la usa `LeadAiService::apply_parsed_response()` para comparar el horario que el lead

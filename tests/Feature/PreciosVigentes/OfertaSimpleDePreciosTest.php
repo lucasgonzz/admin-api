@@ -68,9 +68,9 @@ class OfertaSimpleDePreciosTest extends TestCase
 
         $this->assertSame(2, $c['version']);
 
-        $this->assertCount(3, $c['implementaciones']['items']);
-        $this->assertSame(['gestion', 'tienda', 'agentes'], array_column($c['implementaciones']['items'], 'clave'));
-        $this->assertSame([628400, 628400, 628400], array_column($c['implementaciones']['items'], 'precio'));
+        $this->assertCount(4, $c['implementaciones']['items']);
+        $this->assertSame(['gestion', 'tienda', 'agentes', 'agentes_full'], array_column($c['implementaciones']['items'], 'clave'));
+        $this->assertSame([628400, 628400, 628400, 628400], array_column($c['implementaciones']['items'], 'precio'));
         $this->assertSame(
             ['descuento_porcentaje' => 30, 'precio_lista' => 1885200, 'precio' => 1319640],
             $c['implementaciones']['tres_juntos']
@@ -380,7 +380,7 @@ class OfertaSimpleDePreciosTest extends TestCase
         $this->assertArrayNotHasKey('lite', $c['agentes']);
         $this->assertArrayNotHasKey('full', $c['agentes']);
         $this->assertSame([20100, 60300, 140700], array_column($c['agentes']['paquetes'], 'mensualidad'));
-        $this->assertSame(['gestion', 'tienda', 'agentes'], array_column($c['implementaciones']['items'], 'clave'));
+        $this->assertSame(['gestion', 'tienda', 'agentes', 'agentes_full'], array_column($c['implementaciones']['items'], 'clave'));
         $this->assertSame(86000, $c['gestion']['planes'][1]['abono'], 'Lo de gestión que encaja se conserva.');
         $this->assertSame(600000, $c['implementaciones']['items'][0]['precio'], 'El precio guardado de un item que sigue existiendo se conserva.');
         $this->assertSame(628400, $c['implementaciones']['items'][2]['precio']);

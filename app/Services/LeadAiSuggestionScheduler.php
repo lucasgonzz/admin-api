@@ -64,7 +64,9 @@ class LeadAiSuggestionScheduler
             return;
         }
 
-        if (! LeadConversationAiState::has_unanswered_lead_messages($lead)) {
+        /* Modo «prueba y reunión»: el primer mensaje con pregunta quedó "respondido" por las 4 burbujas automáticas, pero la IA todavía tiene que
+           contestarlo (ver LeadPruebaYReunionService::la_ia_debe_contestar_el_primer_mensaje). Con el modo apagado no cambia nada. */
+        if (! LeadConversationAiState::has_unanswered_lead_messages($lead) && ! LeadPruebaYReunionService::la_ia_debe_contestar_el_primer_mensaje($lead)) {
             Log::channel('daily')->debug('LeadAiSuggestionScheduler: omitido (sin mensajes del lead sin responder).', [
                 'lead_id' => $lead_id,
             ]);
