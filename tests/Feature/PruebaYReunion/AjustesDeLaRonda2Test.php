@@ -172,6 +172,35 @@ class AjustesDeLaRonda2Test extends TestCase
         $this->assertStringContainsString(LeadPruebaYReunionService::DEFAULT_LLEGADA_3, (string) $paquete_nuevo['mensaje_sugerido']);
     }
 
+    /**
+     * Ronda 3. Un lead externo creado DESPUÉS del sello, con el modo prendido, no tiene puntos debidos: `completar_paquete` no le agrega ningún texto
+     * de bienvenida ni de prueba («gratis»); uno no externo sigue recibiendo los pyr_*.
+     *
+     * @return void
+     */
+    public function test_el_externo_con_el_modo_prendido_no_recibe_ningun_texto_automatico(): void
+    {
+        AdminSetting::set(LeadPruebaYReunionService::KEY_ACTIVADO_EN, Carbon::now()->subMinute()->toIso8601String());
+
+        foreach ([LeadOrigenService::ORIGEN_REFERIDO, LeadOrigenService::ORIGEN_WHATSAPP_PERSONAL, LeadOrigenService::ORIGEN_LLAMADA, LeadOrigenService::ORIGEN_OTRO] as $origen) {
+            $externo = $this->crear_lead_de_flujo('nuevo');
+            $externo->origen = $origen;
+            $externo->save();
+            $this->mensaje_del_lead($externo, 'Hola, me pasó tu contacto un colega');
+
+            $this->assertSame([], LeadFlujoEntradaService::puntos_debidos($externo->fresh()), "«{$origen}»: sin puntos debidos.");
+
+            $paquete = LeadFlujoEntradaService::completar_paquete($externo->fresh(), $this->paquete_ia('Hola, soy Martín. Contame de tu negocio.', 'nuevo'), false);
+            $mensaje = (string) $paquete['mensaje_sugerido'];
+            $this->assertSame('Hola, soy Martín. Contame de tu negocio.', $mensaje, "«{$origen}»: la respuesta de Martín sale tal cual.");
+            $this->assertStringNotContainsStringIgnoringCase(' gratis ', ' ' . $mensaje . ' ');
+        }
+
+        $nuevo = $this->crear_lead_de_flujo('nuevo');
+        $this->mensaje_del_lead($nuevo, 'Hola, quiero info');
+        $this->assertSame(['pyr_1', 'pyr_2', 'pyr_3', 'pyr_4'], LeadFlujoEntradaService::puntos_debidos($nuevo->fresh()), 'El no externo sigue recibiendo los cuatro.');
+    }
+
     // ------------------------------------------------------------------------------------------
     // Reunión — caché y evento sin Meet
     // ------------------------------------------------------------------------------------------

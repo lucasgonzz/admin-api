@@ -751,6 +751,13 @@ class LeadFlujoEntradaService
             return [];
         }
 
+        /* Modo «prueba y reunión»: a un lead que llegó por otro medio (referido, WhatsApp personal, llamada, otro) no se le manda ni se le agrega
+           ningún texto automático de bienvenida o de prueba (con el modo prendido la charla está apagada y el punto viejo de «probalo gratis»
+           ofrecería la prueba antes de cualificar). Martín se presenta solo, como dice el recurso `referidos`. */
+        if (LeadPruebaYReunionService::activo() && LeadOrigenService::es_externo($lead)) {
+            return [];
+        }
+
         $entregados = self::mensajes_de_puntos_entregados($lead);
 
         $debidos = [];
