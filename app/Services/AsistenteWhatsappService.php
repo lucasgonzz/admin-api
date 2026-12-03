@@ -37,7 +37,23 @@ use Illuminate\Support\Facades\Log;
  */
 class AsistenteWhatsappService
 {
-    public function dueno_por_telefono_exacto(string $phone, bool $para_habilitar_prueba = false): ?Client
+    /**
+     * Resuelve al dueño de un negocio por su teléfono, con comparación estricta.
+     *
+     * Por defecto un teléfono que figura en `client_employees` NO es de un dueño (devuelve null). Con
+     * `$ignorar_empleados` esa regla no se aplica: es lo que usa el número del asistente para que un dueño
+     * cuyo teléfono quedó sincronizado como empleado entre igual como dueño (misión asistente-empleados, ronda 2).
+     * 🔴 Ignora sólo a los contactos VINCULADOS a un usuario de empresa (`empresa_employee_id`, los que crea
+     * el sync); un contacto cargado a mano con ese teléfono sigue excluyéndolo, como siempre (decisión de
+     * `TelefonoPersonalDelDuenoTest::test_un_empleado_con_el_numero_personal_sigue_excluido`).
+     *
+     * @param string $phone                 Teléfono del remitente.
+     * @param bool   $para_habilitar_prueba Con true, los casos ambiguos devuelven null.
+     * @param bool   $ignorar_empleados     Con true, no descarta teléfonos de contactos vinculados a empresa.
+     *
+     * @return Client|null
+     */
+    public function dueno_por_telefono_exacto(string $phone, bool $para_habilitar_prueba = false, bool $ignorar_empleados = false): ?Client
     {
         if (trim($phone) === '') {
             return null;
@@ -47,6 +63,13 @@ class AsistenteWhatsappService
             ->whereNotNull('phone')
             ->where('phone', '!=', '')
             ->get();
+
+        /* Con `$ignorar_empleados` sólo se descartan los contactos cargados a mano (sin vínculo). */
+        if ($ignorar_empleados) {
+            $client_employees = $client_employees->filter(function (ClientEmployee $contacto) {
+                return (int) $contacto->empresa_employee_id <= 0;
+            });
+        }
 
         foreach ($client_employees as $client_employee) {
             if (WhatsappNormalizer::equals_estricto((string) $client_employee->phone, $phone)) {
@@ -133,8 +156,9 @@ class AsistenteWhatsappService
      *   - el contacto no tiene `empresa_employee_id` (cargado a mano) → `sin_vinculo`;
      *   - si no → `listo`, con el contacto a atender.
      *
-     * Si el mismo teléfono es el del dueño y el de un empleado, gana el dueño: `dueno_por_telefono_exacto()`
-     * devuelve null y recién entonces se llega acá.
+     * Si el mismo teléfono es el del dueño y el de un empleado, gana el dueño: el webhook resuelve primero al
+     * dueño (`dueno_por_telefono_exacto()` con `$ignorar_empleados`) y sólo llama a este método si el
+     * teléfono NO es el de ningún dueño.
      *
      * @param string $phone Teléfono del remitente tal cual lo mandó Meta.
      *
@@ -1327,6 +1351,8 @@ class AsistenteWhatsappService
      * @param string|null $error               Detalle del fallo, si lo hubo.
      * @param string|null $phone_number_id     Número de WhatsApp por el que salió, o null si no se
      *        sabe. Opcional y último a propósito: la firma vieja sigue andando igual.
+     * @param int|null    $client_employee_id  Empleado al que va la fila (el aviso del escaneo de un
+     *        empleado); null = el dueño. Con él, citar esa fila lleva a la conversación del empleado.
      *
      * @return ClientAssistantMessage
      */
@@ -1338,7 +1364,8 @@ class AsistenteWhatsappService
         ?int $ai_conversation_id,
         string $estado,
         ?string $error = null,
-        ?string $phone_number_id = null
+        ?string $phone_number_id = null,
+        ?int $client_employee_id = null
     ): ClientAssistantMessage {
         $fila                      = new ClientAssistantMessage();
         $fila->client_id           = $client_id;
@@ -1351,6 +1378,12 @@ class AsistenteWhatsappService
         $fila->texto               = $texto;
         $fila->estado              = $estado;
         $fila->error               = $error;
+
+        /* Sólo la fila de un empleado toca la columna (las del dueño no la asignan, ni con null). */
+        if ($client_employee_id !== null && $client_employee_id > 0) {
+            $fila->client_employee_id = $client_employee_id;
+        }
+
         $fila->save();
 
         return $fila;

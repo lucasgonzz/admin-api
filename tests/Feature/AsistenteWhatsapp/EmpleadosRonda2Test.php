@@ -171,8 +171,8 @@ class EmpleadosRonda2Test extends BaseDelCanal
     }
 
     /**
-     * 🔴 Un dueño cuyo teléfono figura en `client_employees` (cargado a mano) que le escribe al número del
-     * asistente entra como DUEÑO: fila sin empleado y job despachado.
+     * 🔴 Un dueño cuyo teléfono figura en `client_employees` como contacto vinculado a empresa (lo que dejó el
+     * sync automático antes del arreglo) que le escribe al número del asistente entra como DUEÑO: fila sin empleado y job despachado.
      *
      * @return void
      */

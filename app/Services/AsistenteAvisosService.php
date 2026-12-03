@@ -364,8 +364,9 @@ class AsistenteAvisosService
             return $this->resultado($client, 'en_pausa', 0, 0, 'En pausa hasta la próxima consulta: ' . (string) $pausa);
         }
 
-        /* La última entrante del dueño en las 24 hs. Es el destino de repuesto de un aviso cuya
-         * conversación no tiene ninguna fila acá, y sin ella no hay a quién hablarle: ni se consulta. */
+        /* La compuerta: cualquier entrante del cliente en las 24 hs, del dueño o de un empleado. Sin ninguna no
+         * hay a quién hablarle y ni se consulta. 🔴 Que sólo haya escrito un empleado NO la cierra: su aviso del
+         * escaneo tiene que poder salir a su teléfono (misión asistente-empleados, ronda 2). */
         $ultima_del_cliente = $this->ultima_entrante_del_cliente($client);
         if ($ultima_del_cliente === null) {
             return $this->resultado($client, 'sin_actividad', 0, 0, 'Nadie le escribió al asistente en las últimas 24 hs.');
@@ -389,10 +390,14 @@ class AsistenteAvisosService
          * que lo medido de uno no se le pegue al siguiente en una corrida larga. */
         $ventana = app(WhatsappSessionWindowService::class);
 
+        /* El destino de REPUESTO de un aviso sin conversación: sólo el dueño (puede ser null si en 24 hs sólo
+         * escribió un empleado; ese aviso queda pendiente y los que traen conversación salen igual). */
+        $repuesto_del_dueno = $this->ultima_entrante_del_cliente($client, true);
+
         $enviados = 0;
         $estados  = [];
         foreach ($avisos as $aviso) {
-            $estado = $this->avisar($client, $aviso, $ultima_del_cliente, $ventana, $spa_url);
+            $estado = $this->avisar($client, $aviso, $repuesto_del_dueno, $ventana, $spa_url);
 
             $estados[] = $aviso['id'] . '=' . $estado;
             if ($estado === 'enviado') {
@@ -546,7 +551,7 @@ class AsistenteAvisosService
      *
      * @param Client                       $client             Cliente dueño del aviso.
      * @param array<string, mixed>         $aviso              Aviso normalizado por `traer_avisos()`.
-     * @param ClientAssistantMessage       $ultima_del_cliente Destino de repuesto.
+     * @param ClientAssistantMessage|null  $ultima_del_cliente Destino de repuesto (última entrante del DUEÑO), o null.
      * @param WhatsappSessionWindowService $ventana            Ventana de 24 hs de Meta.
      * @param string                       $spa_url            SPA del cliente, para armar el link.
      *
@@ -555,7 +560,7 @@ class AsistenteAvisosService
     private function avisar(
         Client $client,
         array $aviso,
-        ClientAssistantMessage $ultima_del_cliente,
+        ?ClientAssistantMessage $ultima_del_cliente,
         WhatsappSessionWindowService $ventana,
         string $spa_url
     ): string {
@@ -578,6 +583,11 @@ class AsistenteAvisosService
         }
 
         $destino = $this->destino_del_aviso($client, $aviso, $ultima_del_cliente);
+
+        /* Un aviso sin conversación y sin ninguna entrante del dueño en 24 hs no tiene a quién ir: queda pendiente. */
+        if ($destino === null) {
+            return 'sin_destino';
+        }
 
         /* El número de salida es el del mensaje del dueño (la regla compartida con el job), y la
          * ventana se mide sobre el número por el que DE VERDAD va a salir: si la fila dice
@@ -662,7 +672,8 @@ class AsistenteAvisosService
                 $aviso['ai_conversation_id'],
                 ClientAssistantMessage::ESTADO_RESPONDIDO,
                 null,
-                $this->sender->phone_number_id_de_destino()
+                $this->sender->phone_number_id_de_destino(),
+                $destino->es_de_empleado() ? (int) $destino->client_employee_id : null
             );
         } catch (\Throwable $exception) {
             Log::channel('daily')->error('AsistenteAvisos: el aviso salió pero no se pudo dejar la fila saliente.', [
@@ -1013,11 +1024,11 @@ class AsistenteAvisosService
      *
      * @param Client                 $client             Cliente.
      * @param array<string, mixed>   $aviso              Aviso normalizado.
-     * @param ClientAssistantMessage $ultima_del_cliente Repuesto.
+     * @param ClientAssistantMessage|null $ultima_del_cliente Repuesto (última entrante del dueño), o null.
      *
-     * @return ClientAssistantMessage
+     * @return ClientAssistantMessage|null Null si no hay conversación que lo lleve ni repuesto.
      */
-    private function destino_del_aviso(Client $client, array $aviso, ClientAssistantMessage $ultima_del_cliente): ClientAssistantMessage
+    private function destino_del_aviso(Client $client, array $aviso, ?ClientAssistantMessage $ultima_del_cliente): ?ClientAssistantMessage
     {
         if ($aviso['ai_conversation_id'] === null) {
             return $ultima_del_cliente;
@@ -1058,27 +1069,33 @@ class AsistenteAvisosService
     }
 
     /**
-     * La última fila entrante del DUEÑO del cliente en las últimas 24 hs, o null.
+     * La última fila entrante del cliente en las últimas 24 hs, o null.
      *
-     * Las filas de los empleados no cuentan: ver el comentario del filtro.
+     * Sin filtro es la compuerta de `enviar_a()` (cualquier persona que haya escrito); con
+     * `$solo_del_dueno` es el destino de REPUESTO de un aviso sin conversación, que nunca le cae a un empleado.
      *
-     * @param Client $client Cliente.
+     * @param Client $client         Cliente.
+     * @param bool   $solo_del_dueno Con true, ignora las filas de empleados.
      *
      * @return ClientAssistantMessage|null
      */
-    private function ultima_entrante_del_cliente(Client $client): ?ClientAssistantMessage
+    private function ultima_entrante_del_cliente(Client $client, bool $solo_del_dueno = false): ?ClientAssistantMessage
     {
-        return ClientAssistantMessage::query()
+        $consulta = ClientAssistantMessage::query()
             ->where('client_id', (int) $client->id)
             ->where('direccion', ClientAssistantMessage::DIRECCION_ENTRANTE)
             ->where('created_at', '>=', now()->subHours(self::HORAS_DE_ACTIVIDAD))
             ->whereNotNull('telefono')
             ->where('telefono', '!=', '')
-            /* 🔴 Sólo filas del DUEÑO (misión asistente-empleados, 3/12/2026): un aviso que no sabe de qué
-             * conversación viene es del negocio, y nunca le tiene que caer a un empleado que escribió último. */
-            ->whereNull('client_employee_id')
-            ->orderBy('id', 'desc')
-            ->first();
+            ->orderBy('id', 'desc');
+
+        /* 🔴 Sólo filas del DUEÑO en el repuesto (misión asistente-empleados): un aviso que no sabe de qué
+         * conversación viene es del negocio, y nunca le tiene que caer a un empleado que escribió último. */
+        if ($solo_del_dueno) {
+            $consulta->whereNull('client_employee_id');
+        }
+
+        return $consulta->first();
     }
 
     /**

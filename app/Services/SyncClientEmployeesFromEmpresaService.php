@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Helpers\WhatsappNormalizer;
 use App\Models\Client;
 use App\Models\ClientEmployee;
 use Illuminate\Support\Facades\Http;
@@ -116,6 +117,11 @@ class SyncClientEmployeesFromEmpresaService
             $created_count = 0;
             $updated_count = 0;
 
+            /* 🔴 Teléfonos de dueños: un usuario de empresa con el teléfono de un dueño NO se vuelve contacto
+             * (misión asistente-empleados, ronda 2). Un `ClientEmployee` con ese teléfono hace que el dueño
+             * deje de reconocerse como dueño y que soporte lo tome por empleado. Se saltea y se loguea. */
+            $telefonos_de_duenos = $this->telefonos_de_duenos($client);
+
             foreach ($remote_employees as $remote_row) {
                 if (! is_array($remote_row)) {
                     continue;
@@ -132,6 +138,13 @@ class SyncClientEmployeesFromEmpresaService
                 $phone = trim((string) ($remote_row['phone'] ?? ''));
 
                 if ($name === '') {
+                    continue;
+                }
+
+                if ($this->es_telefono_de_dueno($phone, $telefonos_de_duenos)) {
+                    Log::warning('SyncClientEmployeesFromEmpresaService: el usuario #' . $empresa_employee_id
+                        . ' del cliente #' . $client->id . ' tiene el teléfono de un dueño; no se sincroniza.');
+
                     continue;
                 }
 
@@ -175,6 +188,56 @@ class SyncClientEmployeesFromEmpresaService
                 'Error al conectar con empresa-api: ' . $exception->getMessage()
             );
         }
+    }
+
+    /**
+     * Teléfonos que pertenecen a dueños: el personal de cada cliente activo y el del propio cliente.
+     *
+     * @param Client $client Cliente que se sincroniza.
+     *
+     * @return array<int, string>
+     */
+    protected function telefonos_de_duenos(Client $client): array
+    {
+        /** Teléfonos acumulados, sin vacíos. */
+        $telefonos = [];
+
+        $clientes = Client::query()->where('is_active', true)->get();
+        $clientes->push($client);
+
+        foreach ($clientes as $otro) {
+            foreach ([(string) $otro->telefono_personal(), (string) $otro->phone] as $telefono) {
+                if (trim($telefono) !== '') {
+                    $telefonos[] = $telefono;
+                }
+            }
+        }
+
+        return $telefonos;
+    }
+
+    /**
+     * Si un teléfono coincide (estricto) con el de algún dueño.
+     *
+     * @param string             $phone     Teléfono del usuario de empresa.
+     * @param array<int, string> $duenos    Teléfonos de dueños.
+     *
+     * @return bool
+     */
+    protected function es_telefono_de_dueno(string $phone, array $duenos): bool
+    {
+        if (trim($phone) === '') {
+            return false;
+        }
+
+        foreach ($duenos as $telefono_del_dueno) {
+            if (WhatsappNormalizer::equals_estricto($phone, $telefono_del_dueno)
+                || WhatsappNormalizer::equals_estricto($telefono_del_dueno, $phone)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

@@ -1524,6 +1524,14 @@ class WhatsappWebhookController extends Controller
         $desde  = $this->telefono_del_remitente($parsed);
         $client = $this->find_dueno_por_telefono_exacto($desde);
 
+        /* 🔴 El dueño gana siempre (misión asistente-empleados, ronda 2): si el teléfono es el de un dueño pero
+           también figura en `client_employees` (cargado a mano, o sincronizado), `find_dueno...` devuelve null
+           por la regla de soporte. Acá se lo resuelve ignorando esa regla, para que entre como dueño y nunca
+           como empleado. */
+        if ($client === null) {
+            $client = app(AsistenteWhatsappService::class)->dueno_por_telefono_exacto($desde, false, true);
+        }
+
         if ($client !== null && PruebaAsistenteService::puede_atender($client)) {
             app(AsistenteWhatsappService::class)->recibir($parsed, $client);
             Log::channel('daily')->info('WhatsApp webhook: mensaje enrutado al asistente del cliente.', [
@@ -1541,7 +1549,7 @@ class WhatsappWebhookController extends Controller
            la demo del lead y del texto "ajeno". Sólo por el número del asistente: por el institucional el
            empleado sigue yendo a soporte. Si es ambiguo, apagado o ninguno, sigue de largo al camino de
            siempre; el sin vínculo recibe su propio texto y termina acá. */
-        if ($this->handle_empleado_del_asistente($parsed, $desde, $config)) {
+        if ($client === null && $this->handle_empleado_del_asistente($parsed, $desde, $config)) {
             return;
         }
 
