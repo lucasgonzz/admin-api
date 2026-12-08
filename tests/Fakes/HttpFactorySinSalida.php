@@ -126,7 +126,17 @@ class HttpFactorySinSalida extends Factory
                 );
             }
 
-            $respuesta = $stubs->map->__invoke($request, $opciones)->filter()->first();
+            /* Un fake que corta el pedido lanzando una excepción (un timeout simulado, un `ConnectionException`) no deja
+             * nada en `Http::recorded()`, porque Laravel sólo anota los pares que tuvieron respuesta. Pero el pedido SE
+             * INTENTÓ, y un test que mira "¿se le pegó a este host?" tiene que poder verlo: se anota sin respuesta y se
+             * vuelve a lanzar la excepción tal cual. */
+            try {
+                $respuesta = $stubs->map->__invoke($request, $opciones)->filter()->first();
+            } catch (\Throwable $excepcion) {
+                $this->recordRequestResponsePair($request, null);
+
+                throw $excepcion;
+            }
 
             if ($respuesta !== null) {
                 return $respuesta;
