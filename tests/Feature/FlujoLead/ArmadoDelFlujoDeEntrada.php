@@ -164,7 +164,10 @@ trait ArmadoDelFlujoDeEntrada
     {
         $stubs = [
             'api.deepseek.com/*' => function ($request) {
-                $this->pedidos_a_la_ia[] = (string) $request->body();
+                /* El pedido se anota con UTF-8 y barras literales (sin \uXXXX ni \/): es como lo mandaba el servicio de
+                 * compromisos con Claude y como lo leen las aserciones de los tests (misión producto-sin-anthropic: ahora
+                 * todo viaja como JSON común de DeepSeek y el cuerpo crudo trae las barras escapadas). */
+                $this->pedidos_a_la_ia[] = (string) json_encode($request->data(), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
                 if (empty($this->cola_ia)) {
                     return Http::response(['error' => 'La IA simulada no tiene más respuestas en la cola del test.'], 500);
