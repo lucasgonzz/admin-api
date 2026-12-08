@@ -16,6 +16,7 @@ use App\Models\SupportTicket;
 use App\Models\SyncedGithubFile;
 use App\Services\CallSummaryService;
 use App\Services\CloserFollowupService;
+use App\Services\DeepSeekClient;
 use App\Services\EcommerceImplementationConversationService;
 use App\Services\ImplementationAiInterpreter;
 use App\Services\ImplementationConversationService;
@@ -983,6 +984,14 @@ class FlujosDelAdminSinAnthropicTest extends TestCase
             'https://API.Anthropic.COM/anthropic',
             'https://api.deepseek.com@api.anthropic.com',
             'https://api.anthropic.com:8443/v1',
+            /* Ronda 3: sin esquema, con una sola barra y con puntos no ASCII (cURL igual resuelve a Anthropic). */
+            'api.anthropic.com',
+            'api.anthropic.com/anthropic',
+            'https:/api.anthropic.com',
+            'http:/api.anthropic.com/anthropic',
+            'https://api.anthropic' . "\u{3002}" . 'com',
+            'https://api.anthropic' . "\u{FF0E}" . 'com',
+            '//api.anthropic.com',
         ];
     }
 
@@ -1153,5 +1162,58 @@ class FlujosDelAdminSinAnthropicTest extends TestCase
         Http::assertSent(function (Request $request) {
             return $request->url() === 'https://api.deepseek.com/anthropic/v1/messages';
         });
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // RONDA 3 — una redirección de DeepSeek hacia Anthropic no se sigue
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Un 307 de DeepSeek con `Location` hacia Anthropic no se sigue: el cliente HTTP de IA corta las redirecciones, así
+     * que la clave de DeepSeek no viaja a Anthropic ni siquiera por una redirección del proveedor.
+     *
+     * @return void
+     */
+    public function test_una_redireccion_hacia_anthropic_no_se_sigue_en_el_cliente_de_ia(): void
+    {
+        Http::fake(['*' => Http::response('', 307, ['Location' => 'https://api.anthropic.com/v1/messages'])]);
+
+        try {
+            $respuesta = DeepSeekClient::http(10)->post(DeepSeekClient::url_messages(), ['model' => 'x']);
+            $intentos  = $this->intentos_a_anthropic();
+            $frenados  = HttpFactorySinSalida::frenados();
+        } finally {
+            HttpFactorySinSalida::vaciar();
+        }
+
+        $this->assertSame(307, $respuesta->status(), 'La redirección se devuelve tal cual, sin seguirla.');
+        $this->assertSame([], $intentos);
+        $this->assertSame([], $frenados);
+        Http::assertSentCount(1);
+    }
+
+    /**
+     * Lo mismo para los flujos que arman su propio cliente HTTP hacia la IA (chat de la demo y respaldo de soporte).
+     *
+     * @return void
+     */
+    public function test_una_redireccion_hacia_anthropic_no_se_sigue_en_el_chat_de_la_demo(): void
+    {
+        Http::fake(['*' => Http::response('', 307, ['Location' => 'https://api.anthropic.com/v1/messages'])]);
+
+        try {
+            try {
+                app(\App\Services\DemoChatAiService::class)->responder_soporte_de_prueba([['rol' => 'lead', 'texto' => '¿Cómo cargo un artículo?']]);
+            } catch (\Throwable $e) {
+                /* Falla porque la respuesta no es un 2xx: lo que importa es que no se siguió. */
+            }
+            $intentos = $this->intentos_a_anthropic();
+            $frenados = HttpFactorySinSalida::frenados();
+        } finally {
+            HttpFactorySinSalida::vaciar();
+        }
+
+        $this->assertSame([], $intentos);
+        $this->assertSame([], $frenados);
     }
 }

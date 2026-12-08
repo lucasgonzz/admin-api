@@ -48,6 +48,51 @@ class UrlDeIaSinAnthropicTest extends TestCase
     }
 
     /**
+     * URL mal formadas que cURL igual resuelve hacia Anthropic (sin esquema, con una sola barra, hosts no ASCII),
+     * más lo que no es una URL http(s) interpretable. La lista es estricta: se rechaza todo lo que no sea
+     * `http(s)://host` en ASCII puro, aunque `parse_url` no encuentre host.
+     *
+     * @return array<string, array<int, string>>
+     */
+    public static function urls_mal_formadas(): array
+    {
+        $urls = [
+            'api.anthropic.com',
+            'api.anthropic.com/anthropic',
+            'https:/api.anthropic.com',
+            'http:/api.anthropic.com/anthropic',
+            'https://api.anthropic' . "\u{3002}" . 'com',
+            'https://api.anthropic' . "\u{FF0E}" . 'com',
+            '//api.anthropic.com',
+            'ftp://api.deepseek.com',
+            'https://',
+            'https:///anthropic',
+            'https://api.deepseek.com/ruta con espacio',
+            'https://api.deepseek.com\\@api.anthropic.com',
+            "https://api.deepseek.com/\x01",
+            'https://api.deepseek.com/ñ',
+            'https://api.deepseek.com/anthropic ',
+        ];
+
+        $casos = [];
+        foreach ($urls as $url) {
+            $casos[json_encode($url)] = [$url];
+        }
+
+        return $casos;
+    }
+
+    /**
+     * Todo lo que la validación tiene que rechazar: los destinos de Anthropic y las URL mal formadas.
+     *
+     * @return array<string, array<int, string>>
+     */
+    public static function urls_rechazadas(): array
+    {
+        return array_merge(self::urls_prohibidas(), self::urls_mal_formadas());
+    }
+
+    /**
      * Destinos legítimos (incluida la URL propia de DeepSeek, que lleva `/anthropic` en el camino) y hosts que sólo
      * se le parecen a Anthropic.
      *
@@ -65,6 +110,9 @@ class UrlDeIaSinAnthropicTest extends TestCase
             'https://anthropic.com.ejemplo.test/v1',
             'https://api.deepseek.com/?host=api.anthropic.com',
             'https://api.anthropic.com.deepseek.test@proxy.local/v1',
+            'https://api.deepseek.com',
+            'http://localhost:8080',
+            'HTTPS://API.DEEPSEEK.COM/anthropic',
         ];
 
         $casos = [];
@@ -103,7 +151,7 @@ class UrlDeIaSinAnthropicTest extends TestCase
      * La validación falla claro nombrando la variable mal configurada, y sigue siendo una `DeepSeekNoConfigurado`
      * (así los flujos que ya atrapaban "la IA no está configurada" la tratan igual).
      *
-     * @dataProvider urls_prohibidas
+     * @dataProvider urls_rechazadas
      *
      * @param string $url URL de Anthropic.
      *
@@ -117,6 +165,7 @@ class UrlDeIaSinAnthropicTest extends TestCase
         } catch (DeepSeekUrlInvalida $e) {
             $this->assertInstanceOf(DeepSeekNoConfigurado::class, $e);
             $this->assertStringContainsString('DEEPSEEK_MODELS_URL', $e->getMessage());
+            $this->assertStringNotContainsString(trim($url), $e->getMessage());
         }
     }
 
@@ -136,7 +185,7 @@ class UrlDeIaSinAnthropicTest extends TestCase
      * `url_messages()` (base del endpoint) rechaza la base mal configurada y nombra `DEEPSEEK_BASE_URL`; también
      * `LeadAiProveedor::url_messages()` y `cabeceras()` (que nadie arme un pedido con la clave hacia Anthropic).
      *
-     * @dataProvider urls_prohibidas
+     * @dataProvider urls_rechazadas
      *
      * @param string $url URL de Anthropic.
      *
@@ -164,7 +213,7 @@ class UrlDeIaSinAnthropicTest extends TestCase
     /**
      * `url_modelos()` rechaza `DEEPSEEK_MODELS_URL` hacia Anthropic.
      *
-     * @dataProvider urls_prohibidas
+     * @dataProvider urls_rechazadas
      *
      * @param string $url URL de Anthropic.
      *
