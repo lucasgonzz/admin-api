@@ -27,6 +27,13 @@ use Illuminate\Http\Client\Factory;
  * `storage/logs/http-frenado-en-tests.log` al terminar el test, para que un test que se tragó la
  * excepción —la aplicación atrapa `\Throwable` casi en todas partes— no pase desapercibido.
  *
+ * 🔴 ANTHROPIC SE FRENA SIEMPRE (misión producto-sin-anthropic, 8/12/2026). Ningún componente de ComercioCity le
+ * habla a Anthropic. Un pedido a `anthropic.com` o a cualquier subdominio suyo se frena AUNQUE haya un
+ * `Http::fake()` que lo atienda (incluido el comodín `'*'`): antes ese fake devolvía una respuesta falsa y el test
+ * quedaba en verde, que es justo lo que escondió que los flujos de IA corrieran por Claude. Se compara el HOST, no
+ * un pedazo de la URL: el endpoint compatible de DeepSeek vive en `api.deepseek.com/anthropic/...` y pasa. El pedido
+ * queda en `frenados()` y también en `anthropic_frenados()`, y el `TestCase` hace fallar al test que lo intentó.
+ *
  * Esto es la primera de varias capas; las otras viven en `phpunit.xml` (un proxy muerto para todo lo
  * que use Guzzle sin pasar por acá) y en `ImplementationUserSetupService` (el user setup no apunta a
  * un host que no sea `.test` cuando `APP_ENV=testing`).
@@ -41,6 +48,13 @@ class HttpFactorySinSalida extends Factory
     protected static $frenados = [];
 
     /**
+     * Los pedidos a un host de Anthropic frenados desde el último `vaciar()` (también están en `$frenados`).
+     *
+     * @var array<int, string>
+     */
+    protected static $anthropic_frenados = [];
+
+    /**
      * @return array<int, string> Los pedidos que se frenaron desde el último `vaciar()`.
      */
     public static function frenados(): array
@@ -49,13 +63,36 @@ class HttpFactorySinSalida extends Factory
     }
 
     /**
-     * Borra la lista de pedidos frenados (el `TestCase` lo hace al arrancar cada test).
+     * @return array<int, string> Los pedidos a un host de Anthropic que se frenaron desde el último `vaciar()`.
+     */
+    public static function anthropic_frenados(): array
+    {
+        return self::$anthropic_frenados;
+    }
+
+    /**
+     * Borra las listas de pedidos frenados (el `TestCase` lo hace al arrancar cada test).
      *
      * @return void
      */
     public static function vaciar(): void
     {
-        self::$frenados = [];
+        self::$frenados            = [];
+        self::$anthropic_frenados = [];
+    }
+
+    /**
+     * ¿La URL apunta a `anthropic.com` o a un subdominio suyo? Se mira el host (no un pedazo del texto de la URL).
+     *
+     * @param string $url URL completa del pedido.
+     *
+     * @return bool
+     */
+    public static function es_host_de_anthropic(string $url): bool
+    {
+        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+
+        return $host === 'anthropic.com' || substr($host, -14) === '.anthropic.com';
     }
 
     /**
@@ -76,6 +113,19 @@ class HttpFactorySinSalida extends Factory
         $stubs = $this->stubCallbacks;
 
         $guarda = function ($request, $opciones) use ($stubs) {
+            /* Anthropic no se atiende NUNCA, ni con un fake que lo cubra: se corta antes de mirar los stubs. */
+            if (self::es_host_de_anthropic($request->url())) {
+                $pedido = $request->method() . ' ' . $request->url();
+
+                self::$frenados[]           = $pedido;
+                self::$anthropic_frenados[] = $pedido;
+
+                throw new PedidoHttpRealBloqueado(
+                    'Pedido a Anthropic bloqueado en un test: ' . $pedido . '. ComercioCity no le habla a Anthropic '
+                    . '(todo va por DeepSeek): ni un Http::fake() puede atender este host.'
+                );
+            }
+
             $respuesta = $stubs->map->__invoke($request, $opciones)->filter()->first();
 
             if ($respuesta !== null) {
