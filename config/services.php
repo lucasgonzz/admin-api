@@ -229,41 +229,45 @@ return [
         'releases_owner' => env('GITHUB_RELEASES_OWNER', 'lucasgonzz'),
     ],
 
-    // API Anthropic (Claude) para sugerencias de mensajes en conversaciones de leads.
-    'anthropic' => [
-        'api_key' => env('ANTHROPIC_API_KEY'),
-        'model'   => env('ANTHROPIC_MODEL', 'claude-sonnet-4-20250514'),
-        // Ruta absoluta a cacert.pem (https://curl.se/ca/cacert.pem) si PHP no tiene CA bundle (típico WAMP/Windows).
-        'ca_bundle' => env('ANTHROPIC_CAINFO'),
-        // Solo desarrollo: false evita error cURL 60 si no configurás openssl.cafile / curl.cainfo en php.ini.
-        'verify_ssl' => filter_var(env('ANTHROPIC_VERIFY_SSL', true), FILTER_VALIDATE_BOOLEAN),
-    ],
-
     /*
-     * DeepSeek por su endpoint COMPATIBLE CON ANTHROPIC (misión leads-agente-deepseek, 16/10/2026).
+     * DeepSeek: el ÚNICO proveedor de IA del admin (misión producto-sin-anthropic, Lucas, 8/12/2026).
      *
-     * Hoy lo usa solo el agente de WhatsApp de los leads (`LeadAiService`, vía `LeadAiProveedor`).
-     * Los nombres de las variables son los mismos que en `empresa-api`, así una clave que ya anda
-     * ahí se carga acá tal cual.
+     * Ningún componente de ComercioCity le habla a la API de Claude/Anthropic. Todos los flujos del admin (agente
+     * de leads, resumen de llamadas, soporte, implementación, demo...) pasan por `App\Services\DeepSeekClient` o
+     * por `LeadAiProveedor` y usan estas claves. El endpoint es el COMPATIBLE CON MENSAJES de DeepSeek
+     * (`{base_url}/v1/messages`, autenticación `Authorization: Bearer`).
      *
-     * 🔴 SIN `DEEPSEEK_API_KEY` EL AGENTE SIGUE EN CLAUDE, idéntico a antes de esta misión. Es a
-     * propósito: mergear y desplegar no cambia lo que contesta nadie; lo prende cargar la clave en
-     * el `.env` del admin. Y `LEAD_AI_PROVEEDOR=anthropic` lo vuelve a Claude sin sacar la clave.
+     * Los nombres de las variables son los mismos que en `empresa-api`, así una clave que ya anda ahí se carga acá
+     * tal cual.
+     *
+     * 🔴 SIN `DEEPSEEK_API_KEY` LA IA DEL ADMIN QUEDA "NO CONFIGURADA": cada flujo usa su camino sin IA de siempre
+     * (texto fijo, `Str::slug`, mensaje de error). NUNCA hay otro proveedor de respaldo.
      */
     'deepseek' => [
         'api_key'        => env('DEEPSEEK_API_KEY'),
-        // El endpoint de mensajes es `{base_url}/v1/messages`, igual que el de Anthropic.
+        // El endpoint de mensajes es `{base_url}/v1/messages`.
         'base_url'       => env('DEEPSEEK_BASE_URL', 'https://api.deepseek.com/anthropic'),
-        // Flash: el default de la plataforma para WhatsApp. Pro razona más lento y no ve imágenes.
+        // Flash (`deepseek-flash`): rápido, ve imágenes. Es el modelo de casi todos los flujos del admin.
+        'model_flash'    => env('DEEPSEEK_MODEL_FLASH', 'deepseek-flash'),
+        // Pro (`deepseek-v4-pro`): razona, NO ve imágenes. Sólo el resumen de las llamadas del closer (texto largo).
+        'model_pro'      => env('DEEPSEEK_MODEL_PRO', 'deepseek-v4-pro'),
+        // Razonamiento del perfil Pro y su techo de tokens (los tokens de pensar cuentan contra `max_tokens`).
+        'thinking_budget_tokens' => (int) env('DEEPSEEK_THINKING_BUDGET_TOKENS', 4000),
+        'max_tokens_pro' => (int) env('DEEPSEEK_MAX_TOKENS_PRO', 8000),
+        // Modelo del agente de leads (Flash por defecto; Pro razona más lento y no ve imágenes).
         'model_leads'    => env('DEEPSEEK_MODEL_LEADS', 'deepseek-flash'),
-        // Mismo cacert.pem que Anthropic: es la misma máquina en desarrollo.
+        // Lista de modelos (valida una clave sin gastar tokens): la usa el probador de la plantilla .env.
+        'models_url'     => env('DEEPSEEK_MODELS_URL', 'https://api.deepseek.com/models'),
+        // Ruta al cacert.pem en WAMP/Windows. Los nombres ANTHROPIC_CAINFO / ANTHROPIC_VERIFY_SSL se conservan SÓLO como
+        // nombre de variable heredado (no son una llamada): renombrarlos rompería el TLS de instalaciones viejas.
         'ca_bundle'      => env('DEEPSEEK_CAINFO', env('ANTHROPIC_CAINFO')),
         'verify_ssl'     => filter_var(env('DEEPSEEK_VERIFY_SSL', env('ANTHROPIC_VERIFY_SSL', true)), FILTER_VALIDATE_BOOLEAN),
     ],
 
     /*
-     * Qué proveedor de IA atiende al agente de WhatsApp de los leads: 'deepseek' (default) o
-     * 'anthropic'. Con 'deepseek' pero sin `DEEPSEEK_API_KEY` cae a Claude (ver arriba).
+     * `LEAD_AI_PROVEEDOR` ya NO elige proveedor: el agente de leads corre SIEMPRE con DeepSeek. Se conserva la clave
+     * sólo para poder avisar en el log (un warning por proceso) cuando un `.env` viejo todavía pide otro valor, y que
+     * se ignora.
      */
     'lead_ai' => [
         'proveedor' => env('LEAD_AI_PROVEEDOR', 'deepseek'),
@@ -305,7 +309,7 @@ return [
     // Repositorio público: prohibido volver a escribir el valor real de api_key/webhook_secret
     // en el código. Ambos se cargan únicamente desde el .env (WhatsappConfigSeeder los lee de acá).
     'kapso' => [
-        // Si no se define KAPSO_CAINFO, reutiliza ANTHROPIC_CAINFO (mismo cacert.pem en WAMP).
+        // Si no se define KAPSO_CAINFO, reutiliza el nombre heredado ANTHROPIC_CAINFO (mismo cacert.pem en WAMP).
         'ca_bundle' => env('KAPSO_CAINFO', env('ANTHROPIC_CAINFO')),
         'verify_ssl' => filter_var(
             env('KAPSO_VERIFY_SSL', env('ANTHROPIC_VERIFY_SSL', true)),
@@ -362,7 +366,7 @@ return [
         // Segundos de espera de la llamada HTTP a Mercado Pago.
         'timeout' => (int) env('MP_API_TIMEOUT', 20),
 
-        // Configuración TLS, calcada de 'anthropic' y 'hostinger': WAMP/Windows puede necesitar
+        // Configuración TLS, calcada de 'deepseek' y 'hostinger': WAMP/Windows puede necesitar
         // apuntar el CA bundle a mano o el handshake falla con "unable to get local issuer
         // certificate". Si no se define, se reusa ANTHROPIC_CAINFO (el mismo archivo en la máquina
         // de desarrollo).
@@ -519,7 +523,7 @@ return [
         // esto solo se prende, a mano y a propósito, para el primer cliente en VPS.
         'dns_write_enabled' => (bool) env('HOSTINGER_DNS_WRITE_ENABLED', false),
 
-        // Configuración TLS, calcada de 'anthropic': WAMP/Windows puede necesitar apuntar el CA
+        // Configuración TLS, calcada de 'deepseek': WAMP/Windows puede necesitar apuntar el CA
         // bundle a mano o el handshake falla con "unable to get local issuer certificate".
         // Ruta absoluta a cacert.pem (https://curl.se/ca/cacert.pem). Si no se define, se reusa
         // ANTHROPIC_CAINFO, que es el mismo archivo en la máquina de desarrollo.
