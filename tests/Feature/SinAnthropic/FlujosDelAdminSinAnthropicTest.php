@@ -771,9 +771,12 @@ class FlujosDelAdminSinAnthropicTest extends TestCase
      */
     private function es_host_de_anthropic(string $url): bool
     {
-        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+        /* No se confía en parse_url (con `:80:80` deja el puerto pegado al host): se mira la autoridad entera. */
+        $autoridad = (string) preg_replace('~^[a-z][a-z0-9+.-]*://~i', '', trim($url));
+        $autoridad = (string) preg_split('~[/?#]~', $autoridad)[0];
+        $autoridad = (string) preg_replace('~^.*@~', '', $autoridad);
 
-        return $host === 'anthropic.com' || substr($host, -14) === '.anthropic.com';
+        return (bool) preg_match('~(^|\.)anthropic\.com\.?(:|$)~i', $autoridad);
     }
 
     /**
@@ -992,6 +995,18 @@ class FlujosDelAdminSinAnthropicTest extends TestCase
             'https://api.anthropic' . "\u{3002}" . 'com',
             'https://api.anthropic' . "\u{FF0E}" . 'com',
             '//api.anthropic.com',
+            /* Ronda 4: puertos mal formados y formas que parse_url interpreta distinto de cURL. */
+            'http://api.anthropic.com:80:80',
+            'https://api.anthropic.com:443:443',
+            'http://API.anthropic.com:80:80',
+            'http://api.anthropic.com:80:x',
+            'https://api.anthropic.com:99999',
+            'https://api.anthropic.com:',
+            'https://[api.anthropic.com]',
+            'https://[::1]',
+            'https://api.%61nthropic.com',
+            'https://x?@api.anthropic.com',
+            'https://api.anthropic.com#@x',
         ];
     }
 

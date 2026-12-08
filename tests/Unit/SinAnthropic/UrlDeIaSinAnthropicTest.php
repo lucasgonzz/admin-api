@@ -31,11 +31,7 @@ class UrlDeIaSinAnthropicTest extends TestCase
             'https://Api.Anthropic.Com/anthropic',
             'https://api.anthropic.com:443',
             'https://api.anthropic.com:8443/v1',
-            'https://api.deepseek.com@api.anthropic.com',
-            'https://api.deepseek.com:pass@api.anthropic.com/anthropic',
             'http://api.anthropic.com',
-            'https://api.anthropic.com./',
-            '  https://api.anthropic.com  ',
             'https://eu.api.anthropic.com',
         ];
 
@@ -71,6 +67,27 @@ class UrlDeIaSinAnthropicTest extends TestCase
             'https://api.deepseek.com\\@api.anthropic.com',
             "https://api.deepseek.com/\x01",
             'https://api.deepseek.com/ñ',
+            'https://api.deepseek.com/anthropic ',
+            /* Ronda 4: puertos mal formados (parse_url deja `api.anthropic.com:80` de host y cURL igual conecta a Anthropic). */
+            'http://api.anthropic.com:80:80',
+            'https://api.anthropic.com:443:443',
+            'http://API.anthropic.com:80:80',
+            'http://api.anthropic.com:80:x',
+            'https://api.anthropic.com:99999',
+            'https://api.anthropic.com:',
+            'https://api.anthropic.com:0',
+            'https://[api.anthropic.com]',
+            'https://[::1]',
+            'https://api.%61nthropic.com',
+            'https://x?@api.anthropic.com',
+            'https://api.anthropic.com#@x',
+            /* Lo que la lista cerrada no admite: usuario@, query, fragmento, punto final y espacios en los bordes. */
+            'https://api.deepseek.com@api.anthropic.com',
+            'https://api.deepseek.com:pass@api.anthropic.com/anthropic',
+            'https://api.anthropic.com./',
+            '  https://api.anthropic.com  ',
+            'https://api.deepseek.com/?host=api.anthropic.com',
+            'https://api.anthropic.com.deepseek.test@proxy.local/v1',
         ];
 
         $casos = [];
@@ -107,11 +124,10 @@ class UrlDeIaSinAnthropicTest extends TestCase
             'https://proxy.local/anthropic/',
             'https://notanthropic.com/v1',
             'https://anthropic.com.ejemplo.test/v1',
-            'https://api.deepseek.com/?host=api.anthropic.com',
-            'https://api.anthropic.com.deepseek.test@proxy.local/v1',
             'https://api.deepseek.com',
             'http://localhost:8080',
             'HTTPS://API.DEEPSEEK.COM/anthropic',
+            'https://127.0.0.1:1/',
         ];
 
         $casos = [];
