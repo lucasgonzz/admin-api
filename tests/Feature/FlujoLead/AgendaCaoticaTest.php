@@ -310,13 +310,13 @@ class AgendaCaoticaTest extends TestCase
     }
     private function generar(Lead $lead, array $campos): LeadMessage
     {
-        config(['services.anthropic.api_key' => 'clave-local-ficticia']);
+        config(['services.deepseek.api_key' => 'clave-local-ficticia']);
         AiSystemPrompt::create(['contenido' => 'System de prueba determinista.', 'activa' => true]);
         SyncedGithubFile::create(['key' => WhatsappProtocolService::SYSTEM_BASE_KEY, 'repo_path' => 'prueba', 'content' => 'System base de prueba.']);
         SyncedGithubFile::create(['key' => WhatsappProtocolService::RECURSO_KEY_PREFIX_V2 . 'demo_agenda', 'repo_path' => 'prueba', 'content' => LeadAiService::MARCADOR_DEMO_DIRECTA]);
         $respuesta = array_merge(['mensaje_sugerido' => 'Dale.', 'estado_sugerido' => $lead->demo_id ? $lead->status : 'demo_agendada', 'razonamiento' => 'Prueba determinista.'], $campos);
         Http::swap(new \Tests\Fakes\HttpFactorySinSalida());
-        Http::fake(['api.anthropic.com/*' => Http::response(['stop_reason' => 'end_turn', 'content' => [['type' => 'text', 'text' => json_encode($respuesta)]]]), '*' => Http::response(['ok' => true])]);
+        Http::fake(['api.deepseek.com/*' => Http::response(['stop_reason' => 'end_turn', 'content' => [['type' => 'text', 'text' => json_encode($respuesta)]]]), '*' => Http::response(['ok' => true])]);
         return (new LeadAiService())->generate_suggestion($lead, false);
     }
 }

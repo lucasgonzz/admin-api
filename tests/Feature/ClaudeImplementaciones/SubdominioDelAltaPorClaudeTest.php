@@ -38,7 +38,7 @@ class SubdominioDelAltaPorClaudeTest extends BaseDeImplementaciones
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => '']);
+        config(['services.deepseek.api_key' => '']);
         config(['services.claude_task_ingest.default_creator_admin_id' => null]);
 
         $this->crear_admin();

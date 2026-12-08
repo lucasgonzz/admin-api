@@ -401,7 +401,7 @@ class GuardaDeOfertaFlexibleTest extends TestCase
     private function generar(bool $contrato_activo, array $respuesta, string $estado_del_lead = 'calificado'): LeadMessage
     {
         Http::fake([
-            'api.anthropic.com/*' => Http::response([
+            'api.deepseek.com/*' => Http::response([
                 'stop_reason' => 'end_turn',
                 'content'     => [[
                     'type' => 'text',

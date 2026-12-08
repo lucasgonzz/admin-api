@@ -148,7 +148,7 @@ abstract class BaseDeGrabacionDeLlamada extends BaseDeReferidosYCompromisos
     {
         Http::swap(new HttpFactory());
 
-        /* La IA del resumen (api.anthropic.com), igual que en E2. */
+        /* La IA del resumen (api.deepseek.com), igual que en E2. */
         $this->fakear_http_del_flujo(false);
 
         /* El endpoint exacto de transcripción: otro path de OpenAI cae en el stub sin dueño y el guardián lo denuncia. */

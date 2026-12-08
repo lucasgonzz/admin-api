@@ -373,7 +373,7 @@ trait BaseDePruebaYReunion
         $metodo = $request->method();
 
         /* La IA simulada del trait de flujo: sale de `$this->cola_ia`, en orden. */
-        if (strpos($url, 'api.anthropic.com') !== false) {
+        if (strpos($url, 'api.deepseek.com') !== false) {
             $this->pedidos_a_la_ia[] = (string) $request->body();
 
             if (empty($this->cola_ia)) {

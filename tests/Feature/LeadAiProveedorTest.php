@@ -15,14 +15,16 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Monolog\Handler\TestHandler;
 use ReflectionMethod;
+use Tests\Fakes\HttpFactorySinSalida;
 use Tests\TestCase;
 
 /**
  * El agente de WhatsApp de los leads corre contra DeepSeek (misión leads-agente-deepseek,
- * 16/10/2026) y, sin la clave de DeepSeek, sigue corriendo contra Claude exactamente como antes.
+ * 16/10/2026) y, desde la misión producto-sin-anthropic (8/12/2026), SOLO contra DeepSeek: sin la clave
+ * falla claro y `LEAD_AI_PROVEEDOR=anthropic` se ignora.
  *
- * Lo que se mide acá es lo que decide a cuál de los dos le llega cada llamada: la URL, la clave
- * que viaja en `x-api-key`, el modelo y la clave `thinking` del cuerpo. Los fakes contestan en el
+ * Lo que se mide acá es lo que le llega a DeepSeek en cada llamada: la URL, la clave
+ * que viaja como `Authorization: Bearer`, el modelo y la clave `thinking` del cuerpo. Los fakes contestan en el
  * formato de Anthropic, que es el que habla el endpoint compatible de DeepSeek.
  */
 class LeadAiProveedorTest extends TestCase
@@ -60,32 +62,33 @@ class LeadAiProveedorTest extends TestCase
     // ─────────────────────────────────────────────────────────────────────────
 
     /**
-     * Sin clave de DeepSeek el agente se queda en Claude aunque el proveedor configurado sea
-     * DeepSeek (que es el default): desplegar el código no cambia lo que contesta nadie.
+     * Sin clave de DeepSeek NO hay otro proveedor al que caer (ComercioCity ya no le habla a Anthropic): el proveedor
+     * sigue siendo DeepSeek, la clave queda vacía —no se usa la de Claude, aunque esté cargada— y la URL es la de DeepSeek.
      *
      * @return void
      */
-    public function test_sin_clave_de_deepseek_corre_claude()
+    public function test_sin_clave_de_deepseek_no_cae_a_claude()
     {
-        $this->assertFalse(LeadAiProveedor::es_deepseek());
-        $this->assertSame('anthropic', LeadAiProveedor::nombre());
-        $this->assertSame('Anthropic', LeadAiProveedor::etiqueta());
-        $this->assertSame(self::CLAVE_CLAUDE, LeadAiProveedor::api_key());
-        $this->assertSame('claude-sonnet-4-20250514', LeadAiProveedor::modelo());
-        $this->assertSame('https://api.anthropic.com/v1/messages', LeadAiProveedor::url_messages());
+        $this->assertTrue(LeadAiProveedor::es_deepseek());
+        $this->assertSame('deepseek', LeadAiProveedor::nombre());
+        $this->assertSame('DeepSeek', LeadAiProveedor::etiqueta());
+        $this->assertSame('', LeadAiProveedor::api_key());
+        $this->assertSame('deepseek-flash', LeadAiProveedor::modelo());
+        $this->assertSame('https://api.deepseek.com/anthropic/v1/messages', LeadAiProveedor::url_messages());
     }
 
     /**
-     * Una clave en blanco (espacios, un .env mal pegado) cuenta como sin clave.
+     * Una clave en blanco (espacios, un .env mal pegado) cuenta como sin clave: el agente no la usa ni cae a otro proveedor.
      *
      * @return void
      */
-    public function test_una_clave_de_deepseek_en_blanco_no_prende_deepseek()
+    public function test_una_clave_de_deepseek_en_blanco_cuenta_como_sin_clave()
     {
         config(['services.deepseek.api_key' => '   ']);
 
-        $this->assertFalse(LeadAiProveedor::es_deepseek());
-        $this->assertSame('anthropic', LeadAiProveedor::nombre());
+        $this->assertTrue(LeadAiProveedor::es_deepseek());
+        $this->assertSame('deepseek', LeadAiProveedor::nombre());
+        $this->assertSame('', LeadAiProveedor::api_key());
     }
 
     /**
@@ -106,21 +109,21 @@ class LeadAiProveedorTest extends TestCase
     }
 
     /**
-     * `LEAD_AI_PROVEEDOR=anthropic` es la vuelta atrás: con la clave de DeepSeek todavía cargada,
-     * el agente vuelve a Claude.
+     * `LEAD_AI_PROVEEDOR=anthropic` es un interruptor viejo y se IGNORA: con la clave de DeepSeek cargada, el agente
+     * sigue en DeepSeek (ya no hay vuelta atrás a Claude).
      *
      * @return void
      */
-    public function test_el_interruptor_a_anthropic_gana_sobre_la_clave_cargada()
+    public function test_el_interruptor_a_anthropic_se_ignora_con_la_clave_cargada()
     {
         config([
             'services.deepseek.api_key'  => self::CLAVE_DEEPSEEK,
             'services.lead_ai.proveedor' => 'anthropic',
         ]);
 
-        $this->assertFalse(LeadAiProveedor::es_deepseek());
-        $this->assertSame(self::CLAVE_CLAUDE, LeadAiProveedor::api_key());
-        $this->assertSame('https://api.anthropic.com/v1/messages', LeadAiProveedor::url_messages());
+        $this->assertTrue(LeadAiProveedor::es_deepseek());
+        $this->assertSame(self::CLAVE_DEEPSEEK, LeadAiProveedor::api_key());
+        $this->assertSame('https://api.deepseek.com/anthropic/v1/messages', LeadAiProveedor::url_messages());
     }
 
     /**
@@ -165,36 +168,38 @@ class LeadAiProveedorTest extends TestCase
     }
 
     /**
-     * Con Claude el cuerpo sale idéntico al de antes de la misión: ni una clave de más.
+     * El cuerpo lleva SIEMPRE el razonamiento apagado y nada más cambia: ni una clave de más ni una de menos.
      *
      * @return void
      */
-    public function test_con_claude_el_cuerpo_no_cambia()
+    public function test_el_cuerpo_lleva_siempre_el_razonamiento_apagado()
     {
         $cuerpo = ['model' => 'm', 'max_tokens' => 10, 'messages' => [['role' => 'user', 'content' => 'hola']]];
 
-        $this->assertSame($cuerpo, LeadAiProveedor::cuerpo($cuerpo));
+        $this->assertSame($cuerpo + ['thinking' => ['type' => 'disabled']], LeadAiProveedor::cuerpo($cuerpo));
     }
 
     /**
-     * La verificación TLS y el cacert salen de la config del proveedor que corre: cada uno con la
-     * suya, sin mezclar (el de DeepSeek hereda el de Anthropic si no tiene uno propio).
+     * La verificación TLS y el cacert salen de la config de DeepSeek (que hereda el nombre de variable viejo si no
+     * tiene uno propio).
      *
      * @return void
      */
-    public function test_el_tls_sale_de_la_config_del_proveedor_que_corre()
+    public function test_el_tls_sale_de_la_config_de_deepseek()
     {
         config([
-            'services.anthropic.verify_ssl' => true,
-            'services.anthropic.ca_bundle'  => 'C:/certs/anthropic.pem',
-            'services.deepseek.verify_ssl'  => false,
-            'services.deepseek.ca_bundle'   => 'C:/certs/deepseek.pem',
+            'services.deepseek.verify_ssl'  => true,
+            'services.deepseek.ca_bundle'   => 'C:/certs/deepseek-viejo.pem',
         ]);
 
         $this->assertTrue(LeadAiProveedor::verify_ssl());
-        $this->assertSame('C:/certs/anthropic.pem', LeadAiProveedor::ca_bundle());
+        $this->assertSame('C:/certs/deepseek-viejo.pem', LeadAiProveedor::ca_bundle());
 
-        config(['services.deepseek.api_key' => self::CLAVE_DEEPSEEK]);
+        config([
+            'services.deepseek.api_key'     => self::CLAVE_DEEPSEEK,
+            'services.deepseek.verify_ssl'  => false,
+            'services.deepseek.ca_bundle'   => 'C:/certs/deepseek.pem',
+        ]);
 
         $this->assertFalse(LeadAiProveedor::verify_ssl());
         $this->assertSame('C:/certs/deepseek.pem', LeadAiProveedor::ca_bundle());
@@ -235,12 +240,12 @@ class LeadAiProveedorTest extends TestCase
     // ─────────────────────────────────────────────────────────────────────────
 
     /**
-     * Sin clave de DeepSeek la sugerencia sale por Anthropic, con la clave y el modelo de Claude y
-     * SIN `thinking`: es la llamada de siempre.
+     * Sin clave de DeepSeek la sugerencia NO sale por Claude: falla claro, nombrando la variable que falta, y no sale
+     * ningún pedido (ni siquiera uno frenado).
      *
      * @return void
      */
-    public function test_la_sugerencia_sin_clave_de_deepseek_va_a_anthropic_como_siempre()
+    public function test_la_sugerencia_sin_clave_de_deepseek_falla_claro_y_no_sale_nada()
     {
         $this->sembrar_protocolo_de_leads();
 
@@ -249,21 +254,15 @@ class LeadAiProveedorTest extends TestCase
             '*'                   => Http::response(['ok' => true], 200),
         ]);
 
-        $mensaje = app(LeadAiService::class)->generate_suggestion($this->crear_lead(), false);
+        try {
+            app(LeadAiService::class)->generate_suggestion($this->crear_lead(), false);
+            $this->fail('Sin clave de DeepSeek la sugerencia tiene que fallar claro.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('DEEPSEEK_API_KEY', $e->getMessage());
+        }
 
-        $this->assertStringContainsString('por Claude', (string) $mensaje->content);
-
-        Http::assertSent(function (Request $request) {
-            $cuerpo = $request->data();
-
-            return $request->url() === 'https://api.anthropic.com/v1/messages'
-                && $request->header('x-api-key') === [self::CLAVE_CLAUDE]
-                && $cuerpo['model'] === 'claude-sonnet-4-20250514'
-                && ! array_key_exists('thinking', $cuerpo);
-        });
-        Http::assertNotSent(function (Request $request) {
-            return strpos($request->url(), 'deepseek') !== false;
-        });
+        $this->assertSame([], HttpFactorySinSalida::frenados(), 'No se intentó ningún pedido.');
+        Http::assertNothingSent();
     }
 
     /**
@@ -290,7 +289,7 @@ class LeadAiProveedorTest extends TestCase
             $cuerpo = $request->data();
 
             return $request->url() === 'https://api.deepseek.com/anthropic/v1/messages'
-                && $request->header('x-api-key') === [self::CLAVE_DEEPSEEK]
+                && $request->header('Authorization') === ['Bearer ' . self::CLAVE_DEEPSEEK]
                 && $cuerpo['model'] === 'deepseek-flash'
                 && $cuerpo['thinking'] === ['type' => 'disabled']
                 && ! empty($cuerpo['tools'])
@@ -419,17 +418,17 @@ class LeadAiProveedorTest extends TestCase
     }
 
     /**
-     * Sin ninguna de las dos claves la sugerencia sigue frenando con el mensaje de siempre.
+     * Sin ninguna de las dos claves la sugerencia sigue frenando, ahora con un mensaje que nombra DEEPSEEK_API_KEY.
      *
      * @return void
      */
-    public function test_sin_ninguna_clave_sigue_el_mensaje_de_antes()
+    public function test_sin_ninguna_clave_falla_claro_nombrando_deepseek()
     {
         $this->sembrar_protocolo_de_leads();
         config(['services.anthropic.api_key' => '', 'services.deepseek.api_key' => '']);
 
         $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessage('ANTHROPIC_API_KEY no está configurada.');
+        $this->expectExceptionMessage('DEEPSEEK_API_KEY');
 
         app(LeadAiService::class)->generate_suggestion($this->crear_lead(), false);
     }
@@ -482,11 +481,12 @@ class LeadAiProveedorTest extends TestCase
     }
 
     /**
-     * Las dos llamadas directas, sin clave de DeepSeek, siguen yendo a Anthropic y sin `thinking`.
+     * Las dos llamadas directas, sin clave de DeepSeek, devuelven '' (el llamador usa su texto fijo) y no salen a ningún
+     * proveedor.
      *
      * @return void
      */
-    public function test_las_llamadas_directas_sin_clave_de_deepseek_siguen_en_anthropic()
+    public function test_las_llamadas_directas_sin_clave_de_deepseek_no_salen_a_ningun_proveedor()
     {
         $this->sembrar_protocolo_de_leads();
 
@@ -495,23 +495,16 @@ class LeadAiProveedorTest extends TestCase
             '*'                   => Http::response(['ok' => true], 200),
         ]);
 
-        $this->assertSame('Listo.', $this->invocar_privado('call_reagendado_al_proximo_slot_response', [$this->crear_lead(), '17:00', '17:30', date('Y-m-d')]));
-        $this->assertSame('Listo.', $this->invocar_privado('call_corrective_availability_response', [$this->crear_lead(), '10:00', date('Y-m-d'), ['11:00'], '']));
+        $this->assertSame('', $this->invocar_privado('call_reagendado_al_proximo_slot_response', [$this->crear_lead(), '17:00', '17:30', date('Y-m-d')]));
+        $this->assertSame('', $this->invocar_privado('call_corrective_availability_response', [$this->crear_lead(), '10:00', date('Y-m-d'), ['11:00'], '']));
 
         /* Solo se cuentan los pedidos a un proveedor de IA: el armado del prompt puede salir a otros
          * servicios y eso no es lo que este test mide. */
-        $a_proveedores = Http::recorded(function ($request) {
+        $a_proveedores = Http::recorded(function (Request $request) {
             return strpos($request->url(), 'anthropic.com') !== false || strpos($request->url(), 'deepseek.com') !== false;
         });
-        $this->assertCount(2, $a_proveedores);
-
-        foreach ($a_proveedores as $par) {
-            $request = $par[0];
-
-            $this->assertSame('https://api.anthropic.com/v1/messages', $request->url());
-            $this->assertSame([self::CLAVE_CLAUDE], $request->header('x-api-key'));
-            $this->assertArrayNotHasKey('thinking', $request->data());
-        }
+        $this->assertCount(0, $a_proveedores);
+        $this->assertSame([], HttpFactorySinSalida::anthropic_frenados());
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -529,7 +522,7 @@ class LeadAiProveedorTest extends TestCase
             $cuerpo = $request->data();
 
             return $request->url() === 'https://api.deepseek.com/anthropic/v1/messages'
-                && $request->header('x-api-key') === [self::CLAVE_DEEPSEEK]
+                && $request->header('Authorization') === ['Bearer ' . self::CLAVE_DEEPSEEK]
                 && $cuerpo['model'] === 'deepseek-flash'
                 && $cuerpo['thinking'] === ['type' => 'disabled'];
         });

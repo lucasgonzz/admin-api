@@ -37,7 +37,7 @@ use Illuminate\Support\Str;
  * Qué deja resuelto:
  *  - El reloj fijo, las colas y el mail falsos, la config de WhatsApp en modo prueba (ningún envío sale de la
  *    máquina) y las perillas del onboarding con valores explícitos, porque la base del slot puede tener otros.
- *  - La IA simulada: un único `Http::fake` con un stub para `api.anthropic.com` que va sacando respuestas de
+ *  - La IA simulada: un único `Http::fake` con un stub para `api.deepseek.com` que va sacando respuestas de
  *    una cola (`fakear_ia`) y otro que atiende todo lo demás. Va en UN solo `Http::fake` porque los stubs de
  *    Laravel se acumulan y gana el primero que responde: un `Http::fake()` suelto antes taparía a la IA.
  *  - Los textos literales de Lucas (§9 del informe, PLAN §2.2) con los precios por defecto de E1, para que cada
@@ -153,7 +153,7 @@ trait ArmadoDelFlujoDeEntrada
     }
 
     /**
-     * Registra el HTTP simulado: la IA (`api.anthropic.com`) sale de `$this->cola_ia` y, si se pide, todo lo
+     * Registra el HTTP simulado: la IA (`api.deepseek.com`) sale de `$this->cola_ia` y, si se pide, todo lo
      * demás (Meta, Graph, etc.) contesta 200 vacío. Un solo `Http::fake` para respetar el orden de los stubs.
      *
      * @param bool $con_http_generico Si registra el stub que atiende cualquier otra URL.
@@ -163,7 +163,7 @@ trait ArmadoDelFlujoDeEntrada
     protected function fakear_http_del_flujo(bool $con_http_generico): void
     {
         $stubs = [
-            'api.anthropic.com/*' => function ($request) {
+            'api.deepseek.com/*' => function ($request) {
                 $this->pedidos_a_la_ia[] = (string) $request->body();
 
                 if (empty($this->cola_ia)) {
@@ -190,7 +190,7 @@ trait ArmadoDelFlujoDeEntrada
      */
     protected function fakear_ia(array $paquetes): void
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         $this->cola_ia         = [];
         $this->pedidos_a_la_ia = [];
