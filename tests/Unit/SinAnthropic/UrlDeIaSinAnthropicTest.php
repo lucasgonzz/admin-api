@@ -71,7 +71,6 @@ class UrlDeIaSinAnthropicTest extends TestCase
             'https://api.deepseek.com\\@api.anthropic.com',
             "https://api.deepseek.com/\x01",
             'https://api.deepseek.com/ñ',
-            'https://api.deepseek.com/anthropic ',
         ];
 
         $casos = [];

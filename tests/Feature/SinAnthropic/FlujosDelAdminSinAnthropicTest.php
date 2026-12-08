@@ -1199,7 +1199,11 @@ class FlujosDelAdminSinAnthropicTest extends TestCase
      */
     public function test_una_redireccion_hacia_anthropic_no_se_sigue_en_el_chat_de_la_demo(): void
     {
-        Http::fake(['*' => Http::response('', 307, ['Location' => 'https://api.anthropic.com/v1/messages'])]);
+        /* Sólo DeepSeek redirige: el resto (el manual de GitHub, que no es IA) responde vacío. */
+        Http::fake([
+            'api.deepseek.com/*' => Http::response('', 307, ['Location' => 'https://api.anthropic.com/v1/messages']),
+            '*'                  => Http::response([], 200),
+        ]);
 
         try {
             try {

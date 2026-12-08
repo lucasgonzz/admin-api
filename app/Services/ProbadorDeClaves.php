@@ -99,7 +99,9 @@ class ProbadorDeClaves
     {
         $http = Http::withHeaders([
             'Authorization' => 'Bearer ' . trim($clave),
-        ])->timeout(self::TIMEOUT_SEGUNDOS);
+        ])->timeout(self::TIMEOUT_SEGUNDOS)
+            /* Sin seguir redirecciones: la clave no puede viajar a otro host por un `Location`. */
+            ->withOptions(['allow_redirects' => false]);
 
         /* Configuración TLS según entorno (WAMP en Windows requiere cacert explícito). */
         if (! DeepSeekClient::verify_ssl()) {

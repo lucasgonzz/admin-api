@@ -155,6 +155,29 @@ class DeepSeekClient
     }
 
     /**
+     * ¿Es una URL `http(s)://` interpretable y de ASCII puro? Exige el esquema con `//` (sin importar mayúsculas), un
+     * host no vacío que `parse_url` entienda, y ningún byte fuera de ASCII imprimible (sin control, espacios ni
+     * barra invertida) en toda la URL.
+     *
+     * @param string $url URL a revisar (se recorta de espacios en los bordes, como hace el resto de la validación).
+     *
+     * @return bool
+     */
+    public static function es_url_http_ascii_valida(string $url): bool
+    {
+        $url = trim($url);
+
+        /* Esquema http(s) con `//`, y sólo ASCII imprimible (0x21-0x7E): sin espacios, control, barra invertida ni bytes >= 0x80. */
+        if (! preg_match('#^https?://[\x21-\x7E]+$#Di', $url) || strpos($url, '\\') !== false) {
+            return false;
+        }
+
+        $host = parse_url($url, PHP_URL_HOST);
+
+        return is_string($host) && $host !== '';
+    }
+
+    /**
      * Valida una URL de IA configurable: la devuelve tal cual o lanza `DeepSeekUrlInvalida` si apunta a Anthropic.
      * Es la ÚNICA validación: la reusan la base de mensajes, la URL de modelos y cualquier flujo que arme la suya.
      *
@@ -167,6 +190,12 @@ class DeepSeekClient
      */
     public static function validar_url(string $url, string $variable): string
     {
+        /* Lista estricta: sólo `http(s)://host` en ASCII puro. Una URL sin esquema, con una sola barra o con puntos
+         * Unicode (`。`, `．`) hace que `parse_url` no encuentre host pero cURL igual resuelva a Anthropic. */
+        if (! self::es_url_http_ascii_valida($url)) {
+            throw new DeepSeekUrlInvalida('La URL de la IA es inválida: revisá ' . $variable . ' en el .env (tiene que ser una URL completa http(s) con el host en ASCII).');
+        }
+
         if (self::es_host_de_anthropic($url)) {
             throw new DeepSeekUrlInvalida('La IA del admin no puede apuntar a Anthropic: revisá ' . $variable . ' en el .env (ComercioCity usa sólo DeepSeek).');
         }
@@ -277,7 +306,8 @@ class DeepSeekClient
      */
     public static function http(int $timeout, ?int $connect_timeout = null): PendingRequest
     {
-        $http = Http::withHeaders(self::cabeceras())->timeout($timeout);
+        /* Sin seguir redirecciones: la clave de DeepSeek no puede viajar a otro host (p. ej. Anthropic) por un `Location`. */
+        $http = Http::withHeaders(self::cabeceras())->timeout($timeout)->withOptions(['allow_redirects' => false]);
 
         if ($connect_timeout !== null) {
             $http = $http->withOptions(['connect_timeout' => $connect_timeout]);
