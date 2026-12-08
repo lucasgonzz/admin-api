@@ -138,9 +138,39 @@ class DeepSeekClient
     }
 
     /**
-     * ¿La URL apunta a `anthropic.com` o a un subdominio suyo? Se mira el HOST parseado (no un pedazo del texto): sin
-     * importar mayúsculas, puerto, punto final ni `usuario@` delante, y sin confundir a DeepSeek, cuyo camino
-     * (`/anthropic`) sí contiene la palabra.
+     * Patrón CERRADO de una URL de IA: `http(s)://host[:puerto][/camino]` y nada más. Host ASCII (letras, dígitos,
+     * guiones y puntos entre etiquetas), un solo puerto, camino sólo con caracteres inocuos. Sin usuario@, query,
+     * fragmento, espacios, `%`, corchetes (IPv6) ni barra invertida. No depende de `parse_url`, que interpreta distinto
+     * que cURL cosas como `api.anthropic.com:80:80`. Grupos: 1 esquema, 2 host, 7 puerto.
+     */
+    private const PATRON_URL_DE_IA = '~^(https?)://([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*)(:([0-9]{1,5}))?(/[A-Za-z0-9._\~/-]*)?$~Di';
+
+    /**
+     * Host de una URL de IA según la lista cerrada (`PATRON_URL_DE_IA`), en minúsculas y sin punto final, o null si la
+     * URL no calza. Es la única fuente del host: nunca se usa `parse_url` para decidir el destino.
+     *
+     * @param string $url URL completa, tal cual (sin recortar: un espacio en el borde la invalida).
+     *
+     * @return string|null
+     */
+    private static function host_de_url_de_ia(string $url): ?string
+    {
+        if (! preg_match(self::PATRON_URL_DE_IA, $url, $partes)) {
+            return null;
+        }
+
+        /* Puerto, si lo hay, entre 1 y 65535 (un `:0` o `:99999` no es un puerto). */
+        if (isset($partes[7]) && $partes[7] !== '' && ((int) $partes[7] < 1 || (int) $partes[7] > 65535)) {
+            return null;
+        }
+
+        return rtrim(strtolower($partes[2]), '.');
+    }
+
+    /**
+     * ¿La URL apunta a `anthropic.com` o a un subdominio suyo? Se mira el host de la lista cerrada (no un pedazo del
+     * texto): sin importar mayúsculas ni puerto, y sin confundir a DeepSeek, cuyo camino (`/anthropic`) sí contiene la
+     * palabra. Una URL que no calza con la lista cerrada devuelve false acá, pero `validar_url()` la rechaza igual.
      *
      * @param string $url URL completa.
      *
@@ -148,33 +178,21 @@ class DeepSeekClient
      */
     public static function es_host_de_anthropic(string $url): bool
     {
-        /* Host en minúsculas y sin el punto final de un nombre absoluto (`api.anthropic.com.`). */
-        $host = rtrim(strtolower((string) parse_url(trim($url), PHP_URL_HOST)), '.');
+        $host = (string) self::host_de_url_de_ia($url);
 
         return $host === 'anthropic.com' || substr($host, -14) === '.anthropic.com';
     }
 
     /**
-     * ¿Es una URL `http(s)://` interpretable y de ASCII puro? Exige el esquema con `//` (sin importar mayúsculas), un
-     * host no vacío que `parse_url` entienda, y ningún byte fuera de ASCII imprimible (sin control, espacios ni
-     * barra invertida) en toda la URL.
+     * ¿La URL calza con la lista cerrada de URL de IA (`http(s)://host[:puerto][/camino]` en ASCII, puerto 1-65535)?
      *
-     * @param string $url URL a revisar (se recorta de espacios en los bordes, como hace el resto de la validación).
+     * @param string $url URL a revisar, sin recortar.
      *
      * @return bool
      */
     public static function es_url_http_ascii_valida(string $url): bool
     {
-        $url = trim($url);
-
-        /* Esquema http(s) con `//`, y sólo ASCII imprimible (0x21-0x7E): sin espacios, control, barra invertida ni bytes >= 0x80. */
-        if (! preg_match('#^https?://[\x21-\x7E]+$#Di', $url) || strpos($url, '\\') !== false) {
-            return false;
-        }
-
-        $host = parse_url($url, PHP_URL_HOST);
-
-        return is_string($host) && $host !== '';
+        return self::host_de_url_de_ia($url) !== null;
     }
 
     /**
@@ -190,10 +208,10 @@ class DeepSeekClient
      */
     public static function validar_url(string $url, string $variable): string
     {
-        /* Lista estricta: sólo `http(s)://host` en ASCII puro. Una URL sin esquema, con una sola barra o con puntos
-         * Unicode (`。`, `．`) hace que `parse_url` no encuentre host pero cURL igual resuelva a Anthropic. */
+        /* Lista cerrada propia (sin `parse_url`): una URL sin esquema, con una sola barra, con puntos Unicode o con un
+         * puerto doble (`:80:80`) hace que `parse_url` y cURL no coincidan en el host y cURL igual llegue a Anthropic. */
         if (! self::es_url_http_ascii_valida($url)) {
-            throw new DeepSeekUrlInvalida('La URL de la IA es inválida: revisá ' . $variable . ' en el .env (tiene que ser una URL completa http(s) con el host en ASCII).');
+            throw new DeepSeekUrlInvalida('La URL de la IA es inválida: revisá ' . $variable . ' en el .env (tiene que ser una URL completa http(s)://host[:puerto][/camino] con el host en ASCII, sin usuario, query ni espacios).');
         }
 
         if (self::es_host_de_anthropic($url)) {
@@ -214,11 +232,14 @@ class DeepSeekClient
     {
         /* Una `DEEPSEEK_BASE_URL=` en blanco en el .env llega como '' (env() sólo usa el default cuando la variable no
          * existe) y daría una URL relativa: todas las llamadas fallarían. */
-        $base = rtrim(trim((string) config('services.deepseek.base_url')), '/');
+        $base = (string) config('services.deepseek.base_url');
 
-        if ($base === '') {
+        if (trim($base) === '') {
             $base = self::BASE_URL_POR_DEFECTO;
         }
+
+        /* Se valida el valor tal cual (un espacio en el borde lo invalida); sólo se saca la barra final. */
+        $base = rtrim($base, '/');
 
         return self::validar_url($base, 'DEEPSEEK_BASE_URL');
     }
@@ -244,9 +265,9 @@ class DeepSeekClient
      */
     public static function url_modelos(): string
     {
-        $url = trim((string) config('services.deepseek.models_url'));
+        $url = (string) config('services.deepseek.models_url');
 
-        if ($url === '') {
+        if (trim($url) === '') {
             $url = self::MODELS_URL_POR_DEFECTO;
         }
 
