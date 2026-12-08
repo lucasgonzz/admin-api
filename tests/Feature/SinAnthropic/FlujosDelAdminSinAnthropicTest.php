@@ -1041,7 +1041,10 @@ class FlujosDelAdminSinAnthropicTest extends TestCase
         $this->assertSame([], $intentos, "El flujo {$flujo} con DEEPSEEK_BASE_URL={$url} le pegó a Anthropic.");
         $this->assertSame([], $frenados, 'Ni un intento frenado: el pedido ni siquiera se arma.');
         $this->assertSame([], $this->pedidos_a_proveedores_de_ia(), "El flujo {$flujo} no puede mandar nada con la URL mal configurada.");
-        Http::assertNothingSent();
+        /* Algunos flujos leen antes el manual de GitHub (no es IA): lo que no puede salir es un pedido de mensajes. */
+        Http::assertNotSent(function (Request $request) {
+            return substr($request->url(), -12) === '/v1/messages';
+        });
 
         /* Mismo estado de error que cuando DeepSeek responde 500 (el camino "sin IA" de cada flujo). */
         $this->afirmar_estado_de_error($flujo, 'http_500', $resultado);
@@ -1088,7 +1091,9 @@ class FlujosDelAdminSinAnthropicTest extends TestCase
         $this->assertNull($robotito, 'Robotito cae a su camino sin IA.');
         $this->assertSame([], $intentos);
         $this->assertSame([], $frenados);
-        Http::assertNothingSent();
+        Http::assertNotSent(function (Request $request) {
+            return substr($request->url(), -12) === '/v1/messages';
+        });
     }
 
     /**
