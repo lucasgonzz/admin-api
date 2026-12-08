@@ -157,7 +157,7 @@ class SupportTourPlannerService
         }
 
         try {
-            $http = Http::withHeaders(['x-api-key' => $clave, 'anthropic-version' => '2023-06-01'])
+            $http = Http::withHeaders(DeepSeekClient::cabeceras())
                 ->withOptions(['verify' => $verify, 'allow_redirects' => false, 'connect_timeout' => 4]);
             $respuesta = (new RespaldoDeepSeek('robotito_soporte'))->enviar($http, $base . '/v1/messages', [
                 'model' => $modelo, 'max_tokens' => 1200, 'thinking' => ['type' => 'disabled'],

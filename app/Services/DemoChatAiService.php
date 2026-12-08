@@ -145,7 +145,7 @@ class DemoChatAiService
         $verify = (bool) config('services.deepseek.verify_ssl', true);
         $bundle = config('services.deepseek.ca_bundle');
         if ($verify && is_string($bundle) && $bundle !== '') { $verify = $bundle; }
-        $http = Http::withHeaders(['x-api-key' => $clave, 'anthropic-version' => '2023-06-01'])
+        $http = Http::withHeaders(DeepSeekClient::cabeceras())
             ->withOptions(['verify' => $verify]);
         $respaldo = new RespaldoDeepSeek($uso);
         $corrigio_formato = false;

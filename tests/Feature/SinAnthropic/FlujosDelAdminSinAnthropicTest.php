@@ -293,6 +293,115 @@ class FlujosDelAdminSinAnthropicTest extends TestCase
     }
 
     // ─────────────────────────────────────────────────────────────────────────
+    // Chat de la demo / respaldo de soporte de la prueba y Robotito (ya eran DeepSeek: ahora con Bearer)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Data provider de los dos flujos que ya hablaban con DeepSeek (A17) × falla × configuración.
+     *
+     * @return array<string, array<int, mixed>>
+     */
+    public static function proveedor_de_demo_y_robotito(): array
+    {
+        $casos = [];
+        foreach (['respaldo_de_soporte_de_la_prueba', 'planificador_de_robotito'] as $flujo) {
+            foreach (['timeout', 'http_429', 'http_500', 'http_503', 'vacio', 'agotados', 'sin_clave'] as $falla) {
+                foreach ([false, true] as $antigua) {
+                    $casos[$flujo . ' · ' . $falla . ($antigua ? ' · config antigua' : '')] = [$flujo, $falla, $antigua];
+                }
+            }
+        }
+
+        return $casos;
+    }
+
+    /**
+     * El respaldo de soporte de la prueba (DemoChatAiService) y el planificador de Robotito
+     * (SupportTourPlannerService), con DeepSeek fallando: cero pedidos a Anthropic, DeepSeek intentado (salvo sin clave) y,
+     * cuando anda, la clave viaja como Bearer y no con los headers de Anthropic.
+     *
+     * @dataProvider proveedor_de_demo_y_robotito
+     *
+     * @param string $flujo   Nombre del flujo.
+     * @param string $falla   Falla simulada.
+     * @param bool   $antigua Si se carga además la configuración antigua.
+     *
+     * @return void
+     */
+    public function test_la_demo_y_robotito_con_deepseek_fallando_no_llaman_a_anthropic(string $flujo, string $falla, bool $antigua): void
+    {
+        if ($antigua) {
+            config([
+                'services.anthropic'         => ['api_key' => self::CLAVE_ANTIGUA, 'model' => 'claude-sonnet-4-20250514'],
+                'services.lead_ai.proveedor' => 'anthropic',
+            ]);
+        }
+
+        if ($falla === 'sin_clave') {
+            config(['services.deepseek.api_key' => '']);
+        }
+
+        $this->preparar_http($falla);
+
+        try {
+            $excepcion = null;
+            try {
+                if ($flujo === 'respaldo_de_soporte_de_la_prueba') {
+                    app(\App\Services\DemoChatAiService::class)->responder_soporte_de_prueba([['rol' => 'lead', 'texto' => '¿Cómo cargo un artículo?']]);
+                } else {
+                    $this->planificar_un_recorrido_de_robotito();
+                }
+            } catch (\Throwable $e) {
+                $excepcion = $e;
+            }
+            $intentos = $this->intentos_a_anthropic();
+        } finally {
+            HttpFactorySinSalida::vaciar();
+        }
+
+        $this->assertSame([], $intentos, "El flujo {$flujo} con {$falla} le pegó a Anthropic.");
+        $this->assertFalse($excepcion instanceof \Error, 'Error de PHP: ' . ($excepcion ? $excepcion->getMessage() : ''));
+
+        if ($falla === 'sin_clave') {
+            $this->assertSame([], $this->pedidos_a_proveedores_de_ia());
+            if ($flujo === 'respaldo_de_soporte_de_la_prueba') {
+                $this->assertNotNull($excepcion);
+                $this->assertStringContainsString('DEEPSEEK_API_KEY', $excepcion->getMessage());
+            }
+
+            return;
+        }
+
+        $pedidos = $this->pedidos_a_deepseek();
+        $this->assertNotEmpty($pedidos, "El flujo {$flujo} tendría que haber intentado con DeepSeek.");
+        foreach ($pedidos as $pedido) {
+            $this->assertSame(['Bearer ' . self::CLAVE_DEEPSEEK], $pedido->header('Authorization'));
+            $this->assertFalse($pedido->hasHeader('x-api-key'));
+            $this->assertFalse($pedido->hasHeader('anthropic-version'));
+        }
+    }
+
+    /**
+     * Arma lo mínimo de un ticket con consulta y llama al planificador de Robotito (con el catálogo de pasos simulado).
+     *
+     * @return mixed
+     */
+    private function planificar_un_recorrido_de_robotito()
+    {
+        $ticket  = $this->crear_ticket();
+        $mensaje = SupportMessage::where('support_ticket_id', $ticket->id)->first();
+
+        $this->mock(\App\Services\SupportTourService::class, function ($mock) {
+            $mock->shouldReceive('catalogo_dinamico')->andReturn([
+                'available' => true,
+                'pasos'     => [['clave' => 'indicacion', 'descripcion' => 'Indicación textual en pantalla']],
+            ]);
+        });
+
+        return app(\App\Services\SupportTourPlannerService::class)->planificar($ticket, $mensaje, $mensaje);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
     // Lo que cada flujo devuelve cuando DeepSeek falla
     // ─────────────────────────────────────────────────────────────────────────
 
