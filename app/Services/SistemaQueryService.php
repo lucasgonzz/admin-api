@@ -223,9 +223,9 @@ class SistemaQueryService
     }
 
     /**
-     * Pide a Claude (Anthropic) que redacte la respuesta en base a los datos del sistema.
+     * Pide a DeepSeek Flash que redacte la respuesta en base a los datos del sistema.
      *
-     * Sigue el patrón HTTP de SupportAiSuggestionService (x-api-key + anthropic-version).
+     * Usa `DeepSeekClient` (clave Bearer, TLS y modelo en un solo lugar).
      *
      * @param  string                $query  Consulta original del cliente.
      * @param  array<string, mixed>  $data   Datos devueltos por el empresa-api.
@@ -233,9 +233,9 @@ class SistemaQueryService
      */
     protected function ask_claude(string $query, array $data): string
     {
-        $api_key = (string) config('services.anthropic.api_key');
-        if ($api_key === '') {
-            Log::channel('daily')->warning('SistemaQueryService: ANTHROPIC_API_KEY no configurada.');
+        /* Sin clave de DeepSeek no hay IA (y no hay otro proveedor): no hay respuesta redactada. */
+        if (! DeepSeekClient::disponible()) {
+            Log::channel('daily')->warning('SistemaQueryService: DEEPSEEK_API_KEY no configurada.');
 
             return '';
         }
@@ -253,22 +253,17 @@ SYSTEM;
         $data_json = json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
         $user_message = "Consulta: {$query}\n\nDatos del sistema:\n{$data_json}";
 
-        // Modelo y parámetros (mismo default que el resto de admin-api).
-        $model = (string) config('services.anthropic.model', 'claude-sonnet-4-20250514');
-
         try {
-            $response = $this->build_anthropic_http_client($api_key)
-                ->post('https://api.anthropic.com/v1/messages', [
-                    'model'      => $model,
-                    'max_tokens' => 600,
-                    'system'     => $system_prompt,
-                    'messages'   => [
-                        ['role' => 'user', 'content' => $user_message],
-                    ],
-                ]);
+            $response = DeepSeekClient::enviar(DeepSeekClient::FLASH, [
+                'max_tokens' => 600,
+                'system'     => $system_prompt,
+                'messages'   => [
+                    ['role' => 'user', 'content' => $user_message],
+                ],
+            ], 120, 'consulta_al_sistema');
 
             if ($response->failed()) {
-                Log::channel('daily')->error('SistemaQueryService: error Anthropic.', [
+                Log::channel('daily')->error('SistemaQueryService: error DeepSeek.', [
                     'status' => $response->status(),
                     'body'   => substr($response->body(), 0, 500),
                 ]);
@@ -278,7 +273,7 @@ SYSTEM;
 
             return $this->extract_response_text($response->json());
         } catch (\Throwable $exception) {
-            Log::channel('daily')->error('SistemaQueryService: excepción al llamar a Anthropic.', [
+            Log::channel('daily')->error('SistemaQueryService: excepción al llamar a DeepSeek.', [
                 'error' => $exception->getMessage(),
             ]);
 
@@ -287,36 +282,9 @@ SYSTEM;
     }
 
     /**
-     * Cliente HTTP hacia Anthropic con la misma configuración TLS que el resto de admin-api.
+     * Extrae el texto de los bloques text de la respuesta de DeepSeek.
      *
-     * @param  string  $api_key
-     * @return PendingRequest
-     */
-    protected function build_anthropic_http_client(string $api_key): PendingRequest
-    {
-        $http = Http::withHeaders([
-            'x-api-key'         => $api_key,
-            'anthropic-version' => '2023-06-01',
-            'content-type'      => 'application/json',
-        ])->timeout(120);
-
-        // Misma configuración TLS que SupportAiSuggestionService (WAMP/Windows suele requerir ca_bundle).
-        $verify_ssl = (bool) config('services.anthropic.verify_ssl', true);
-        $ca_bundle  = config('services.anthropic.ca_bundle');
-
-        if (! $verify_ssl) {
-            $http = $http->withoutVerifying();
-        } elseif (is_string($ca_bundle) && $ca_bundle !== '' && is_file($ca_bundle)) {
-            $http = $http->withOptions(['verify' => $ca_bundle]);
-        }
-
-        return $http;
-    }
-
-    /**
-     * Extrae el texto de los bloques text de la respuesta de Anthropic.
-     *
-     * @param  array<string, mixed>  $body  Respuesta JSON de Anthropic.
+     * @param  array<string, mixed>  $body  Respuesta JSON de DeepSeek.
      * @return string
      */
     protected function extract_response_text(array $body): string

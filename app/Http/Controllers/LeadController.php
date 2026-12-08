@@ -4941,7 +4941,7 @@ class LeadController extends Controller
     /**
      * Genera el resumen estructurado del lead con Claude manualmente desde admin-spa.
      *
-     * Llama a la API de Anthropic con el historial de mensajes del lead para producir:
+     * Llama a DeepSeek Flash con el historial de mensajes del lead para producir:
      * - demo_summary: resumen textual en prosa orientado al closer (máx. 200 palabras)
      * - demo_summary_structured: JSON con empresa, situacion_actual, funcionalidades, puntos_dolor,
      *   precio_sugerido y temperatura (uso interno del equipo)
@@ -5000,30 +5000,16 @@ class LeadController extends Controller
         $user_content = "Conversación completa con el lead:\n\n{$messages_text}\n\nGenerá el resumen para el closer.";
 
         try {
-            /* Llamada a la API de Anthropic con los parámetros estándar del proyecto. */
-            $response = \Illuminate\Support\Facades\Http::withHeaders([
-                'x-api-key'         => config('services.anthropic.api_key'),
-                'anthropic-version' => '2023-06-01',
-                'content-type'      => 'application/json',
-            ])->timeout(60)->post('https://api.anthropic.com/v1/messages', [
-                'model'      => config('services.anthropic.model', 'claude-sonnet-4-20250514'),
+            /* Llamada a DeepSeek Flash con los parámetros estándar del proyecto (clave Bearer, TLS y modelo en DeepSeekClient). */
+            $response = \App\Services\DeepSeekClient::enviar(\App\Services\DeepSeekClient::FLASH, [
                 /* max_tokens aumentado a 1000 para dar espacio al JSON estructurado. */
                 'max_tokens' => 1000,
                 'system'     => $system_prompt,
                 'messages'   => [['role' => 'user', 'content' => $user_content]],
-            ]);
+            ], 60, 'resumen_de_demo_manual');
 
-            /* Concatenar todos los bloques de texto de la respuesta. */
-            $body = $response->json();
-            $raw  = '';
-            if (isset($body['content']) && is_array($body['content'])) {
-                foreach ($body['content'] as $block) {
-                    if (is_array($block) && isset($block['text'])) {
-                        $raw .= (string) $block['text'];
-                    }
-                }
-            }
-            $raw = trim($raw);
+            /* Concatenar los bloques de texto de la respuesta (sin el razonamiento). */
+            $raw = trim(\App\Services\DeepSeekClient::texto_de($response->json()));
 
             /* Limpiar posibles backticks de markdown que Claude podría agregar. */
             $raw = preg_replace('/```(?:json)?\s*([\s\S]*?)\s*```/i', '$1', $raw);
@@ -5090,13 +5076,13 @@ class LeadController extends Controller
                  * Se guarda el texto crudo en demo_summary para no perder el contenido.
                  * demo_summary_structured queda sin actualizar.
                  */
-                Log::warning('LeadController@generate_demo_summary_json: Claude no devolvió JSON válido, usando texto crudo.', [
+                Log::warning('LeadController@generate_demo_summary_json: DeepSeek no devolvió JSON válido, usando texto crudo.', [
                     'lead_id' => $lead->id,
                     'raw'     => substr($raw, 0, 300),
                 ]);
 
                 if (empty($raw)) {
-                    return response()->json(['message' => 'Claude no devolvió resumen.'], 422);
+                    return response()->json(['message' => 'DeepSeek no devolvió resumen.'], 422);
                 }
 
                 $lead->update(['demo_summary' => $raw]);
@@ -5105,7 +5091,7 @@ class LeadController extends Controller
             return response()->json(['model' => $this->fullModel('lead', $lead->id)], 200);
 
         } catch (\Throwable $e) {
-            Log::error('LeadController@generate_demo_summary_json: error al llamar Claude.', [
+            Log::error('LeadController@generate_demo_summary_json: error al llamar a DeepSeek.', [
                 'lead_id' => $lead->id,
                 'error'   => $e->getMessage(),
             ]);
@@ -5601,7 +5587,7 @@ class LeadController extends Controller
      * Sugiere con IA el motivo de la demora ({{2}} de cc_recuperacion_motivo),
      * leyendo la conversación real del lead.
      *
-     * Nunca falla: si Anthropic no responde, el servicio devuelve un motivo genérico.
+     * Nunca falla: si DeepSeek no responde, el servicio devuelve un motivo genérico.
      *
      * @param  int|string                 $lead_id
      * @param  LeadRecoveryReasonService  $service

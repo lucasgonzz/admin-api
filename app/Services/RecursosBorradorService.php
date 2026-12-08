@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Models\RecursosPregunta;
 use App\Models\RecursosVideo;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -12,10 +11,10 @@ use Illuminate\Support\Facades\Log;
  * respuesta"), misión centro-de-recursos-clientes (13/10/2026).
  *
  * Arma el prompt con lo que dice EL VIDEO (título, para qué sirve, cuándo no conviene, transcripción y
- * los títulos de los relacionados) y la pregunta, y le pide a Claude una respuesta corta en
+ * los títulos de los relacionados) y la pregunta, y le pide a DeepSeek Flash una respuesta corta en
  * rioplatense, con voseo y sin inventar: si la respuesta no está en el video, que lo diga y nombre el
  * relacionado que la cubra. La llamada es la misma de `CloserFollowupService::call_claude()`
- * (`services.anthropic`, mismos headers y la misma configuración de TLS).
+ * (`DeepSeekClient`: la misma clave, los mismos headers y la misma configuración de TLS).
  *
  * Es un BORRADOR: se guarda en `recursos_preguntas.borrador` y no lo ve ningún cliente hasta que un
  * admin lo pasa a `respuesta`. Sin clave o con error devuelve el motivo y no guarda nada; el panel
@@ -23,9 +22,6 @@ use Illuminate\Support\Facades\Log;
  */
 class RecursosBorradorService
 {
-    /** Endpoint de la API de Anthropic para mensajes. */
-    const ANTHROPIC_API_URL = 'https://api.anthropic.com/v1/messages';
-
     /** Tope de la transcripción que entra en el prompt (caracteres): un video de 3 minutos son ~3.000. */
     const MAX_TRANSCRIPCION = 20000;
 
@@ -38,13 +34,12 @@ class RecursosBorradorService
      */
     public function proponer(RecursosPregunta $pregunta): array
     {
-        $api_key = (string) config('services.anthropic.api_key');
-
-        if (trim($api_key) === '') {
+        /* Sin clave de DeepSeek no hay IA (y no hay otro proveedor): el panel deja escribir la respuesta a mano. */
+        if (! DeepSeekClient::disponible()) {
             return [
                 'ok'     => false,
                 'error'  => 'sin_clave_ia',
-                'motivo' => 'El admin no tiene ANTHROPIC_API_KEY en su .env: escribí la respuesta a mano.',
+                'motivo' => 'El admin no tiene DEEPSEEK_API_KEY en su .env: escribí la respuesta a mano.',
             ];
         }
 
@@ -54,7 +49,7 @@ class RecursosBorradorService
             return ['ok' => false, 'error' => 'ia_no_disponible', 'motivo' => 'La pregunta no tiene un video que exista.'];
         }
 
-        $texto = $this->llamar($api_key, $this->prompt($pregunta, $video));
+        $texto = $this->llamar($this->prompt($pregunta, $video));
 
         if ($texto['texto'] === null) {
             return ['ok' => false, 'error' => 'ia_no_disponible', 'motivo' => $texto['motivo']];
@@ -117,47 +112,29 @@ class RecursosBorradorService
     }
 
     /**
-     * La llamada a Anthropic, calcada de `CloserFollowupService::call_claude()`.
+     * La llamada a DeepSeek Flash, calcada de `CloserFollowupService::call_claude()`.
      *
-     * @param string $api_key
      * @param string $prompt
      *
      * @return array{texto: string|null, motivo: string}
      */
-    protected function llamar(string $api_key, string $prompt): array
+    protected function llamar(string $prompt): array
     {
-        $http = Http::withHeaders([
-            'x-api-key'         => $api_key,
-            'anthropic-version' => '2023-06-01',
-            'content-type'      => 'application/json',
-        ])->timeout((int) config('recursos.borrador.timeout', 40));
-
-        /* Configuración TLS según entorno (WAMP en Windows puede requerir cacert explícito). */
-        $verify_ssl = (bool) config('services.anthropic.verify_ssl', true);
-        $ca_bundle  = config('services.anthropic.ca_bundle');
-
-        if (! $verify_ssl) {
-            $http = $http->withoutVerifying();
-        } elseif (is_string($ca_bundle) && $ca_bundle !== '' && is_file($ca_bundle)) {
-            $http = $http->withOptions(['verify' => $ca_bundle]);
-        }
-
         try {
-            $response = $http->post(self::ANTHROPIC_API_URL, [
-                'model'      => (string) config('services.anthropic.model', 'claude-sonnet-4-20250514'),
+            $response = DeepSeekClient::enviar(DeepSeekClient::FLASH, [
                 'max_tokens' => (int) config('recursos.borrador.max_tokens', 700),
                 'messages'   => [
                     ['role' => 'user', 'content' => $prompt],
                 ],
-            ]);
+            ], (int) config('recursos.borrador.timeout', 40), 'borrador_de_recursos');
         } catch (\Throwable $e) {
-            Log::channel('daily')->warning('[RECURSOS_BORRADOR] Excepción al llamar a Claude.', ['error' => $e->getMessage()]);
+            Log::channel('daily')->warning('[RECURSOS_BORRADOR] Excepción al llamar a DeepSeek.', ['error' => $e->getMessage()]);
 
             return ['texto' => null, 'motivo' => 'No se pudo hablar con la IA (' . mb_substr($e->getMessage(), 0, 160, 'UTF-8') . ').'];
         }
 
         if ($response->failed()) {
-            Log::channel('daily')->warning('[RECURSOS_BORRADOR] Error en la API de Claude.', [
+            Log::channel('daily')->warning('[RECURSOS_BORRADOR] Error en la API de DeepSeek.', [
                 'status' => $response->status(),
                 'body'   => substr((string) $response->body(), 0, 500),
             ]);
@@ -165,16 +142,8 @@ class RecursosBorradorService
             return ['texto' => null, 'motivo' => 'La IA respondió HTTP ' . $response->status() . '.'];
         }
 
-        $body = $response->json();
-        $text = '';
-
-        if (is_array($body) && isset($body['content']) && is_array($body['content'])) {
-            foreach ($body['content'] as $block) {
-                if (is_array($block) && isset($block['text']) && is_string($block['text'])) {
-                    $text .= $block['text'];
-                }
-            }
-        }
+        /* Texto de la respuesta (sin el razonamiento). */
+        $text = DeepSeekClient::texto_de($response->json());
 
         $text = trim($text);
 
