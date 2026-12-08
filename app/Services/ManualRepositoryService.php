@@ -281,9 +281,9 @@ class ManualRepositoryService
 
         $http = Http::withHeaders($headers)->timeout(15);
 
-        // Misma configuración TLS que Anthropic (WAMP/Windows suele requerir ca_bundle o verify_ssl=false).
-        $verify_ssl = (bool) config('services.anthropic.verify_ssl', true);
-        $ca_bundle  = config('services.anthropic.ca_bundle');
+        // Misma configuración TLS que DeepSeek (WAMP/Windows suele requerir ca_bundle o verify_ssl=false).
+        $verify_ssl = (bool) config('services.deepseek.verify_ssl', true);
+        $ca_bundle  = config('services.deepseek.ca_bundle');
 
         if (! $verify_ssl) {
             $http = $http->withoutVerifying();

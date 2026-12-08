@@ -131,7 +131,7 @@ class DeploymentService
      *
      * Validado contra las 34 claves del EnvTemplateSeeder (scope empresa): aparta exactamente
      * APP_URL, SESSION_DOMAIN, SESSION_COOKIE y las dos SANCTUM_STATEFUL_*, y deja pasar APP_KEY,
-     * DB_*, MAIL_*, PUSHER_*, ANTHROPIC_API_KEY, SANCTUM_EXPIRATION y USER_ID, que son las mismas
+     * DB_*, MAIL_*, PUSHER_*, DEEPSEEK_API_KEY, SANCTUM_EXPIRATION y USER_ID, que son las mismas
      * en las dos carpetas del cliente.
      *
      * ⚠️ El patrón atrapa de más: hay claves con URL, DOMAIN o COOKIE en el nombre que valen lo
@@ -2914,7 +2914,7 @@ class DeploymentService
      *     después del chequeo, 10/9/2026): la instalación escribe TODAS las claves de la plantilla
      *     y las que no tienen valor quedan como `CLAVE=` en los dos frentes
      *     (InstallationService, `(string) ($template->value ?? '')`; EnvTemplateSeeder trae
-     *     `ANTHROPIC_API_KEY` con valor null). Si después Lucas carga esa clave en el activo por el
+     *     `DEEPSEEK_API_KEY` con valor null). Si después Lucas carga esa clave en el activo por el
      *     endpoint de `.env`, con `array_key_exists` a secas el destino "la tenía" y el frente
      *     nuevo arrancaba sin IA: el mismo síntoma que motivó el paso, sin aviso. Al frente
      *     inactivo nadie lo edita a mano, así que completar un placeholder vacío con el valor del
