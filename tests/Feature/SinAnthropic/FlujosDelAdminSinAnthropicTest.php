@@ -965,4 +965,188 @@ class FlujosDelAdminSinAnthropicTest extends TestCase
             'texto'               => '¿Puedo importar muchos de una?',
         ]);
     }
+
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // RONDA 2 — la URL de la IA es configurable y nadie puede apuntarla a Anthropic
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Formas de escribir un destino de Anthropic en `DEEPSEEK_BASE_URL` / `DEEPSEEK_MODELS_URL`.
+     *
+     * @return array<int, string>
+     */
+    public static function urls_de_anthropic(): array
+    {
+        return [
+            'https://api.anthropic.com',
+            'https://API.Anthropic.COM/anthropic',
+            'https://api.deepseek.com@api.anthropic.com',
+            'https://api.anthropic.com:8443/v1',
+        ];
+    }
+
+    /**
+     * Data provider de la URL mal configurada: todos los flujos con la base de IA hacia Anthropic.
+     *
+     * @return array<string, array<int, mixed>>
+     */
+    public static function proveedor_de_url_hacia_anthropic(): array
+    {
+        $casos = [];
+
+        foreach (array_keys(self::flujos_con_modelo()) as $flujo) {
+            foreach (self::urls_de_anthropic() as $url) {
+                $casos[$flujo . ' · ' . $url] = [$flujo, $url];
+            }
+        }
+
+        return $casos;
+    }
+
+    /**
+     * Con `DEEPSEEK_BASE_URL` apuntando a Anthropic (con la configuración antigua cargada y un `Http::fake` que
+     * atiende ese host), NINGÚN flujo manda un pedido —ni a Anthropic ni a DeepSeek— y cada uno termina en su
+     * estado de error de siempre, sin cortar a otro proveedor.
+     *
+     * @dataProvider proveedor_de_url_hacia_anthropic
+     *
+     * @param string $flujo Nombre del flujo.
+     * @param string $url   Valor de `services.deepseek.base_url`.
+     *
+     * @return void
+     */
+    public function test_con_la_base_de_ia_hacia_anthropic_el_flujo_degrada_sin_ningun_pedido(string $flujo, string $url): void
+    {
+        config([
+            'services.deepseek.base_url' => $url,
+            'services.anthropic'         => ['api_key' => self::CLAVE_ANTIGUA, 'model' => 'claude-sonnet-4-20250514'],
+            'services.lead_ai.proveedor' => 'anthropic',
+        ]);
+
+        /* Un fake que atiende a Anthropic (y a todo): igual no tiene que salir nada. */
+        Http::fake([
+            'api.anthropic.com/*' => Http::response($this->respuesta_de_texto('{"value": true}'), 200),
+            '*'                   => Http::response($this->respuesta_de_texto('{"value": true}'), 200),
+        ]);
+
+        try {
+            $resultado = $this->correr($flujo);
+            $intentos  = $this->intentos_a_anthropic();
+            $frenados  = HttpFactorySinSalida::frenados();
+        } finally {
+            HttpFactorySinSalida::vaciar();
+        }
+
+        $this->assertSame([], $intentos, "El flujo {$flujo} con DEEPSEEK_BASE_URL={$url} le pegó a Anthropic.");
+        $this->assertSame([], $frenados, 'Ni un intento frenado: el pedido ni siquiera se arma.');
+        $this->assertSame([], $this->pedidos_a_proveedores_de_ia(), "El flujo {$flujo} no puede mandar nada con la URL mal configurada.");
+        Http::assertNothingSent();
+
+        /* Mismo estado de error que cuando DeepSeek responde 500 (el camino "sin IA" de cada flujo). */
+        $this->afirmar_estado_de_error($flujo, 'http_500', $resultado);
+
+        /* Donde el error llega a la vista, nombra la variable mal configurada. */
+        if ($flujo === 'agente_de_leads') {
+            $this->assertStringContainsString('DEEPSEEK_BASE_URL', $resultado['excepcion']->getMessage());
+        }
+        if ($flujo === 'sugerencia_de_soporte') {
+            $this->assertStringContainsString('DEEPSEEK_BASE_URL', $resultado['valor']['reasoning']);
+        }
+    }
+
+    /**
+     * El respaldo de soporte de la prueba, el chat de la demo y el planificador de Robotito (que arman su propia
+     * URL) tampoco mandan nada con la base hacia Anthropic, y la falla nombra `DEEPSEEK_BASE_URL`.
+     *
+     * @return void
+     */
+    public function test_la_demo_y_robotito_con_la_base_hacia_anthropic_no_mandan_ningun_pedido(): void
+    {
+        config(['services.deepseek.base_url' => 'https://api.deepseek.com@api.anthropic.com']);
+        Http::fake(['*' => Http::response($this->respuesta_de_texto('{"contenido":"hola","videos":[],"fuentes":["prueba"]}'), 200)]);
+
+        try {
+            $excepcion = null;
+            try {
+                app(\App\Services\DemoChatAiService::class)->responder_soporte_de_prueba([['rol' => 'lead', 'texto' => '¿Cómo cargo un artículo?']]);
+            } catch (\Throwable $e) {
+                $excepcion = $e;
+            }
+
+            $robotito = $this->planificar_un_recorrido_de_robotito();
+
+            $intentos = $this->intentos_a_anthropic();
+            $frenados = HttpFactorySinSalida::frenados();
+        } finally {
+            HttpFactorySinSalida::vaciar();
+        }
+
+        $this->assertNotNull($excepcion, 'El respaldo de soporte falla claro.');
+        $this->assertInstanceOf(\RuntimeException::class, $excepcion);
+        $this->assertStringContainsString('DEEPSEEK_BASE_URL', $excepcion->getMessage());
+        $this->assertNull($robotito, 'Robotito cae a su camino sin IA.');
+        $this->assertSame([], $intentos);
+        $this->assertSame([], $frenados);
+        Http::assertNothingSent();
+    }
+
+    /**
+     * El probador de claves con `DEEPSEEK_MODELS_URL` hacia Anthropic: no sale ningún pedido (la clave de DeepSeek
+     * no viaja a Anthropic) y el resultado es `no_soportada`, nombrando la variable.
+     *
+     * @return void
+     */
+    public function test_el_probador_con_models_url_hacia_anthropic_no_manda_ningun_pedido(): void
+    {
+        foreach (self::urls_de_anthropic() as $url) {
+            config(['services.deepseek.models_url' => $url]);
+            Http::fake(['*' => Http::response(['data' => []], 200)]);
+
+            try {
+                $resultado = app(ProbadorDeClaves::class)->probar('DEEPSEEK_API_KEY', self::CLAVE_DEEPSEEK);
+                $intentos  = $this->intentos_a_anthropic();
+                $frenados  = HttpFactorySinSalida::frenados();
+            } finally {
+                HttpFactorySinSalida::vaciar();
+            }
+
+            $this->assertSame(ProbadorDeClaves::NO_SOPORTADA, $resultado['estado'], $url);
+            $this->assertStringContainsString('DEEPSEEK_MODELS_URL', $resultado['mensaje']);
+            $this->assertStringNotContainsString(self::CLAVE_DEEPSEEK, $resultado['mensaje']);
+            $this->assertSame([], $intentos, $url);
+            $this->assertSame([], $frenados, $url);
+            Http::assertNothingSent();
+        }
+    }
+
+    /**
+     * La URL legítima de DeepSeek (cuyo camino contiene `/anthropic`) sigue andando en los flujos y en el probador.
+     *
+     * @return void
+     */
+    public function test_la_url_legitima_de_deepseek_sigue_andando(): void
+    {
+        config(['services.deepseek.base_url' => 'https://api.deepseek.com/anthropic', 'services.deepseek.models_url' => 'https://api.deepseek.com/models']);
+        Http::fake([
+            'api.deepseek.com/models' => Http::response(['data' => []], 200),
+            'api.deepseek.com/*'      => Http::response($this->respuesta_de_texto('{"value": true}'), 200),
+            '*'                       => Http::response(['ok' => true], 200),
+        ]);
+
+        try {
+            $this->correr('subdominio_sugerido');
+            $probador = app(ProbadorDeClaves::class)->probar('DEEPSEEK_API_KEY', self::CLAVE_DEEPSEEK);
+            $intentos = $this->intentos_a_anthropic();
+        } finally {
+            HttpFactorySinSalida::vaciar();
+        }
+
+        $this->assertSame([], $intentos);
+        $this->assertSame(ProbadorDeClaves::VALIDA, $probador['estado']);
+        $this->assertNotEmpty($this->pedidos_a_deepseek());
+        Http::assertSent(function (Request $request) {
+            return $request->url() === 'https://api.deepseek.com/anthropic/v1/messages';
+        });
+    }
 }
