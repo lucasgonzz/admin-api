@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Exceptions\DeepSeekNoConfigurado;
+use App\Exceptions\DeepSeekUrlInvalida;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
@@ -44,6 +45,9 @@ class DeepSeekClient
 
     /** Base del endpoint si `DEEPSEEK_BASE_URL` viene vacía. */
     const BASE_URL_POR_DEFECTO = 'https://api.deepseek.com/anthropic';
+
+    /** URL de la lista de modelos si `DEEPSEEK_MODELS_URL` viene vacía (la usa el probador de claves). */
+    const MODELS_URL_POR_DEFECTO = 'https://api.deepseek.com/models';
 
     /** Id del modelo Flash si `DEEPSEEK_MODEL_FLASH` viene vacío (el mismo de empresa-api y de config/ia_precios.php). */
     const MODELO_FLASH_POR_DEFECTO = 'deepseek-flash';
@@ -134,11 +138,50 @@ class DeepSeekClient
     }
 
     /**
-     * URL completa del endpoint de mensajes.
+     * ¿La URL apunta a `anthropic.com` o a un subdominio suyo? Se mira el HOST parseado (no un pedazo del texto): sin
+     * importar mayúsculas, puerto, punto final ni `usuario@` delante, y sin confundir a DeepSeek, cuyo camino
+     * (`/anthropic`) sí contiene la palabra.
+     *
+     * @param string $url URL completa.
+     *
+     * @return bool
+     */
+    public static function es_host_de_anthropic(string $url): bool
+    {
+        /* Host en minúsculas y sin el punto final de un nombre absoluto (`api.anthropic.com.`). */
+        $host = rtrim(strtolower((string) parse_url(trim($url), PHP_URL_HOST)), '.');
+
+        return $host === 'anthropic.com' || substr($host, -14) === '.anthropic.com';
+    }
+
+    /**
+     * Valida una URL de IA configurable: la devuelve tal cual o lanza `DeepSeekUrlInvalida` si apunta a Anthropic.
+     * Es la ÚNICA validación: la reusan la base de mensajes, la URL de modelos y cualquier flujo que arme la suya.
+     *
+     * @param string $url      URL a validar.
+     * @param string $variable Variable del `.env` de donde sale (para nombrarla en el error).
+     *
+     * @return string La misma URL.
+     *
+     * @throws DeepSeekUrlInvalida Si el host es `anthropic.com` o un subdominio.
+     */
+    public static function validar_url(string $url, string $variable): string
+    {
+        if (self::es_host_de_anthropic($url)) {
+            throw new DeepSeekUrlInvalida('La IA del admin no puede apuntar a Anthropic: revisá ' . $variable . ' en el .env (ComercioCity usa sólo DeepSeek).');
+        }
+
+        return $url;
+    }
+
+    /**
+     * Base del endpoint de mensajes, validada (`DEEPSEEK_BASE_URL`, sin barra final).
      *
      * @return string
+     *
+     * @throws DeepSeekUrlInvalida Si apunta a Anthropic.
      */
-    public static function url_messages(): string
+    public static function base_url(): string
     {
         /* Una `DEEPSEEK_BASE_URL=` en blanco en el .env llega como '' (env() sólo usa el default cuando la variable no
          * existe) y daría una URL relativa: todas las llamadas fallarían. */
@@ -148,7 +191,37 @@ class DeepSeekClient
             $base = self::BASE_URL_POR_DEFECTO;
         }
 
-        return $base . self::RUTA_MESSAGES;
+        return self::validar_url($base, 'DEEPSEEK_BASE_URL');
+    }
+
+    /**
+     * URL completa del endpoint de mensajes.
+     *
+     * @return string
+     *
+     * @throws DeepSeekUrlInvalida Si la base apunta a Anthropic.
+     */
+    public static function url_messages(): string
+    {
+        return self::base_url() . self::RUTA_MESSAGES;
+    }
+
+    /**
+     * URL de la lista de modelos de DeepSeek, validada (`DEEPSEEK_MODELS_URL`; el probador de claves la usa).
+     *
+     * @return string
+     *
+     * @throws DeepSeekUrlInvalida Si apunta a Anthropic.
+     */
+    public static function url_modelos(): string
+    {
+        $url = trim((string) config('services.deepseek.models_url'));
+
+        if ($url === '') {
+            $url = self::MODELS_URL_POR_DEFECTO;
+        }
+
+        return self::validar_url($url, 'DEEPSEEK_MODELS_URL');
     }
 
     /**
@@ -157,10 +230,13 @@ class DeepSeekClient
      *
      * @return array<string, string>
      *
-     * @throws DeepSeekNoConfigurado Si falta la clave.
+     * @throws DeepSeekNoConfigurado Si falta la clave (o `DeepSeekUrlInvalida` si la base apunta a Anthropic).
      */
     public static function cabeceras(): array
     {
+        /* Que la clave no salga armada hacia una base que apunta a Anthropic (aunque el llamador arme su propia URL). */
+        self::base_url();
+
         return [
             'Authorization' => 'Bearer ' . self::exigir_clave(),
             'content-type'  => 'application/json',

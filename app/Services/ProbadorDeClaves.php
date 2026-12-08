@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Exceptions\DeepSeekUrlInvalida;
 use Illuminate\Support\Facades\Http;
 
 /**
@@ -107,9 +108,11 @@ class ProbadorDeClaves
             $http = $http->withOptions(['verify' => DeepSeekClient::ca_bundle()]);
         }
 
-        $url = trim((string) config('services.deepseek.models_url'));
-        if ($url === '') {
-            $url = self::DEEPSEEK_URL_MODELOS;
+        /* URL validada en DeepSeekClient: hacia Anthropic no se prueba nada (la clave no viaja a ningún lado). */
+        try {
+            $url = DeepSeekClient::url_modelos();
+        } catch (DeepSeekUrlInvalida $e) {
+            return $this->resultado(self::NO_SOPORTADA, 'No se probó la clave: ' . $e->getMessage(), null);
         }
 
         try {
