@@ -212,7 +212,7 @@ class LandingCuestionarioController extends Controller
             /* Un día pasado, o de fin de semana, no es un turno. */
             if ($trae_dia && is_string($cuerpo['dia'])) {
                 $dia = self::fecha_valida($cuerpo['dia'], 'Y-m-d');
-                if ($dia === null || ! $dia->isWeekday() || $dia->lte(Carbon::now('America/Argentina/Buenos_Aires')->startOfDay())) {
+                if ($dia === null || ! $dia->isWeekday() || $dia->copy()->startOfDay()->lte(Carbon::now('America/Argentina/Buenos_Aires')->startOfDay())) {
                     $v->errors()->add('dia', 'Elegí un día hábil a partir de mañana.');
                 }
             }
