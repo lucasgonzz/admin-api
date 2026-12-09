@@ -64,6 +64,27 @@ class PromoverClienteEnPruebaTest extends BaseDePruebaGratuita
         $this->assertContains('Purchase', LeadEventoMeta::where('lead_id', $lead->id)->pluck('evento')->all());
     }
 
+    /**
+     * Misión un-solo-frente-alta (PLAN.md §6 CA3): contratar una prueba que salió del alta deja al
+     * cliente activo con UN solo frente, el mismo de antes, que sigue siendo el activo y el principal.
+     */
+    public function test_contratar_una_prueba_deja_un_solo_frente_activo_y_principal(): void
+    {
+        [$instancia, $lead, $client] = $this->prueba_lista();
+        $api_de_antes = ClientApi::where('client_id', $client->id)->orderBy('id')->get();
+
+        $this->actingAs($this->admin, 'sanctum')->postJson('/api/admin/lead/' . $lead->id . '/promote-to-client')->assertStatus(200);
+
+        $client->refresh();
+        $this->assertSame(PruebaCicloService::CLIENTE_ACTIVO, $client->estado);
+
+        $apis = ClientApi::where('client_id', $client->id)->orderBy('id')->get();
+        $this->assertCount(1, $apis, 'El alta y la contratación dejan un solo frente.');
+        $this->assertSame((int) $api_de_antes[0]->id, (int) $apis[0]->id, 'Es la misma ClientApi de antes.');
+        $this->assertSame((int) $apis[0]->id, (int) $client->active_client_api_id);
+        $this->assertSame((int) $apis[0]->id, $client->resolver_frente_principal_client_api_id());
+    }
+
     public function test_contratar_una_prueba_vencida_la_despierta(): void
     {
         [$instancia, $lead, $client] = $this->prueba_lista(true);
