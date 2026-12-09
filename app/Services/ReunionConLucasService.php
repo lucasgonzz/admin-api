@@ -606,7 +606,8 @@ class ReunionConLucasService
                 /* El evento YA existe: está agendada aunque Google no haya devuelto el link de Meet (la tarea lo avisa), igual que en `aplicar`. */
                 $meet_url = isset($evento['meet_url']) ? trim((string) $evento['meet_url']) : '';
                 $texto    = self::texto_del_dia($libre) . ' a las ' . $libre->format('H:i');
-                self::crear_la_tarea($lead, 'agendada', $libre, '', '', $meet_url, $detalle);
+                $tarea    = self::crear_la_tarea($lead, 'agendada', $libre, '', '', $meet_url, $detalle);
+                self::avisar_si_no_se_creo_la_tarea($lead, $tarea);
                 self::dejar_constancia_en_el_hilo($lead, 'Reunión con ' . self::nombre() . ' agendada desde la web para el ' . $libre->format('d/m/Y') . ' a las ' . $libre->format('H:i') . '.');
 
                 return ['estado' => 'agendada', 'inicio' => $libre, 'meet_url' => $meet_url, 'texto' => $texto];
@@ -633,10 +634,29 @@ class ReunionConLucasService
             $texto  = self::texto_del_dia($pedido) . ' a las ' . $pedido->format('H:i');
         }
 
-        self::crear_la_tarea($lead, 'a_coordinar', null, $dia === '' ? $inicio : '', $dia_y_franja, '', $detalle);
+        $tarea = self::crear_la_tarea($lead, 'a_coordinar', null, $dia === '' ? $inicio : '', $dia_y_franja, '', $detalle);
+        self::avisar_si_no_se_creo_la_tarea($lead, $tarea);
         self::dejar_constancia_en_el_hilo($lead, 'Reunión con ' . self::nombre() . ' pedida desde la web (' . ($texto !== '' ? $texto : 'sin horario') . '): ' . self::nombre() . ' la confirma.');
 
         return ['estado' => 'a_coordinar', 'inicio' => null, 'meet_url' => '', 'texto' => $texto];
+    }
+
+    /**
+     * Si la tarea para Lucas no se pudo crear (`crear_la_tarea()` devolvió null y ya dejó el error en el log), lo deja también en el hilo del
+     * lead: sin la tarea Lucas no se entera de la reunión, y un fallo silencioso la perdería.
+     *
+     * @param Lead           $lead
+     * @param AdminTask|null $tarea Lo que devolvió `crear_la_tarea()`.
+     *
+     * @return void
+     */
+    private static function avisar_si_no_se_creo_la_tarea(Lead $lead, ?AdminTask $tarea): void
+    {
+        if ($tarea !== null) {
+            return;
+        }
+
+        self::dejar_constancia_en_el_hilo($lead, 'No se pudo crear la tarea de la reunión con ' . self::nombre() . ': el lead pidió la videollamada desde la web, avisale a mano.');
     }
 
     /** Texto para el lead cuando de la tarea no se puede reconstruir el turno. */
