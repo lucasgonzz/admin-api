@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Client;
 use App\Models\ClientAiTokenUsage;
+use App\Services\SerperPrecio;
 use App\Models\ClientAiTokenUsagePerson;
 use App\Models\ClientAiTokenUsagePersonModel;
 use App\Services\ClientAiTokensSyncService;
@@ -196,9 +197,14 @@ class ClientTokensController extends Controller
      * Solo se devuelve el gasto y no el tope: el tope sale del paquete elegido en el selector de la
      * pantalla, que es lo que ya hace la línea "Tope:" de la solapa.
      *
+     * 🔴 Desde la misión serper-cobro-por-negocio (9/12/2026) `costo_usd` es el TOTAL: tokens más las
+     * consultas de Serper cobradas del mes (`serper`), porque es el número que se compara con el tope de
+     * gasto del paquete. El de los tokens solos queda en `costo_tokens_usd`. `costo_usd` es null sólo si
+     * los tokens no tienen ningún precio y Serper no cobró nada.
+     *
      * @param Client $client Cliente dueño del consumo.
      *
-     * @return array{desde: string, hasta: string, costo_usd: float|null, modelos_sin_precio: array<int, string>}
+     * @return array{desde: string, hasta: string, costo_usd: float|null, costo_tokens_usd: float|null, serper: array{consultas: float, costo_usd: float, usd_por_consulta: float}, modelos_sin_precio: array<int, string>}
      */
     private function gasto_del_mes(Client $client)
     {
@@ -210,10 +216,28 @@ class ClientTokensController extends Controller
             ClientAiTokenUsage::resumir(['modelo'], $desde, $hasta, (int) $client->id)
         );
 
+        // Consultas de Serper cobradas del mes calendario (rango argentino convertido a UTC).
+        $serper = SerperPrecio::resumen(
+            SerperPrecio::dia_a_utc($desde),
+            SerperPrecio::dia_a_utc($hasta, true),
+            (int) $client->id
+        );
+
+        // Total que se compara con el tope: tokens (si tienen precio) + Serper.
+        $costo_total = ($total['costo_usd'] === null && $serper['consultas'] <= 0)
+            ? null
+            : round((float) $total['costo_usd'] + $serper['costo_usd'], 6);
+
         return [
             'desde'              => $desde,
             'hasta'              => $hasta,
-            'costo_usd'          => $total['costo_usd'],
+            'costo_usd'          => $costo_total,
+            'costo_tokens_usd'   => $total['costo_usd'],
+            'serper'             => [
+                'consultas'        => $serper['consultas'],
+                'costo_usd'        => $serper['costo_usd'],
+                'usd_por_consulta' => $serper['usd_por_consulta'],
+            ],
             'modelos_sin_precio' => $total['modelos_sin_precio'],
         ];
     }
