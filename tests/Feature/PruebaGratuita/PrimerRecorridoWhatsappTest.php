@@ -14,6 +14,7 @@ use App\Services\Prueba\PruebaCorreoService;
 use App\Services\Prueba\PruebaVideoCatalogoService;
 use App\Services\Prueba\PruebaVideoSoporteService;
 use App\Services\PruebaDelClienteService;
+use App\Services\PruebaPlantillasService;
 use App\Services\PruebaWhatsappService;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
@@ -23,7 +24,7 @@ class PrimerRecorridoWhatsappTest extends BaseDeLaPrueba
 {
     private const URL = 'https://videos.comerciocity.store/landing-prueba/comerciocity-primer-recorrido-v1.mp4';
 
-    private const SOPORTE = 'cc_prueba_primer_recorrido_soporte_v2';
+    private const SOPORTE = 'cc_prueba_primer_recorrido_soporte_v3';
 
     private const ASISTENTE = 'cc_prueba_primer_recorrido_asistente';
 
@@ -61,6 +62,9 @@ class PrimerRecorridoWhatsappTest extends BaseDeLaPrueba
         $this->assertSame('https://ferreteria-test.comerciocity.com', $sender->plantillas[0]['variables'][1]);
         $this->assertSame(self::URL, $sender->plantillas[1]['variables'][1]);
         $this->assertStringContainsString('Ver el primer recorrido', SupportMessage::where('support_ticket_id', $ticket->id)->latest('id')->value('body'));
+        // Meta toma la mención de la contraseña como plantilla de autenticación (INCORRECT_CATEGORY, 9/12/2026).
+        $this->assertStringNotContainsStringIgnoringCase('contraseña', SupportMessage::where('support_ticket_id', $ticket->id)->latest('id')->value('body'));
+        $this->assertStringNotContainsStringIgnoringCase('contraseña', PruebaPlantillasService::cuerpo_de(PruebaPlantillasService::BIENVENIDA_PRIMER_RECORRIDO));
         $this->assertDatabaseHas('prueba_whatsapp_envios', ['client_id' => $client->id, 'plantilla' => self::ASISTENTE, 'estado' => PruebaWhatsappEnvio::ESTADO_ENVIADO]);
         $this->postear_webhook([
             'event' => 'whatsapp.message.read', 'phone_number_id' => $asistente->phone_number_id,
