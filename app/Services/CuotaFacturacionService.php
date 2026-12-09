@@ -116,8 +116,18 @@ class CuotaFacturacionService
             return $this->respuesta_error($cuota, $receptor['error']);
         }
 
-        // 4. Todo lo que toca la numeración, con el lock de la serie.
-        $nombre = AfipEmisionLock::nombre_de_serie($config->cuit, (int) $config->punto_venta, self::CBTE_TIPO, $produccion);
+        // 4. Todo lo que toca la numeración, con el lock de la serie. Un reenvío va por la serie del
+        // intento, que tiene que seguir siendo la configurada (se vuelve a controlar con el lock).
+        if ($vigente !== null && $vigente->estado === LicenciaCuotaInvoice::ESTADO_REENVIABLE) {
+            if ($this->serie_distinta($vigente, $config)) {
+                return $this->respuesta($vigente, false, $this->mensaje_serie_distinta('reenviarla'));
+            }
+
+            $nombre = $this->nombre_de_serie_de($vigente);
+        } else {
+            $nombre = AfipEmisionLock::nombre_de_serie($config->cuit, (int) $config->punto_venta, self::CBTE_TIPO, $produccion);
+        }
+
         $con_lock = $this->lock->con_lock($nombre, function () use ($client, $cuota, $config, $receptor, $calculo, $datos) {
             return $this->emitir_con_lock($client, $cuota, $config, $receptor, $calculo, $datos);
         });
@@ -160,13 +170,11 @@ class CuotaFacturacionService
         // Se consulta con la configuración activa: tiene que ser la misma serie del intento.
         $config = ComerciocityAfipConfig::current();
 
-        if ((bool) $config->afip_produccion !== (bool) $factura->afip_produccion
-            || AfipFacturacionService::cuit_solo_digitos($config->cuit) !== AfipFacturacionService::cuit_solo_digitos($factura->cuit_negocio)
-            || (int) $config->punto_venta !== (int) $factura->punto_venta) {
-            return $this->respuesta($factura, false, 'Esta factura se pidió con otro ambiente, CUIT o punto de venta que el configurado hoy: para verificarla hay que volver a esa configuración fiscal.');
+        if ($this->serie_distinta($factura, $config)) {
+            return $this->respuesta($factura, false, $this->mensaje_serie_distinta('verificarla'));
         }
 
-        $nombre = AfipEmisionLock::nombre_de_serie($factura->cuit_negocio, (int) $factura->punto_venta, (int) $factura->cbte_tipo, (bool) $factura->afip_produccion);
+        $nombre = $this->nombre_de_serie_de($factura);
         $con_lock = $this->lock->con_lock($nombre, function () use ($factura) {
             $factura = $factura->fresh();
 
@@ -174,7 +182,14 @@ class CuotaFacturacionService
                 return $this->respuesta($factura, $factura->estado === LicenciaCuotaInvoice::ESTADO_AUTORIZADA);
             }
 
-            $consulta = $this->emisor()->consultar_comprobante((int) $factura->punto_venta, (int) $factura->cbte_tipo, (int) $factura->cbte_numero);
+            // La configuración pudo cambiar mientras se esperaba el lock.
+            $config = ComerciocityAfipConfig::current();
+
+            if ($this->serie_distinta($factura, $config)) {
+                return $this->respuesta($factura, false, $this->mensaje_serie_distinta('verificarla'));
+            }
+
+            $consulta = $this->emisor($config)->consultar_comprobante((int) $factura->punto_venta, (int) $factura->cbte_tipo, (int) $factura->cbte_numero);
 
             return $this->aplicar_consulta($factura, $consulta);
         });
@@ -266,7 +281,7 @@ class CuotaFacturacionService
             $calculo = $this->validar_y_calcular($cuota, $datos);
         }
 
-        $emisor = $this->emisor();
+        $emisor = $this->emisor($config);
 
         try {
             $ultimo = $emisor->ultimo_autorizado((int) $config->punto_venta, self::CBTE_TIPO);
@@ -403,8 +418,8 @@ class CuotaFacturacionService
      * Reenvía un intento `reenviable` (ARCA confirmó que su número no existe) con el MISMO
      * comprobante: mismo número, fecha, documento e importe. Sólo si el número sigue siendo el
      * próximo de la serie; si ya lo ocupó otro comprobante se verifica: si es el nuestro se adopta,
-     * si es otro el intento se descarta (evidencia de que el nuestro nunca se autorizó con ese
-     * número).
+     * si es otro no se descarta: queda incierta para revisarla. Corre con el lock de la serie del
+     * intento y sólo si la configuración fiscal (CUIT, punto de venta, ambiente) sigue siendo esa.
      *
      * @param LicenciaCuotaInvoice $factura
      * @param array                $datos
@@ -415,7 +430,14 @@ class CuotaFacturacionService
     {
         $this->validar_importe_de_reenvio($factura, $datos);
 
-        $emisor = $this->emisor();
+        // Releída con el lock tomado: nunca se manda el comprobante a la serie de otro CUIT.
+        $config = ComerciocityAfipConfig::current();
+
+        if ($this->serie_distinta($factura, $config)) {
+            return $this->respuesta($factura, false, $this->mensaje_serie_distinta('reenviarla'));
+        }
+
+        $emisor = $this->emisor($config);
         $numero = (int) $factura->cbte_numero;
 
         try {
@@ -435,23 +457,61 @@ class CuotaFacturacionService
         if ($ultimo >= $numero) {
             $consulta = $emisor->consultar_comprobante((int) $factura->punto_venta, (int) $factura->cbte_tipo, $numero);
 
+            // Coincide → se adopta; otros datos → incierta para revisar (no se descarta).
             if ($consulta['existe'] === true) {
-                if (count($this->diferencias($factura, $consulta['datos'])) === 0) {
-                    return $this->aplicar_consulta($factura, $consulta);
-                }
-
-                $factura->fill([
-                    'estado'        => LicenciaCuotaInvoice::ESTADO_RECHAZADA,
-                    'error_message' => 'El número ' . $numero . ' ya lo usa otro comprobante en ARCA: este intento se descartó sin autorizarse. Volvé a facturar la cuota.',
-                ])->save();
-
-                return $this->respuesta($factura, false);
+                return $this->aplicar_consulta($factura, $consulta);
             }
 
             return $this->respuesta($factura, false, 'ARCA no confirmó qué pasó con el número ' . $numero . '. Verificalo de nuevo en unos minutos.');
         }
 
-        return $this->respuesta($factura, false, 'La numeración de ARCA (último ' . $ultimo . ') no permite reenviar el número reservado ' . $numero . '. Revisalo en ARCA.');
+        // Numeración por detrás del número reservado: reenviarlo saltearía números y pedir otro
+        // podría duplicar. El intento se conserva (sigue sin confirmar) con el motivo guardado.
+        $factura->fill([
+            'error_message' => 'No se puede reenviar la ' . $factura->nombre_del_comprobante() . ': ARCA informa como último autorizado el '
+                . $ultimo . ' del punto de venta ' . (int) $factura->punto_venta . ' y este comprobante tiene reservado el ' . $numero
+                . '. Revisá en ARCA la numeración de ese punto de venta (¿se reinició homologación o se cambió la configuración?) antes de seguir: el intento no se descarta.',
+        ])->save();
+
+        return $this->respuesta($factura, false);
+    }
+
+    /**
+     * Si la configuración fiscal no es la serie del intento (ambiente, CUIT o punto de venta).
+     *
+     * @param LicenciaCuotaInvoice   $factura
+     * @param ComerciocityAfipConfig $config
+     *
+     * @return bool
+     */
+    protected function serie_distinta(LicenciaCuotaInvoice $factura, ComerciocityAfipConfig $config): bool
+    {
+        return (bool) $config->afip_produccion !== (bool) $factura->afip_produccion
+            || AfipFacturacionService::cuit_solo_digitos($config->cuit) !== AfipFacturacionService::cuit_solo_digitos($factura->cuit_negocio)
+            || (int) $config->punto_venta !== (int) $factura->punto_venta;
+    }
+
+    /**
+     * @param string $accion 'verificarla' o 'reenviarla'.
+     *
+     * @return string
+     */
+    protected function mensaje_serie_distinta(string $accion): string
+    {
+        return 'Esta factura se pidió con otro ambiente, CUIT o punto de venta que el configurado hoy: para '
+            . $accion . ' hay que volver a esa configuración fiscal.';
+    }
+
+    /**
+     * Nombre del lock de la serie de un intento.
+     *
+     * @param LicenciaCuotaInvoice $factura
+     *
+     * @return string
+     */
+    protected function nombre_de_serie_de(LicenciaCuotaInvoice $factura): string
+    {
+        return AfipEmisionLock::nombre_de_serie($factura->cuit_negocio, (int) $factura->punto_venta, (int) $factura->cbte_tipo, (bool) $factura->afip_produccion);
     }
 
     /**
@@ -812,13 +872,22 @@ class CuotaFacturacionService
     }
 
     /**
-     * El emisor, resuelto del contenedor en cada uso (costura de prueba).
+     * El emisor, resuelto del contenedor en cada uso (costura de prueba). Con `$config`, el WSFE se
+     * arma con esa configuración exacta (el falso de las pruebas no tiene `con_config`).
+     *
+     * @param ComerciocityAfipConfig|null $config
      *
      * @return AfipComprobanteEmisor
      */
-    protected function emisor()
+    protected function emisor(ComerciocityAfipConfig $config = null)
     {
-        return app(AfipComprobanteEmisor::class);
+        $emisor = app(AfipComprobanteEmisor::class);
+
+        if ($config !== null && method_exists($emisor, 'con_config')) {
+            $emisor->con_config($config);
+        }
+
+        return $emisor;
     }
 
     /**

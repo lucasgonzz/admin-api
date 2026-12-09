@@ -44,6 +44,30 @@ class AfipComprobanteEmisor
     protected $wsfe;
 
     /**
+     * Configuración fiscal fijada por el orquestador (null = la actual al armar el WSFE).
+     *
+     * @var ComerciocityAfipConfig|null
+     */
+    protected $config;
+
+    /**
+     * Fija la configuración fiscal con la que se arma el WSFE (CUIT y ambiente), para no volver a
+     * leer otra distinta. Sólo antes del primer uso: con el WSFE ya armado no cambia nada.
+     *
+     * @param ComerciocityAfipConfig $config
+     *
+     * @return $this
+     */
+    public function con_config(ComerciocityAfipConfig $config)
+    {
+        if ($this->wsfe === null) {
+            $this->config = $config;
+        }
+
+        return $this;
+    }
+
+    /**
      * Pide el CAE de un comprobante.
      *
      * @param array $invoice Payload `['FeCAEReq' => [...]]`.
@@ -196,7 +220,7 @@ class AfipComprobanteEmisor
 
     /**
      * El cliente WSFE autenticado con el TA vigente, para el ambiente y CUIT de la configuración
-     * fiscal actual (los mismos pasos que la mensualidad).
+     * fiscal fijada con `con_config()` o, si no, la actual (los mismos pasos que la mensualidad).
      *
      * @return AfipWsfeService
      *
@@ -208,7 +232,7 @@ class AfipComprobanteEmisor
             return $this->wsfe;
         }
 
-        $config = ComerciocityAfipConfig::current();
+        $config = $this->config !== null ? $this->config : ComerciocityAfipConfig::current();
 
         try {
             $wsaa = new AfipWsaaService('wsfe');
