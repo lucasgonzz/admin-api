@@ -28,6 +28,8 @@ class DatabaseSeeder extends Seeder
             LeadPipelineStatusSeeder::class,
             // Estados simplificados del lead (embudo de Juan): en_implementacion y etiquetas nuevas.
             LeadPipelineStatusJuanSeeder::class,
+            // Charla antes de la demo: estado `acepto_probar` («Aceptó probar») detrás de `calificado`.
+            LeadPipelineStatusCharlaSeeder::class,
             LeadSeeder::class,
             FollowupRulesSeeder::class,
             // Plantillas Meta aprobadas para seguimientos automáticos directos.
@@ -66,6 +68,8 @@ class DatabaseSeeder extends Seeder
             PipelineLeadSeeder::class,
             // Las 8 columnas del tablero de Juan sobre el pipeline anterior (idempotente).
             PipelineLeadTableroJuanSeeder::class,
+            // Las columnas del embudo de calificados (Calificados, Demo, En prueba, Videollamada…) sobre el pipeline anterior (idempotente).
+            PipelineLeadCalificadosSeeder::class,
         ]);
 
         // Plantilla base de variables .env de empresa-api: solo siembra si no hay filas de ese scope.

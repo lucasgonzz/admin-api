@@ -40,12 +40,12 @@ class OfertaDePruebaAlLeadDeLaLandingTest extends TestCase
 
     const AHORA = '2026-11-13 12:00:00';
 
-    /** Los dos mensajes tal como los propuso Lucas el 13/11/2026 (con los precios de hoy). */
+    /** Los dos mensajes tal como los propuso Lucas el 13/11/2026, con el cierre del mensaje 1 actualizado el 02/12/2026 (la implementación sólo se contrata; con los precios de hoy). */
     const MENSAJE_1_DE_LUCAS = "¡Hola! Soy Martín, de ComercioCity 👋\n"
         . "\n"
         . "Lo mejor es que lo pruebes con tu propio negocio: tenés 7 días gratis, sin tarjeta, con el sistema de gestión, la tienda online y los agentes de IA funcionando.\n"
         . "\n"
-        . "Si te gusta y seguís, podés arrancar por tu cuenta sin costo de implementación, o te lo dejamos armado nosotros con un pago único. El abono mensual es desde $27.950 (con 50 % off los primeros 3 meses).";
+        . "Si te gusta y seguís, la implementación la hacemos nosotros: te dejamos tus datos cargados con un pago único (podés arrancar con la mitad). El abono mensual es desde $27.950 (con 50 % off los primeros 3 meses).";
 
     const MENSAJE_2_DE_LUCAS = "Tu prueba la creás desde acá, en 2 minutos 👇\n"
         . "https://comerciocity.com/prueba?utm_source=whatsapp&utm_medium=martin\n"

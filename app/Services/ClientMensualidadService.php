@@ -18,6 +18,24 @@ use Carbon\Carbon;
 class ClientMensualidadService
 {
     /**
+     * Claves de lo que decide el admin y el envío «Enviar al sistema del cliente» manda al cliente
+     * (misión cobranza-sincronia-y-bloqueo, 30/11/2026). Con esta lista `estado()` calcula qué cambios
+     * guardados todavía no se enviaron. `cantidad_empleados` NO está: viene del sistema del cliente.
+     */
+    const CAMPOS_ENVIADOS = [
+        'payment_expired_at',
+        'tiene_ecommerce',
+        'tiene_mercado_libre',
+        'tiene_tienda_nube',
+        'bloquear_sistema',
+        'precio_plan',
+        'precio_por_cuenta',
+        'precio_ecommerce',
+        'precio_mercado_libre',
+        'precio_tienda_nube',
+    ];
+
+    /**
      * Calcula el total de mensualidad a partir de los inputs, con la misma
      * fórmula que hoy usa empresa-api: plan base + (precio_por_cuenta *
      * cantidad_empleados) + un cargo de 1 cuenta por cada módulo activo
@@ -87,9 +105,19 @@ class ClientMensualidadService
     public function guardar(Client $client, array $payload)
     {
         // Inputs de mensualidad: se asignan tal cual vienen validados.
-        $client->precio_plan = $payload['precio_plan'];
-        $client->precio_por_cuenta = $payload['precio_por_cuenta'];
-        $client->cantidad_empleados = $payload['cantidad_empleados'];
+        // Los dos precios base sólo si la clave viene y no es null: un null no borra el precio guardado.
+        if (array_key_exists('precio_plan', $payload) && $payload['precio_plan'] !== null) {
+            $client->precio_plan = $payload['precio_plan'];
+        }
+        if (array_key_exists('precio_por_cuenta', $payload) && $payload['precio_por_cuenta'] !== null) {
+            $client->precio_por_cuenta = $payload['precio_por_cuenta'];
+        }
+        /* Los empleados son un dato del sistema del cliente (se traen con «Traer datos del cliente»):
+         * se asignan SÓLO si la clave viene y no es null. El PUT del admin ya no los manda y los
+         * llamadores internos (sincronizar empleados, actualización de precios) sí. */
+        if (array_key_exists('cantidad_empleados', $payload) && $payload['cantidad_empleados'] !== null) {
+            $client->cantidad_empleados = $payload['cantidad_empleados'];
+        }
         $client->tiene_ecommerce = ! empty($payload['tiene_ecommerce']);
         $client->tiene_mercado_libre = ! empty($payload['tiene_mercado_libre']);
         $client->tiene_tienda_nube = ! empty($payload['tiene_tienda_nube']);
@@ -173,6 +201,19 @@ class ClientMensualidadService
             }
         }
 
+        /* «Bloquear sistema» (misión cobranza-sincronia-y-bloqueo, 30/11/2026). Mismo criterio que
+         * «No paga mensualidad»: sólo si la clave VIENE y no es null (un SPA anterior no la manda y no
+         * tiene por qué desbloquear), y sólo se asigna si CAMBIA (un código nuevo que llegue antes que
+         * la migración no escribe una columna inexistente en cada Guardar). Guardarlo NO bloquea al
+         * cliente: se aplica recién cuando se envía al sistema del cliente. */
+        if (array_key_exists('bloquear_sistema', $payload) && $payload['bloquear_sistema'] !== null) {
+            $bloquear_nuevo = (bool) $payload['bloquear_sistema'];
+
+            if ((bool) $client->bloquear_sistema !== $bloquear_nuevo) {
+                $client->bloquear_sistema = $bloquear_nuevo;
+            }
+        }
+
         $client->save();
 
         return $client;
@@ -235,6 +276,17 @@ class ClientMensualidadService
             // Cliente que no usa el sistema y no paga mensualidad. Siempre bool; un front anterior ignora la clave.
             'no_paga_mensualidad' => (bool) $client->no_paga_mensualidad,
             'desglose' => $desglose,
+            // Bloqueo administrativo del sistema del cliente (decisión del admin; se aplica al enviar).
+            'bloquear_sistema' => (bool) $client->bloquear_sistema,
+            // Cuándo se trajo por última vez la cantidad de empleados del sistema del cliente (ISO o null).
+            'cantidad_empleados_traida_at' => $client->cantidad_empleados_traida_at
+                ? $client->cantidad_empleados_traida_at->toIso8601String()
+                : null,
+            // Estado del envío al sistema del cliente: último intento, bloqueo confirmado y cambios pendientes.
+            'ultimo_envio' => is_array($client->mensualidad_ultimo_envio) ? $client->mensualidad_ultimo_envio : null,
+            'bloqueo_en_cliente' => $this->bloqueo_en_cliente($client),
+            'nunca_se_envio' => ! is_array($client->mensualidad_enviado),
+            'cambios_sin_enviar' => $this->cambios_sin_enviar($client),
             /* Cobranzas (misión modulo-cobranzas, 18/9/2026). `mensualidad_inicio` como 'YYYY-MM-DD'
              * o null (el cast lo trae como Carbon y el front quiere un string para el input). La
              * `actualizacion` es el resumen de la última actualización oficial de precios; se
@@ -243,5 +295,79 @@ class ClientMensualidadService
             'mensualidad_inicio' => $client->mensualidad_inicio ? $client->mensualidad_inicio->toDateString() : null,
             'actualizacion' => app(CobranzasMensualidadService::class)->resumen_actualizacion($client),
         ];
+    }
+    /**
+     * Lo que el sistema del cliente confirmó sobre el bloqueo en el último envío APLICADO.
+     *
+     * @param  Client $client
+     * @return bool|null true/false = lo que confirmó el cliente; null = nunca se envió o el sistema
+     *                   del cliente es de una versión anterior y no confirma el bloqueo.
+     */
+    public function bloqueo_en_cliente(Client $client)
+    {
+        $enviado = $client->mensualidad_enviado;
+
+        if (! is_array($enviado) || ! isset($enviado['aplicado']) || ! is_array($enviado['aplicado'])) {
+            return null;
+        }
+
+        $bloqueo = $enviado['aplicado']['bloqueo'] ?? null;
+
+        return $bloqueo === null ? null : (bool) $bloqueo;
+    }
+
+    /**
+     * Claves de `CAMPOS_ENVIADOS` cuyo valor guardado hoy en el admin difiere de lo que se mandó en
+     * el último envío aplicado. Lista vacía si nunca se envió (no hay contra qué comparar).
+     *
+     * @param  Client $client
+     * @return string[]
+     */
+    public function cambios_sin_enviar(Client $client): array
+    {
+        $enviado = $client->mensualidad_enviado;
+
+        if (! is_array($enviado) || ! isset($enviado['enviado']) || ! is_array($enviado['enviado'])) {
+            return [];
+        }
+
+        /** Cambios detectados, en el orden de CAMPOS_ENVIADOS. */
+        $cambios = [];
+
+        foreach (self::CAMPOS_ENVIADOS as $campo) {
+            $guardado = $this->normalizar_valor_enviado($campo, $client->{$campo});
+            $mandado = $this->normalizar_valor_enviado($campo, $enviado['enviado'][$campo] ?? null);
+
+            if ($guardado !== $mandado) {
+                $cambios[] = $campo;
+            }
+        }
+
+        return $cambios;
+    }
+
+    /**
+     * Lleva un valor a una forma comparable: la fecha como 'YYYY-MM-DD', los booleanos como bool y
+     * los precios como float (o null si no hay). Así «10000.00» guardado y «10000» enviado coinciden.
+     *
+     * @param  string $campo  Clave de CAMPOS_ENVIADOS.
+     * @param  mixed  $valor
+     * @return mixed
+     */
+    protected function normalizar_valor_enviado(string $campo, $valor)
+    {
+        if ($valor === null || $valor === '') {
+            return $campo === 'payment_expired_at' || strpos($campo, 'precio_') === 0 ? null : false;
+        }
+
+        if ($campo === 'payment_expired_at') {
+            return substr($valor instanceof \DateTimeInterface ? $valor->format('Y-m-d') : (string) $valor, 0, 10);
+        }
+
+        if (strpos($campo, 'precio_') === 0) {
+            return round((float) $valor, 2);
+        }
+
+        return (bool) $valor;
     }
 }

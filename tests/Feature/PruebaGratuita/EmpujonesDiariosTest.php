@@ -55,19 +55,21 @@ class EmpujonesDiariosTest extends BaseDeLaPrueba
         $espia = $this->espiar_sender();
         [$client, $lead] = $this->negocio_con_bienvenida();
 
-        $this->fakear_http(['*/admin-sync/prueba/estado' => Http::response($this->estado_de_la_instancia(['ingreso', 'importo']), 200)]);
+        /* Superado por seguimiento-implementacion-contextual (1/12/2026): con la importación hecha, pedirle «cargá un artículo» está superado
+           (Dany, ticket 195); el primer hito que falta es la venta. Se agrega `articulo_creado` a los hechos para seguir probando «el primero que falta». */
+        $this->fakear_http(['*/admin-sync/prueba/estado' => Http::response($this->estado_de_la_instancia(['ingreso', 'importo', 'articulo_creado']), 200)]);
 
         $servicio  = app(PruebaWhatsappService::class);
         $resultado = $servicio->empujar($client, $lead);
 
         $this->assertSame('enviado', $resultado['estado'], (string) $resultado['detalle']);
         $this->assertCount(1, $espia->plantillas);
-        $this->assertSame('cc_prueba_paso_articulo_creado', $espia->plantillas[0]['template_name'], 'El primer hito que falta después de ingreso e importo.');
+        $this->assertSame('cc_prueba_paso_venta', $espia->plantillas[0]['template_name'], 'El primer hito que falta después de ingreso, importo y artículo creado.');
         $this->assertSame(['Marcela'], $espia->plantillas[0]['variables']);
 
-        $envio = PruebaWhatsappEnvio::where('client_id', $client->id)->where('plantilla', 'cc_prueba_paso_articulo_creado')->first();
+        $envio = PruebaWhatsappEnvio::where('client_id', $client->id)->where('plantilla', 'cc_prueba_paso_venta')->first();
         $this->assertNotNull($envio);
-        $this->assertSame('articulo_creado', $envio->hito);
+        $this->assertSame('venta', $envio->hito);
         $this->assertSame(now(PruebaWhatsappService::ZONA)->toDateString(), $envio->dia);
 
         /* Una segunda corrida el mismo día no manda nada más. */

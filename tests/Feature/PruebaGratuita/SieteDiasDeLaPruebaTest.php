@@ -63,7 +63,7 @@ class SieteDiasDeLaPruebaTest extends BaseDeLaPrueba
         $espia = $this->espiar_sender();
         $this->crear_config_whatsapp();
         $this->admin();
-        foreach (PruebaPlantillasService::todas() as $nombre => $definicion) {
+        foreach (PruebaPlantillasService::todas() + self::bienvenidas_limpias() as $nombre => $definicion) {
             FollowupTemplate::create([
                 'template_name' => $nombre, 'estado' => PruebaPlantillasService::ESTADO, 'dia_numero' => 1,
                 'body_template' => $definicion['body'], 'language_code' => 'es_AR', 'activa' => true,
@@ -149,7 +149,7 @@ class SieteDiasDeLaPruebaTest extends BaseDeLaPrueba
         }
 
         $this->assertSame([
-            'cc_prueba_bienvenida',
+            'cc_prueba_bienvenida_v6',
             'cc_prueba_paso_importo_v2',
             'cc_prueba_paso_articulo_creado_v2',
             'cc_prueba_paso_articulo_actualizado',
@@ -208,7 +208,7 @@ class SieteDiasDeLaPruebaTest extends BaseDeLaPrueba
         Artisan::call('pruebas:vencer');
 
         $this->assertSame([
-            'cc_prueba_bienvenida',
+            'cc_prueba_bienvenida_v6',
             'cc_prueba_paso_importo_v2',
             'cc_prueba_paso_articulo_creado_v2',
             'cc_prueba_paso_articulo_actualizado',
@@ -248,7 +248,7 @@ class SieteDiasDeLaPruebaTest extends BaseDeLaPrueba
         Artisan::call('pruebas:vencer');
 
         $this->assertSame([
-            'cc_prueba_bienvenida',
+            'cc_prueba_bienvenida_v6',
             'cc_prueba_paso_ingreso',
             'cc_prueba_paso_ingreso',
             'cc_prueba_dia_5',

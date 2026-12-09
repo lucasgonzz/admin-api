@@ -68,7 +68,7 @@ class LeadOfertaDePruebaService
         . "\n"
         . "Lo mejor es que lo pruebes con tu propio negocio: tenés {dias_prueba} días gratis, sin tarjeta, con el sistema de gestión, la tienda online y los agentes de IA funcionando.\n"
         . "\n"
-        . "Si te gusta y seguís, podés arrancar por tu cuenta sin costo de implementación, o te lo dejamos armado nosotros con un pago único. El abono mensual es desde {precio_desde}{promo}.";
+        . "Si te gusta y seguís, la implementación la hacemos nosotros: te dejamos tus datos cargados con un pago único (podés arrancar con la mitad). El abono mensual es desde {precio_desde}{promo}.";
 
     /** Mensaje 2 (texto de Lucas, aprobado el 13/11/2026). */
     public const DEFAULT_MENSAJE_2 = "Tu prueba la creás desde acá, en 2 minutos 👇\n"

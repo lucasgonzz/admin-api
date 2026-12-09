@@ -6,6 +6,7 @@ use App\Models\FollowupRule;
 use App\Models\FollowupTemplate;
 use App\Models\Lead;
 use App\Models\LeadMessage;
+use App\Models\LeadScheduledMessage;
 use App\Helpers\AppTime;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
@@ -54,13 +55,13 @@ class LeadFollowupService
      * `process_lead()` a propósito: `process_single_lead()` (el comando de prueba local) y el botón
      * manual no son la cadencia automática.
      *
-     * @return array{processed:int,suggestions:int,paused:int,errors:int,embudo:int,fuera_de_franja:bool}
+     * @return array{processed:int,suggestions:int,paused:int,errors:int,embudo:int,compromiso:int,fuera_de_franja:bool}
      *   `fuera_de_franja` en true: la corrida no procesó nada porque era de noche. `embudo` cuenta los leads que no se
      *   tocaron porque los lleva el embudo nuevo (pasos programados, E3).
      */
     public function process_all_active_leads(): array
     {
-        $stats = ['processed' => 0, 'suggestions' => 0, 'paused' => 0, 'errors' => 0, 'embudo' => 0, 'fuera_de_franja' => false];
+        $stats = ['processed' => 0, 'suggestions' => 0, 'paused' => 0, 'errors' => 0, 'embudo' => 0, 'compromiso' => 0, 'fuera_de_franja' => false];
 
         if (! FranjaHorariaDeSeguimientos::ahora_esta_dentro()) {
             $stats['fuera_de_franja'] = true;
@@ -94,6 +95,9 @@ class LeadFollowupService
                 }
                 if ($result === 'embudo') {
                     $stats['embudo']++;
+                }
+                if ($result === 'compromiso') {
+                    $stats['compromiso']++;
                 }
             } catch (\Throwable $e) {
                 $stats['errors']++;
@@ -265,7 +269,9 @@ class LeadFollowupService
              */
             // 22/10/2026 (decisión de Lucas): solo retiene el escudo del lead. Estar en el tramo con
             // el escudo apagado a mano ya no retiene el seguimiento.
-            $retener_seguimiento = (bool) $fresh->requiere_verificacion_mensajes;
+            // 29/11/2026 (Lucas: ningún mensaje a un lead espera su confirmación): con el envío sin aprobación prendido el escudo no
+            // retiene el seguimiento; sale por la plantilla.
+            $retener_seguimiento = (bool) $fresh->requiere_verificacion_mensajes && ! LeadEnvioSinAprobacion::activo();
 
             if ($retener_seguimiento) {
                 $this->create_pending_followup_for_verification($fresh, $template, $followup_number);
@@ -297,7 +303,7 @@ class LeadFollowupService
      *                                                               armado). Null: se crea uno para este
      *                                                               lead (camino de process_single_lead()).
      *
-     * @return string|null suggestion|paused|embudo|null
+     * @return string|null suggestion|paused|embudo|compromiso|null
      */
     protected function process_lead(Lead $lead, $rules_by_estado, ?ClientPhoneDirectory $directorio = null): ?string
     {
@@ -309,11 +315,29 @@ class LeadFollowupService
         }
 
         /*
+         * Compromiso de contacto vigente (misión leads-referidos-compromisos, E2): el próximo contacto ya está acordado, este cron no
+         * genera nada. Resultado propio, `compromiso`, para el log. Con el motor apagado no mira nada.
+         */
+        if (LeadCompromisoService::suspende_los_seguimientos($lead)) {
+            return 'compromiso';
+        }
+
+        /*
          * E3 de embudo-juan-pipeline: un lead del flujo de entrada NUNCA recibe las plantillas de seguimiento de la demo (`cc_seg_*`):
          * ese cron habla de la demo, que el flujo nuevo no ofrece. Con el flujo apagado `en_el_flujo` da false y todo queda como hoy.
          */
         if (LeadFlujoEntradaService::en_el_flujo($lead)) {
             return 'embudo';
+        }
+
+        /*
+         * 🔴 Un lead que llegó por OTRO medio (referido, WhatsApp personal, llamada: misión leads-referidos-compromisos) no es de
+         * este cron. Las plantillas cc_seg_nuevo_* y cc_seg_contactado_* dicen «Hace un par de días te escribimos…», y a
+         * quien ya habló con Lucas o con Juan eso le suena a un sistema que no sabe quién es. Lo llevan Juan, Martín cuando el
+         * lead escribe y, desde E2, los compromisos. `null` y nada más: ni pausa ni evento, queda como estaba.
+         */
+        if (LeadOrigenService::es_externo($lead)) {
+            return null;
         }
 
         /*
@@ -347,6 +371,24 @@ class LeadFollowupService
                 'lead_id' => $lead->id,
                 'motivo'  => $motivo,
             ]);
+
+            return null;
+        }
+
+        /* Ronda 7: escalado a una persona con motivo no recibe seguimientos de venta (después de los frenos de ruido, que tienen su
+           propio motivo): no se le escribe y los seguimientos programados que tuviera se cancelan con motivo `escalado`. */
+        if (LeadEmbudoSeguimientosService::esta_escalado_con_motivo($lead)) {
+            LeadScheduledMessage::query()
+                ->where('lead_id', (int) $lead->id)
+                ->where('status', LeadScheduledMessage::STATUS_PENDIENTE)
+                /* Sólo los pasos del embudo: lo que programó una persona (sin paso_embudo) no se toca. */
+                ->whereNotNull('paso_embudo')
+                ->get()
+                ->each(function (LeadScheduledMessage $pendiente) {
+                    $pendiente->status          = LeadScheduledMessage::STATUS_CANCELADO;
+                    $pendiente->canceled_reason = LeadScheduledMessage::CANCELED_ESCALADO;
+                    $pendiente->save();
+                });
 
             return null;
         }
@@ -433,7 +475,9 @@ class LeadFollowupService
             // deliberado, no redundante — ver el comentario del otro call site en este archivo.
             // 22/10/2026 (decisión de Lucas): solo retiene el escudo del lead. Estar en el tramo con
             // el escudo apagado a mano ya no retiene el seguimiento.
-            $retener_seguimiento = (bool) $fresh->requiere_verificacion_mensajes;
+            // 29/11/2026 (Lucas: ningún mensaje a un lead espera su confirmación): con el envío sin aprobación prendido el escudo no
+            // retiene el seguimiento; sale por la plantilla.
+            $retener_seguimiento = (bool) $fresh->requiere_verificacion_mensajes && ! LeadEnvioSinAprobacion::activo();
 
             if ($retener_seguimiento) {
                 // Tramo de agenda (solicita_disponibilidad en adelante) con el interruptor global
@@ -940,7 +984,7 @@ class LeadFollowupService
      *
      * @return string Texto a registrar en LeadMessage::content.
      */
-    private function render_template_body(FollowupTemplate $template, Lead $lead): string
+    public function render_template_body(FollowupTemplate $template, Lead $lead): string
     {
         /* Texto literal de la plantilla (puede ser null si no fue cargado). */
         $body = trim((string) ($template->body_template ?? ''));

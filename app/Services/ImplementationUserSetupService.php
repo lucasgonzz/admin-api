@@ -66,6 +66,23 @@ class ImplementationUserSetupService
      */
     public function trigger_user_setup(Implementation $implementation, ?int $timeout_segundos = null, bool $confirmado_por_una_persona = false): array
     {
+        /* 🔴 CORTE DURO del modo ACOMPAÑAMIENTO, antes de cualquier otra cosa y ANTES del bypass `$confirmado_por_una_persona`: esta
+           implementación acompaña un sistema que ya opera y el user setup es `migrate:fresh`. Ninguna confirmación humana lo habilita
+           (ni el botón del panel con `force`, ni el job, ni el modo automático, ni un llamador futuro): no se resuelve cliente ni URL
+           ni se llama a nadie. */
+        if ($implementation->es_acompanamiento()) {
+            Log::channel('daily')->warning('ImplementationUserSetupService: implementación en modo acompañamiento; el user setup NO se ejecuta nunca.', [
+                'implementation_id'          => $implementation->id,
+                'confirmado_por_una_persona' => $confirmado_por_una_persona,
+            ]);
+
+            return [
+                'ok'      => false,
+                'message' => self::PREFIJO_FRENADO_POR_EL_CANDADO . 'la implementación está en modo acompañamiento: acompaña un sistema que ya opera y el user setup '
+                    . '(migrate:fresh) no se ejecuta nunca, ni confirmado por una persona.',
+            ];
+        }
+
         // Cliente dueño de la implementación.
         $client = $implementation->client ?? Client::find($implementation->client_id);
 

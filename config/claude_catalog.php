@@ -358,6 +358,18 @@ return [
                 ['nombre' => 'confirmation_message_id', 'obligatorio' => false, 'validacion' => 'sometimes|nullable|integer|min:1', 'que_es' => 'Mensaje del cliente con confirmación clara, obligatorio al cerrar.'],
             ],
         ],
+        'POST api/claude/support-codex/tickets/{id}/no-reply' => [
+            'para_que' => 'Martín registra que el último mensaje del cliente no necesita respuesta (un acuse, un «Sí»): marca el entrante como atendido, guarda el motivo y libera la reserva. El ticket no se vuelve a disparar ni queda en rojo hasta un mensaje nuevo del cliente. Responde {registered, replayed, ticket}.',
+            'escribe' => true, 'peligrosidad' => 'baja',
+            'frenos' => ['Exige el token vigente y el mismo mensaje esperado (423 invalid_lease, 409 stale_message); no aplica a casos en revisión ni a motivos distintos de inbound (409 manual_review / not_pending). No toca la atención ni el estado del caso.'],
+            'parametros' => [
+                ['nombre' => 'lease_token', 'obligatorio' => true, 'validacion' => 'required|string|min:32|max:128', 'que_es' => 'Reserva actual.'],
+                ['nombre' => 'expected_message_id', 'obligatorio' => true, 'validacion' => 'required|integer|min:1', 'que_es' => 'Entrante que se da por atendido.'],
+                ['nombre' => 'reason', 'obligatorio' => true, 'validacion' => 'required|string|min:10|max:300', 'que_es' => 'Por qué no hace falta responder.'],
+                ['nombre' => 'execution_id', 'obligatorio' => false, 'validacion' => 'sometimes|string|max:64', 'que_es' => 'Ejecución de Martín.'],
+                ['nombre' => 'thread_id', 'obligatorio' => false, 'validacion' => 'sometimes|string|max:150', 'que_es' => 'Vincula la conversación.'],
+            ],
+        ],
         'POST api/claude/support-codex/tickets/{id}/release' => [
             'para_que' => 'Libera una reserva y opcionalmente pausa el caso para revisión humana.',
             'escribe' => true, 'peligrosidad' => 'baja',
@@ -749,7 +761,7 @@ return [
            reglas de validación de abajo son las de AgendaValidator::validar_campos(), copiadas el
            31/10/2026: si se toca una regla allá, se toca acá. */
         'GET api/claude/agenda' => [
-            'para_que'     => 'La agenda de un admin: las ocurrencias del rango (las repetidas ya expandidas, cada una con su occurrence_date y su hecha/no hecha), la bandeja (tareas sin fecha) y el admin dueño. Sin desde/hasta es hoy..hoy+7 (con uno solo, el otro a 7 días); el rango no puede pasar de 100 días. Con «buscar» suma «coincidencias»: tareas sin expandir del mismo admin cuyo título o notas contienen el texto, sin importar el rango, las más nuevas primero, tope 50. Sin admin_id ni admin_name es la agenda del admin por defecto de las tareas de Claude (CLAUDE_TASK_INGEST_CREATOR_ADMIN_ID → is_default_task_assignee → primer admin).',
+            'para_que'     => 'La agenda de un admin: las ocurrencias del rango (las repetidas ya expandidas, cada una con su occurrence_date y su hecha/no hecha), la bandeja (tareas sin fecha) y el admin dueño. Sin desde/hasta es hoy..hoy+7 (con uno solo, el otro a 7 días); el rango no puede pasar de 100 días. Con «buscar» suma «coincidencias»: tareas sin expandir del mismo admin cuyo título o notas contienen el texto, sin importar el rango, las más nuevas primero, tope 50. Sin admin_id ni admin_name es la agenda del admin por defecto de las tareas de Claude (CLAUDE_TASK_INGEST_CREATOR_ADMIN_ID → is_default_task_assignee → primer admin). Cada tarea trae, además de lo de siempre, assignee (owner|openclaw), origin (panel|dots|conversacion|openclaw), link_type (workboard|mision|null) y link_ref (id de la tarjeta o slug de la misión, o null). Con vencidas=true la respuesta suma «vencidas» (ver el parámetro) y con assignee solo trae las de ese responsable.',
             'escribe'      => false,
             'peligrosidad' => 'lectura',
             'frenos'       => [],
@@ -760,6 +772,8 @@ return [
                 ['nombre' => 'admin_id', 'obligatorio' => false, 'validacion' => 'id de un admin existente (si no, 422)', 'que_es' => 'De quién es la agenda. GET claude/admins los lista.'],
                 ['nombre' => 'admin_name', 'obligatorio' => false, 'validacion' => 'LIKE sin distinguir mayúsculas; 0 o más de 1 coincidencia es 422 con la lista', 'que_es' => 'De quién es la agenda, por nombre.'],
                 ['nombre' => 'buscar', 'obligatorio' => false, 'validacion' => 'texto (se usan hasta 200 caracteres)', 'que_es' => 'Busca en título y notas de TODAS las tareas del admin y devuelve «coincidencias».'],
+                ['nombre' => 'assignee', 'obligatorio' => false, 'validacion' => 'nullable|string|in:owner,openclaw (otro valor es 422)', 'que_es' => 'Filtra por quién hace la tarea (owner = el dueño de esa agenda, openclaw): ocurrencias, bandeja y vencidas. Sin esto vienen todas.'],
+                ['nombre' => 'vencidas', 'obligatorio' => false, 'validacion' => 'true/false o 1/0 (default false; otro valor es 422)', 'que_es' => 'Con true suma la clave «vencidas»: las tareas NO repetidas del admin con date anterior a hoy (hora argentina) y sin completar, sin límite de rango, de la más vieja a la más nueva, tope 200. Las repetidas no cuentan como vencidas. Sin true la clave no aparece. «De hoy» es desde=hoy&hasta=hoy.'],
             ],
         ],
         'GET api/claude/agenda/{id}' => [
@@ -793,6 +807,10 @@ return [
                 ['nombre' => 'sort_order', 'obligatorio' => false, 'validacion' => 'integer', 'que_es' => 'Orden en la bandeja. Por defecto, al final.'],
                 ['nombre' => 'admin_id', 'obligatorio' => false, 'validacion' => 'id de un admin existente (si no, 422)', 'que_es' => 'En la agenda de quién se crea. Sin esto ni admin_name, el admin por defecto de las tareas de Claude.'],
                 ['nombre' => 'admin_name', 'obligatorio' => false, 'validacion' => 'LIKE sin distinguir mayúsculas; 0 o más de 1 coincidencia es 422', 'que_es' => 'En la agenda de quién se crea, por nombre.'],
+                ['nombre' => 'assignee', 'obligatorio' => false, 'validacion' => 'string|in:owner,openclaw (default owner)', 'que_es' => 'Quién hace la tarea: owner (el dueño de esa agenda; en la de Lucas, Lucas) u openclaw.'],
+                ['nombre' => 'origin', 'obligatorio' => false, 'validacion' => 'in:dots,conversacion,openclaw (default conversacion); «panel» u otro valor es 422', 'que_es' => 'De dónde vino el pedido. Se fija en el alta y no se edita. El panel siempre guarda «panel».'],
+                ['nombre' => 'link_type', 'obligatorio' => false, 'validacion' => 'nullable|string|in:workboard,mision; sin link_ref es 422', 'que_es' => 'Tipo del vínculo opcional: una tarjeta del Workboard de OpenClaw o una misión.'],
+                ['nombre' => 'link_ref', 'obligatorio' => false, 'validacion' => 'nullable|string|max:120|regex:/^[A-Za-z0-9._:-]+$/; sin link_type es 422', 'que_es' => 'Referencia del vínculo: el id de la tarjeta o el slug de la misión.'],
             ],
         ],
         'PATCH api/claude/agenda/{id}' => [
@@ -820,6 +838,9 @@ return [
                 ['nombre' => 'repeat_until', 'obligatorio' => false, 'validacion' => 'nullable|date_format:Y-m-d', 'que_es' => 'Fin nuevo de la repetición. Si no viene y se mueve la serie, el fin se corre solo los mismos días que la base.'],
                 ['nombre' => 'subtasks[]', 'obligatorio' => false, 'validacion' => 'nullable|array|max:100; cada ítem un string o {id?, title, done?}', 'que_es' => 'REEMPLAZA el conjunto de subpasos.'],
                 ['nombre' => 'sort_order', 'obligatorio' => false, 'validacion' => 'integer', 'que_es' => 'Orden en la bandeja.'],
+                ['nombre' => 'assignee', 'obligatorio' => false, 'validacion' => 'string|in:owner,openclaw', 'que_es' => 'Cambia quién hace la tarea. («origin» no se edita: si viene en el body se ignora.)'],
+                ['nombre' => 'link_type', 'obligatorio' => false, 'validacion' => 'nullable|string|in:workboard,mision', 'que_es' => 'Tipo del vínculo. null saca el vínculo y limpia también link_ref. Con tipo hace falta que la tarea tenga o reciba link_ref (si no, 422).'],
+                ['nombre' => 'link_ref', 'obligatorio' => false, 'validacion' => 'nullable|string|max:120|regex:/^[A-Za-z0-9._:-]+$/', 'que_es' => 'Referencia del vínculo (id de tarjeta o slug de misión). Sin tipo en la tarea es 422.'],
             ],
         ],
         'DELETE api/claude/agenda/{id}' => [
@@ -1377,6 +1398,204 @@ return [
                 ['nombre' => 'confirm_count', 'obligatorio' => false, 'validacion' => 'nullable|integer|min:0 — obligatorio cuando dry_run=false', 'que_es' => 'Tiene que coincidir exacto con el cambiarian que devolvió la simulación.'],
                 ['nombre' => 'confirm_token', 'obligatorio' => false, 'validacion' => 'nullable|string|max:64 — obligatorio cuando dry_run=false', 'que_es' => 'El token que devolvió la simulación. Se compara con hash_equals.'],
                 ['nombre' => 'registrar_evento', 'obligatorio' => false, 'validacion' => 'nullable|boolean — DEFAULT true', 'que_es' => 'Si deja el mensaje is_status_event en cada lead movido.'],
+            ],
+        ],
+
+        /* --------------------------------------------- Leads de otros medios (referidos, WhatsApp personal) */
+
+        'POST api/claude/leads' => [
+            'para_que'     => 'Da de alta un lead que llegó por OTRO medio —un referido, alguien que le escribió a Lucas por su WhatsApp personal, una llamada— con de dónde vino, quién lo recomendó y lo que ya se habló, para que entre al mismo circuito que cualquier lead (Martín le explica los paquetes sin presentarle ComercioCity de cero, y cuando quiere probar aparece en el tablero de Juan). Con completar_existente=true completa el lead que ya tenga ese teléfono en vez de crear otro (el caso de Ro).',
+            'escribe'      => true,
+            'peligrosidad' => 'media',
+            'frenos'       => [
+                '🔴 dry_run por defecto TRUE: sin dry_run=false explícito NO se escribe nada y devuelve lo que haría.',
+                '🔴 Dar de alta NO manda ningún WhatsApp: el primer contacto por plantilla sólo sale si se pide primer_contacto=plantilla_referido Y la plantilla de referido está registrada, activa y aprobada en Meta. Si no, el lead se crea igual y la respuesta dice por qué no se mandó.',
+                'Un teléfono que ya tiene lead es 409 {code: lead_existente, lead_id} y no se crea otro. Con completar_existente=true se completa ESE lead: el origen sólo se escribe si no tenía uno real (null o desconocido), quién lo refirió sólo si estaba vacío, y el contexto se AGREGA con encabezado, nunca reemplaza. No cambia el estado del lead.',
+                'El origen tiene que ser referido, whatsapp_personal, llamada u otro; los otros orígenes los calcula el sistema y no se cargan a mano.',
+                'phone y contact_name son obligatorios; el teléfono se normaliza y se busca igual que en el webhook, así que no se duplica un lead con el mismo número escrito de otra forma.',
+                'contexto_previo hasta 60.000 caracteres.',
+                'Deja un evento en la conversación (lead_alta_externa): hace que el onboarding genérico no corra y cuenta cómo llegó.',
+                'Entra al tablero de Juan sólo si nace en link_enviado o se pide entrar_al_tablero=true.',
+            ],
+            'parametros'   => [
+                ['nombre' => 'phone', 'obligatorio' => true, 'validacion' => 'required|string, mínimo 8 dígitos', 'que_es' => 'Teléfono del lead. Un argentino se guarda como +549 + 10 dígitos (sacando el 0 y el 15 tipeados); si no se puede deducir con seguridad es 422 en errors.phone.'],
+                ['nombre' => 'contact_name', 'obligatorio' => true, 'validacion' => 'required|string|max:150', 'que_es' => 'Nombre de la persona.'],
+                ['nombre' => 'origen', 'obligatorio' => true, 'validacion' => 'required|in:referido,whatsapp_personal,llamada,otro', 'que_es' => 'Por qué medio llegó.'],
+                ['nombre' => 'referido_por_client_id', 'obligatorio' => false, 'validacion' => 'nullable|integer, tiene que existir en clients', 'que_es' => 'Cliente de ComercioCity que lo recomendó.'],
+                ['nombre' => 'referido_por_texto', 'obligatorio' => false, 'validacion' => 'nullable|string|max:120', 'que_es' => 'Quien lo recomendó cuando no es un cliente cargado.'],
+                ['nombre' => 'contexto_previo', 'obligatorio' => false, 'validacion' => 'nullable|string|max:60000', 'que_es' => 'Lo que ya se habló con el lead antes del alta. Martín lo lee en cada turno.'],
+                ['nombre' => 'estado_inicial', 'obligatorio' => false, 'validacion' => 'nullable|in:nuevo,contactado,link_enviado — DEFAULT nuevo', 'que_es' => 'Estado en el que nace el lead.'],
+                ['nombre' => 'company_name', 'obligatorio' => false, 'validacion' => 'nullable|string|max:150', 'que_es' => 'Nombre del negocio.'],
+                ['nombre' => 'business_type', 'obligatorio' => false, 'validacion' => 'nullable|string|max:80', 'que_es' => 'Rubro.'],
+                ['nombre' => 'email', 'obligatorio' => false, 'validacion' => 'nullable|email|max:150', 'que_es' => 'Mail del lead.'],
+                ['nombre' => 'entrar_al_tablero', 'obligatorio' => false, 'validacion' => 'nullable|boolean — DEFAULT false', 'que_es' => 'Da de alta la tarjeta en «Interesados» del tablero de Juan.'],
+                ['nombre' => 'primer_contacto', 'obligatorio' => false, 'validacion' => 'nullable|in:ninguno,plantilla_referido — DEFAULT ninguno', 'que_es' => 'Manda el primer WhatsApp por la plantilla de referido, si está aprobada. No sale si el lead no recibe mensajes, ya es cliente o ya lo recibió (motivo en la respuesta). El perfil Sólo Leads lo tiene cerrado (422).'],
+                ['nombre' => 'completar_existente', 'obligatorio' => false, 'validacion' => 'nullable|boolean — DEFAULT false', 'que_es' => 'Si el teléfono ya tiene lead, lo completa en vez de responder 409.'],
+                ['nombre' => 'dry_run', 'obligatorio' => false, 'validacion' => 'nullable|boolean — 🔴 DEFAULT true', 'que_es' => 'Sin dry_run=false explícito no se escribe nada.'],
+            ],
+        ],
+        'POST api/claude/leads/{id}/contexto-previo' => [
+            'para_que'     => 'AGREGA texto a lo que ya se habló con un lead (contexto_previo), con un encabezado de fecha y fuente. Sirve para sumar lo que Lucas charló por su WhatsApp personal o lo que contó Juan, sin pisar lo que ya estaba. Martín lo lee en cada turno.',
+            'escribe'      => true,
+            'peligrosidad' => 'baja',
+            'frenos'       => [
+                '🔴 dry_run por defecto TRUE: sin dry_run=false explícito no se escribe nada.',
+                '🔴 AGREGA, nunca reemplaza: lo que ya estaba queda primero y entero, y lo nuevo va debajo con el encabezado — dd/mm/aaaa HH:MM (fuente) —.',
+                'Tope de 60.000 caracteres en total: un texto que lo pase es 422 y no cambia nada.',
+                'El lead se nombra por id, de a uno, y el {id} está restringido a dígitos.',
+            ],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL, sólo dígitos', 'que_es' => 'Lead al que se le agrega el contexto.'],
+                ['nombre' => 'texto', 'obligatorio' => true, 'validacion' => 'required|string', 'que_es' => 'Lo que se agrega.'],
+                ['nombre' => 'fuente', 'obligatorio' => false, 'validacion' => 'nullable|string|max:80', 'que_es' => 'De dónde sale (ej. «whatsapp personal de Lucas»). Va en el encabezado.'],
+                ['nombre' => 'dry_run', 'obligatorio' => false, 'validacion' => 'nullable|boolean — 🔴 DEFAULT true', 'que_es' => 'Sin dry_run=false explícito no se escribe nada.'],
+            ],
+        ],
+
+        /* --------------------------------------------- Leads: compromisos de contacto (E2) */
+
+        'GET api/claude/leads/{id}/compromisos' => [
+            'para_que'     => 'Los compromisos de contacto de un lead (el próximo contacto acordado: Juan lo llama el viernes, Martín le escribe el martes, el lead iba a avisar): el abierto primero y después el historial, con su fecha, acción, origen, resumen y cómo terminó. Sirve para no pactar dos veces lo mismo y para ver qué quedó vigente antes de cargar uno nuevo.',
+            'escribe'      => false,
+            'peligrosidad' => 'lectura',
+            'frenos'       => [],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL, sólo dígitos', 'que_es' => 'Lead del que se leen los compromisos.'],
+            ],
+        ],
+        'POST api/claude/leads/{id}/compromisos' => [
+            'para_que'     => 'Anota un compromiso de contacto con un lead: lo que Lucas pactó en su WhatsApp personal («escribile el martes», «llamalo el viernes a la mañana»). Mientras esté vigente, el lead no recibe los seguimientos genéricos del embudo; a la hora, el sistema revisa si cambió algo (mensajes, llamadas, estado) y ejecuta lo acordado (una tarea para Juan o un mensaje de Martín) o lo re-evalúa con IA.',
+            'escribe'      => true,
+            'peligrosidad' => 'media',
+            'frenos'       => [
+                '🔴 dry_run por defecto TRUE: sin dry_run=false explícito NO se escribe nada y devuelve lo que haría.',
+                '🔴 Nada sale al lead al crearlo: a su hora, un mensaje de Martín queda como SUGERENCIA para aprobar (salvo que Lucas haya prendido el envío automático) y un llamar deja una tarea para Juan.',
+                'Siempre hay como mucho UN compromiso vigente por lead: crear uno reemplaza al anterior (gana el último).',
+                'La fecha tiene que ser futura y a menos de 90 días; con sólo el día, la hora es 10:00 (llamar y escribir) o 18:00 (esperar).',
+                'Con el motor de compromisos apagado (Cuenta) responde 409 y no guarda nada.',
+                'El lead se nombra por id, de a uno, y el {id} está restringido a dígitos.',
+            ],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL, sólo dígitos', 'que_es' => 'Lead al que se le debe el contacto.'],
+                ['nombre' => 'vence_at', 'obligatorio' => true, 'validacion' => 'required, AAAA-MM-DD HH:MM o AAAA-MM-DD, futura y a menos de 90 días', 'que_es' => 'Cuándo toca (hora de Argentina).'],
+                ['nombre' => 'accion', 'obligatorio' => true, 'validacion' => 'required|in:llamar,escribir,esperar', 'que_es' => 'llamar = Juan lo llama; escribir = Martín le escribe; esperar = el lead iba a avisar y, si no avisa, Martín lo retoma.'],
+                ['nombre' => 'resumen', 'obligatorio' => false, 'validacion' => 'nullable|string|max:2000', 'que_es' => 'Qué hay que hacer y de qué se habló. Lo lee Juan en su tarea y Martín en su contexto.'],
+                ['nombre' => 'cita_del_lead', 'obligatorio' => false, 'validacion' => 'nullable|string|max:500', 'que_es' => 'Lo que dijo el lead, tal cual («el martes te escribo»).'],
+                ['nombre' => 'momento', 'obligatorio' => false, 'validacion' => 'nullable|string|max:100', 'que_es' => 'SÓLO el momento, en palabras del lead y sin verbo («el viernes a la mañana»). Es lo que va en la plantilla de WhatsApp si la ventana de 24 h está cerrada; sin él, la plantilla no se usa y le queda una tarea a Juan.'],
+                ['nombre' => 'escribe_lucas', 'obligatorio' => false, 'validacion' => 'nullable|boolean', 'que_es' => 'true = el que escribe es Lucas desde su WhatsApp personal («retomar hoy desde el WhatsApp personal de Lucas»). A su hora el sistema NO manda ningún mensaje ni plantilla: deja una tarea para Juan «Lucas quedó en escribirle…». Si no se manda, se detecta solo del resumen.'],
+                ['nombre' => 'dry_run', 'obligatorio' => false, 'validacion' => 'nullable|boolean — 🔴 DEFAULT true', 'que_es' => 'Sin dry_run=false explícito no se escribe nada.'],
+            ],
+        ],
+        /* La cualificación real del lead (misión seguimiento-implementacion-contextual, 1/12/2026). */
+        'GET api/claude/leads/{id}/cualificacion' => [
+            'para_que'     => 'La CUALIFICACIÓN REAL de un lead, con la definición de Lucas del 1/12/2026: CUALIFICADO = negocio o necesidad (rubro o dolor en la ficha del vendedor) + interés explícito (motivo de interés o un estado del pipeline de interés) o acuerdo de retomar (un compromiso vivo de los últimos 30 días o una corrección registrada). Un saludo único NO cualifica (descarte saludo_unico) y un referido sin interés NO cualifica (referido_sin_interes); también sin_negocio y sin_interes. Respuesta {lead_id, cualificado, criterios {negocio_o_necesidad, interes_explicito, acuerdo_de_retomar}, descarte, consultar_antes_de_vender (hay acuerdo de retomar: primero se consulta cómo está o si retoma, no se vende), no_reenviar (hay un compromiso esperando o en revisión, que escribe Lucas, una corrección registrada o un saliente posterior: no se reenvía lo que ya se habló), motivos_de_no_reenviar, acuerdos [{compromiso_id, tipo, status, fecha, resumen, fuente, entrega, correccion}]}. Sólo LEE: no manda nada, no escribe mensajes y NO cambia el estado del lead ni el estado calificado del embudo.',
+            'escribe'      => false,
+            'peligrosidad' => 'lectura',
+            'frenos'       => [],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico', 'que_es' => 'El lead.'],
+            ],
+        ],
+        'POST api/claude/lead-compromisos/{id}/cancelar' => [
+            'para_que'     => 'Cancela un compromiso de contacto (el lead ya no lo necesita o se arregló por otro lado). Los seguimientos genéricos del lead vuelven a poder correr.',
+            'escribe'      => true,
+            'peligrosidad' => 'baja',
+            'frenos'       => [
+                '🔴 dry_run por defecto TRUE: sin dry_run=false explícito no se cancela nada.',
+                'Sólo se cancela un compromiso abierto o que quedó para revisar; uno ya cerrado es 422.',
+                'El compromiso se nombra por id, de a uno, y el {id} está restringido a dígitos.',
+            ],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL, sólo dígitos', 'que_es' => 'Compromiso a cancelar (no es el id del lead).'],
+                ['nombre' => 'motivo', 'obligatorio' => false, 'validacion' => 'nullable|string|max:1000', 'que_es' => 'Por qué se cancela. Queda en el historial.'],
+                ['nombre' => 'dry_run', 'obligatorio' => false, 'validacion' => 'nullable|boolean — 🔴 DEFAULT true', 'que_es' => 'Sin dry_run=false explícito no se cancela nada.'],
+            ],
+        ],
+
+        'POST api/claude/lead-compromisos/{id}/corregir' => [
+            'para_que'     => 'Corrige el estado de un compromiso de contacto que el sistema dejó mal (por ejemplo, uno que quedó «ejecutado» pero cuyo mensaje Meta nunca entregó). Es el carril AUDITADO: reemplaza al SQL y al tinker. Lleva el compromiso a revisar, cumplido o cancelado, vuelve a leer la verdad de la entrega desde el mensaje del hilo y, si hace falta, guarda el motivo de Meta. NO envía nada, NO crea mensajes ni tareas y NO toca otros compromisos.',
+            'escribe'      => true,
+            'peligrosidad' => 'media',
+            'frenos'       => [
+                '🔴 dry_run por defecto TRUE: sin dry_run=false explícito NO se escribe nada y devuelve lo que haría (status actual, destino y entrega).',
+                'El destino sólo puede ser revisar, cumplido o cancelado: nunca ejecutado (sólo lo da una entrega real) ni vigente, procesando o esperando.',
+                'Motivo (mín. 10 caracteres) y solicitante obligatorios; cada corrección deja una fila en correcciones_auditadas con el antes y el después.',
+                'Idempotente: repetir el mismo pedido sobre un compromiso ya corregido responde ya_estaba=true y no deja otra fila.',
+                'Un compromiso vigente, procesando, reemplazado o reprogramado es 409.',
+                'El compromiso se nombra por id, de a uno, y el {id} está restringido a dígitos.',
+            ],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL, sólo dígitos', 'que_es' => 'Compromiso a corregir (no es el id del lead).'],
+                ['nombre' => 'status', 'obligatorio' => true, 'validacion' => 'required|in:revisar,cumplido,cancelado', 'que_es' => 'Cómo debe quedar. cumplido = hubo contacto por otro canal; revisar = que lo mire una persona; cancelado = ya no hace falta.'],
+                ['nombre' => 'motivo', 'obligatorio' => true, 'validacion' => 'required|string|min:10|max:1000', 'que_es' => 'Por qué se corrige. Queda en la auditoría.'],
+                ['nombre' => 'solicitante', 'obligatorio' => true, 'validacion' => 'required|string|max:60', 'que_es' => 'Quién lo pide (operador, claude, lucas…). Queda en la auditoría.'],
+                ['nombre' => 'resultado', 'obligatorio' => false, 'validacion' => 'nullable|string|max:1000', 'que_es' => 'Texto que queda en el resultado del compromiso. Sin él se usa el motivo.'],
+                ['nombre' => 'entrega_error', 'obligatorio' => false, 'validacion' => 'nullable|string|max:500', 'que_es' => 'El motivo de Meta del fallo («Código 131042 — …»), si el mensaje falló y nunca se guardó. Sin datos personales ni links.'],
+                ['nombre' => 'dry_run', 'obligatorio' => false, 'validacion' => 'nullable|boolean — 🔴 DEFAULT true', 'que_es' => 'Sin dry_run=false explícito no se escribe nada.'],
+            ],
+        ],
+        'POST api/claude/lead-compromisos/{id}/reintentar' => [
+            'para_que'     => 'Reintenta UNA vez el envío del mensaje de un compromiso que Meta no entregó (compromiso en revisar con la entrega fallida por un problema de sistema, como el pago de la cuenta de WhatsApp). Deja un mensaje nuevo por el mismo camino de siempre, así que respeta el interruptor general de envío automático, la política de agenda y «escribe Lucas»: con el interruptor apagado el reintento queda sugerido para aprobar. El mensaje anterior queda fallido en el hilo.',
+            'escribe'      => true,
+            'peligrosidad' => 'alta',
+            'frenos'       => [
+                '🔴 dry_run por defecto TRUE: sin dry_run=false explícito NO se envía nada y responde si se puede o por qué no.',
+                '🔴 Sólo si se cumplen TODAS: el compromiso está en revisar con la entrega fallida; el fallo es de sistema (códigos de cuenta/plantilla/infraestructura, un código desconocido NO); no salió otro mensaje después; el lead no respondió; Lucas no escribió por su WhatsApp personal ni el compromiso es de los que escribe Lucas; no se reintentó antes (tope de un reintento); el mensaje anterior está muerto.',
+                'Si no se puede responde 422 con motivos (códigos estables: no_esta_en_revisar, fallo_no_reintentable, mensaje_vivo, saliente_posterior, respuesta_del_lead, contacto_por_otro_canal, tope_de_reintentos).',
+                'confirmo_sin_contacto_por_otro_canal=true es obligatorio: el admin no ve WhatsApp Web, quien llama atestigua que nadie le escribió al lead por otro canal (llamada o mensaje personal).',
+                'Deja una fila en correcciones_auditadas con el id del mensaje muerto. Nada reintenta solo: ni el webhook ni el comando.',
+                'El compromiso se nombra por id, de a uno, y el {id} está restringido a dígitos.',
+            ],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL, sólo dígitos', 'que_es' => 'Compromiso a reintentar (no es el id del lead).'],
+                ['nombre' => 'motivo', 'obligatorio' => true, 'validacion' => 'required|string|min:10|max:1000', 'que_es' => 'Por qué se reintenta. Queda en la auditoría.'],
+                ['nombre' => 'solicitante', 'obligatorio' => true, 'validacion' => 'required|string|max:60', 'que_es' => 'Quién lo pide. Queda en la auditoría.'],
+                ['nombre' => 'confirmo_sin_contacto_por_otro_canal', 'obligatorio' => true, 'validacion' => 'required|accepted (true)', 'que_es' => 'Atestigua que nadie le escribió ni lo llamó por otro canal desde el fallo.'],
+                ['nombre' => 'dry_run', 'obligatorio' => false, 'validacion' => 'nullable|boolean — 🔴 DEFAULT true', 'que_es' => 'Sin dry_run=false explícito no se envía nada.'],
+            ],
+        ],
+
+        'POST api/claude/prueba-envios/{id}/corregir' => [
+            'para_que'     => 'Corrige la fila de un hito de la prueba gratuita (prueba_whatsapp_envios) cuyo estado no dice la verdad: por ejemplo, un empujón que la API aceptó (quedó «enviado») pero que Meta no entregó (131042, problema de pago). Es el carril AUDITADO: reemplaza al SQL y al tinker. Lleva la fila a revisar (no se da por avisado y no se reintenta solo), a fallido (se re-arma: la próxima corrida de prueba:empujar puede mandar el hito UNA vez, en una fila nueva) o a enviado (se da por avisado con evidencia). NO envía nada.',
+            'escribe'      => true,
+            'peligrosidad' => 'media',
+            'frenos'       => [
+                '🔴 dry_run por defecto TRUE: sin dry_run=false explícito NO se escribe nada y devuelve lo que haría.',
+                'Sólo filas de hitos (plantilla cc_prueba_paso_*): la bienvenida, la encuesta, los archivos o el video dan 422. Una fila en_cola o enviando es 409.',
+                'Motivo (mín. 10 caracteres) y solicitante obligatorios; cada corrección deja una fila en correcciones_auditadas con el antes y el después.',
+                'Idempotente: repetir el mismo pedido sobre una fila ya corregida responde ya_estaba=true y no deja otra fila.',
+                'Con estado=fallido NO se manda nada en el momento: sólo habilita que la corrida siguiente lo mande una vez.',
+                'La fila se nombra por id, de a una, y el {id} está restringido a dígitos.',
+            ],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL, sólo dígitos', 'que_es' => 'Fila de prueba_whatsapp_envios (legible por claude/query prueba_whatsapp_envio).'],
+                ['nombre' => 'estado', 'obligatorio' => true, 'validacion' => 'required|in:revisar,fallido,enviado', 'que_es' => 'revisar = Meta no lo entregó, que lo mire una persona; fallido = re-armar con OK humano; enviado = dar por avisado con evidencia.'],
+                ['nombre' => 'motivo', 'obligatorio' => true, 'validacion' => 'required|string|min:10|max:1000', 'que_es' => 'Por qué se corrige. Queda en la auditoría y en el detalle de la fila.'],
+                ['nombre' => 'solicitante', 'obligatorio' => true, 'validacion' => 'required|string|max:60', 'que_es' => 'Quién lo pide (operador, claude, lucas…). Queda en la auditoría.'],
+                ['nombre' => 'dry_run', 'obligatorio' => false, 'validacion' => 'nullable|boolean — 🔴 DEFAULT true', 'que_es' => 'Sin dry_run=false explícito no se escribe nada.'],
+            ],
+        ],
+
+        'POST api/claude/support-messages/{id}/corregir-entrega' => [
+            'para_que'     => 'Corrige la entrega REAL de un mensaje saliente de soporte histórico que Meta no entregó pero el admin dejó como aceptado (caso 131042: la API lo aceptó, `delivered_at` quedó con la hora de aceptación y horas después Kapso informó failed, que no se guardó). Es el carril AUDITADO: reemplaza al SQL y al tinker. Deja whatsapp_delivery_status=fallido, guarda whatsapp_send_error («Código 131042 — <texto>») si estaba vacío y, si el mensaje era el empujón de un hito de la prueba, la fila pasa a revisar. NO toca delivered_at (aceptado no es entregado), NO setea whatsapp_delivered_at, NO envía nada, NO crea tareas y NO dispara la alerta de racha (es una corrección histórica).',
+            'escribe'      => true,
+            'peligrosidad' => 'media',
+            'frenos'       => [
+                '🔴 dry_run por defecto TRUE: sin dry_run=false explícito NO se escribe nada y devuelve lo que haría.',
+                'Sólo mensajes salientes de admin con whatsapp_message_id (otro es 422). El único destino es fallido: una entrega real nunca se inventa por acá.',
+                'Un mensaje ya entregado o leído, o con whatsapp_delivered_at, es 409: no se pisa una entrega real.',
+                'Motivo (mín. 10 caracteres) y solicitante obligatorios; cada corrección deja una fila en correcciones_auditadas (objeto support_message) con el antes y el después, sin teléfonos ni nombres.',
+                'Idempotente: repetir el mismo pedido sobre un mensaje ya corregido responde ya_estaba=true y no deja otra fila.',
+                'El mensaje se nombra por id, de a uno, y el {id} está restringido a dígitos.',
+            ],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL, sólo dígitos', 'que_es' => 'Mensaje de soporte (legible por claude/query support_message).'],
+                ['nombre' => 'estado', 'obligatorio' => true, 'validacion' => 'required|in:fallido', 'que_es' => 'Cómo queda la entrega real. Sólo fallido.'],
+                ['nombre' => 'codigo', 'obligatorio' => false, 'validacion' => 'nullable|integer', 'que_es' => 'Código de Meta del fallo (por ejemplo 131042).'],
+                ['nombre' => 'texto', 'obligatorio' => false, 'validacion' => 'nullable|string|max:500', 'que_es' => 'Título del error de Meta («Business eligibility payment issue»). Sin datos personales ni links.'],
+                ['nombre' => 'motivo', 'obligatorio' => true, 'validacion' => 'required|string|min:10|max:1000', 'que_es' => 'Por qué se corrige. Queda en la auditoría.'],
+                ['nombre' => 'solicitante', 'obligatorio' => true, 'validacion' => 'required|string|max:60', 'que_es' => 'Quién lo pide (operador, claude, lucas…). Queda en la auditoría.'],
+                ['nombre' => 'dry_run', 'obligatorio' => false, 'validacion' => 'nullable|boolean — 🔴 DEFAULT true', 'que_es' => 'Sin dry_run=false explícito no se escribe nada.'],
             ],
         ],
 
@@ -2092,6 +2311,7 @@ return [
                 '🔴 EN EL LUGAR, resume_from_step POSTERIOR a la etapa que falló (la más reciente entre "Etapa que falló" y "Etapa en curso", contando solo las líneas posteriores al último artisan up exitoso; si hubo un up y nada después —timeout en un comando—, la etapa es run_commands), o posterior a upload_spa sin que el SPA nuevo se haya desplegado, es 422 sin encolar nada: saltearía lo que quedó sin hacer, o terminaría con el SPA viejo y la API nueva. Una etapa anterior siempre se acepta.',
                 'Destino = API activa pero NO el frente principal (el cliente atiende desde su frente 2): 422 salvo allow_deploy_to_active_api=true. Lo que corresponde es crear el upgrade hacia el frente principal: es la última rotación.',
                 'allow_deploy_to_active_api=true se sigue aceptando siempre (compatibilidad): con ella el start pasa sin gate, como antes, y deja una línea en el log diario.',
+                '🔴 Aviso de actualización (25/11/2026): si el force SALTÓ el gate de horario (el negocio está abierto), el interruptor AVISO_DE_ACTUALIZACION_HABILITADO está prendido, el cliente tiene la versión con el aviso (su GET admin-sync/actualizacion-del-sistema contesta 200) y el estado NO es actualizando (los usuarios todavía no dieron el OK), es 409 falta_ok_de_los_usuarios con el aviso, sin encolar nada y sin borrar los logs. Primero hay que pedir el OK con POST pedido-de-ok y esperar a que el estado pase a actualizando. Empresa-api que no contesta bien (404 versión vieja, 401, 500, corte) NO frena: sigue como hoy. Sin force no se consulta nada. Cuando el force pasa porque el estado YA es actualizando (los usuarios dieron el OK), deploy/start RENUEVA el aviso antes de encolar (PUT actualizando con vence_en_minutos=120) para que el vencimiento corto que deja el pedido (30 minutos) no se cumpla con el deploy esperando en la cola; si ese PUT falla el start sigue igual. La respuesta trae aviso_de_actualizacion {habilitado, soportado, estado, renovado}.',
                 'Si se respalda (en el lugar o última rotación al principal), resume_from_step desde una etapa posterior al respaldo exige que el upgrade tenga un respaldo completo EN EL DISCO del cliente; si no, el job falla sin tocar nada y hay que reanudar desde backup_in_place.',
                 'Encola con onConnection("database"): nunca corre el pipeline SSH adentro del request.',
                 '⚠️ BORRA los logs del intento anterior, igual que el botón del panel — SALVO que mandes resume_from_step, que justamente los conserva. Si querés el log de un intento fallido, leelo ANTES de reintentar sin resume_from_step.',
@@ -2195,6 +2415,60 @@ return [
                 ['nombre' => 'confirm_client_name', 'obligatorio' => true, 'validacion' => 'required|string|max:190', 'que_es' => 'El nombre exacto del cliente del upgrade.'],
                 ['nombre' => 'force', 'obligatorio' => false, 'validacion' => 'nullable|boolean', 'que_es' => '🔴 Saltea la comparación contra el umbral destructivo (45 min) y el caso "sin deployment_running_since, o sea sin medición posible". NO saltea el claim atómico.'],
                 ['nombre' => 'force_reason', 'obligatorio' => false, 'validacion' => 'nullable|string|max:500 — obligatorio con force=true, mínimo 10 caracteres', 'que_es' => 'Por qué se vence antes de tiempo. Queda como warning en el log diario.'],
+            ],
+        ],
+        /* ----------------------------------- Aviso "estamos actualizando el sistema" (25/11/2026) */
+
+        'POST api/claude/upgrades/{id}/pedido-de-ok' => [
+            'para_que'     => 'Le pide el OK a los usuarios conectados del cliente antes de actualizarlo con force: a cada computadora le aparece "Necesitamos actualizar el sistema, ¿nos das el OK?" con Aceptar y "Ahora no". El que acepta sigue trabajando y ve cuántas computadoras faltan; cuando aceptan todas, o pasa el plazo (10 minutos por defecto), se les cierra la sesión y el estado pasa a actualizando. Si alguien aprieta "Ahora no", el estado pasa a rechazado y se cancela con DELETE. Manda a empresa-api upgrade_id, la versión destino y el plazo. Es idempotente: si ya hay un pedido o el sistema ya está actualizando, devuelve el estado actual. Responde {ok, soportado, aviso}. NO arranca ningún deployment.',
+            'escribe'      => true,
+            'peligrosidad' => 'media',
+            'frenos'       => [
+                '🔴 Interruptor general AVISO_DE_ACTUALIZACION_HABILITADO (apagado por defecto): apagado contesta 409 aviso_apagado y no le habla a ningún cliente.',
+                'El cliente tiene que tener la versión de empresa con el aviso: si empresa-api contesta 404, 409 version_sin_aviso (soportado=false) y no se pidió nada. Esa primera actualización se hace como siempre, con el negocio cerrado.',
+                'Cualquier otra falla de empresa-api (401, 500, corte de red) es 502 cliente_no_responde con el HTTP que contestó; nunca un 500 del admin.',
+                'No escribe nada en el admin ni toca el sistema del cliente: sólo muestra un aviso y espera la confirmación de sus usuarios. Si no hay nadie conectado, pasa directo a actualizando.',
+                'Sin confirm_client_name a propósito: no arranca ni detiene ningún deployment. Lo que protege es el interruptor, la clave X-Claude-Task-Key y que el upgrade exista.',
+            ],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; acepta id numérico o uuid', 'que_es' => 'El upgrade que se va a desplegar (de él salen el cliente y la versión destino).'],
+                ['nombre' => 'minutos_para_responder', 'obligatorio' => false, 'validacion' => 'nullable|integer|min:1|max:30', 'que_es' => 'Cuántos minutos tienen las computadoras para contestar. Default 10. Pasado el plazo, a las que no contestaron se les cierra la sesión sola y se sigue.'],
+            ],
+        ],
+        'GET api/claude/upgrades/{id}/pedido-de-ok' => [
+            'para_que'     => 'Lee el estado del aviso de actualización del cliente: libre, pidiendo_ok (con total de computadoras, cuántas aceptaron, cuántas faltan, quiénes y cuántos segundos quedan), rechazado (con el nombre de quien apretó "Ahora no") o actualizando (con hasta cuándo vale el bloqueo). Es lo que polea la skill, cada 20 segundos, después de pedir el OK. Responde {ok, soportado, aviso}.',
+            'escribe'      => false,
+            'peligrosidad' => 'lectura',
+            'frenos'       => [],
+        ],
+        'DELETE api/claude/upgrades/{id}/pedido-de-ok' => [
+            'para_que'     => 'Cancela el pedido de OK del cliente y lo deja en libre: la skill lo usa cuando alguien aprieta "Ahora no" (la actualización queda para la noche, sin forzar) o cuando se acaba el tiempo de espera sin resolución. Responde {ok, soportado, aviso} con estado libre.',
+            'escribe'      => true,
+            'peligrosidad' => 'baja',
+            'frenos'       => [
+                '🔴 Interruptor general AVISO_DE_ACTUALIZACION_HABILITADO (apagado por defecto): apagado contesta 409 aviso_apagado.',
+                'Si el pedido ya pasó a bloquear el sistema (estado actualizando), empresa-api contesta 409 ya_actualizando y no se cancela nada: para soltar ESE estado hay que usar POST aviso-de-actualizacion con accion=liberar.',
+                '404 de empresa-api ⇒ 409 version_sin_aviso; otras fallas ⇒ 502 cliente_no_responde.',
+            ],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; acepta id numérico o uuid', 'que_es' => 'El upgrade cuyo pedido de OK se cancela.'],
+            ],
+        ],
+        'POST api/claude/upgrades/{id}/aviso-de-actualizacion' => [
+            'para_que'     => 'Prende o suelta A MANO el aviso "estamos actualizando": con accion=prender el sistema del cliente cierra las sesiones, no deja ingresar y muestra "estamos actualizando" (también bloquea la tienda online) hasta que se libere o venza; con accion=liberar los usuarios vuelven a poder ingresar. El pipeline ya lo prende y lo suelta solo durante el despliegue en el lugar: este endpoint es para la vuelta atrás (liberar ANTES del php artisan up manual) y para destrabar un aviso que quedó prendido. Responde {ok, soportado, aviso}.',
+            'escribe'      => true,
+            'peligrosidad' => 'alta',
+            'frenos'       => [
+                '🔴 Interruptor general AVISO_DE_ACTUALIZACION_HABILITADO (apagado por defecto): apagado contesta 409 aviso_apagado y no le habla a ningún cliente.',
+                '🔴 prender BLOQUEA el ingreso al sistema de un negocio en funcionamiento (y a su tienda online). Por eso vence solo: vence_en_minutos (5..240, 120 por defecto) y pasado ese tiempo sin renovarse empresa-api lo suelta. Usarlo sólo con el release listo y probado.',
+                'accion se valida contra la lista prender|liberar y vence_en_minutos entre 5 y 240: fuera de eso 422 y no sale nada a empresa-api.',
+                '404 de empresa-api ⇒ 409 version_sin_aviso; otras fallas ⇒ 502 cliente_no_responde.',
+                'Sin confirm_client_name a propósito: no arranca ni detiene ningún deployment y es reversible con accion=liberar.',
+            ],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; acepta id numérico o uuid', 'que_es' => 'El upgrade (de él salen el cliente y la versión destino).'],
+                ['nombre' => 'accion', 'obligatorio' => true, 'validacion' => 'required|string|in:prender,liberar', 'que_es' => 'prender manda estado=actualizando a empresa-api; liberar manda estado=libre.'],
+                ['nombre' => 'vence_en_minutos', 'obligatorio' => false, 'validacion' => 'nullable|integer|min:5|max:240', 'que_es' => 'Sólo con accion=prender: cuánto dura el bloqueo sin renovarse. Default 120.'],
             ],
         ],
         'POST api/claude/upgrades/{id}/deploy/configure-system' => [
@@ -2536,6 +2810,7 @@ return [
                 'Una implementación ya completed no avanza: 409.',
                 '🔴 Cerrar la etapa 2 con un user setup EN CURSO es 409 y no se hace nada: avanzar mientras el job espera en la cola o corre pasaría al negocio a una etapa donde ya se le cargan datos mientras su sistema se vacía (migrate:fresh). Uno colgado (más de 45 minutos sin señal) no frena: ahí hay que resolver (conciliar o reintentar), no esperar.',
                 'El cierre de la etapa y la apertura de la siguiente van en una transacción con la fila de la implementación bloqueada, y se vuelve a verificar la etapa adentro: dos POST simultáneos no avanzan dos etapas.',
+                '🔴 Evidencia (misión seguimiento-implementacion-contextual, 1/12/2026): además de los parámetros de abajo acepta `evidencia {tipo, ref, detalle?}` (se guarda en data.evidencia de la etapa que se completa). Con el PLAN ACTIVADO de la implementación (POST .../plan), completar una etapa (sin saltar) sin evidencia es 422 sin_evidencia y la etapa sigue en curso; cerrar la 4 sin el hito migracion_definitiva resuelto, o la 5 sin aceptacion, es 422 hito_pendiente. Sin el plan activo no se exige nada: es el avance de siempre.',
                 'No valida que la etapa esté lista (el panel tampoco), pero AVISA en `avisos`, sin frenar, lo que detecta que falta: formulario sin enviar al cerrar la 1; sistema sin instalar o user setup sin aplicar al cerrar la 2; y que cerrar la 7 (la última) cierra la implementación.',
             ],
             'parametros'   => [
@@ -2544,6 +2819,51 @@ return [
                 ['nombre' => 'saltar', 'obligatorio' => false, 'validacion' => 'nullable|boolean — default false', 'que_es' => 'true = la etapa queda skipped en vez de completed (no aplica). Se avanza igual.'],
                 ['nombre' => 'nota', 'obligatorio' => false, 'validacion' => 'nullable|string|max:500', 'que_es' => 'Se agrega a data.notas[] de la etapa que se cierra, con la fecha y origen "claude".'],
                 ['nombre' => 'dry_run', 'obligatorio' => false, 'validacion' => 'nullable|boolean — 🔴 DEFAULT true', 'que_es' => 'Con false avanza (200). Sin él, simula y no escribe nada.'],
+            ],
+        ],
+        /* El plan por etapas con evidencia (misión seguimiento-implementacion-contextual, 1/12/2026). Van después de
+           'POST api/claude/implementations/{id}/advance'. */
+        'GET api/claude/implementations/{id}/plan' => [
+            'para_que'     => 'El PLAN POR ETAPAS de la implementación: 11 ítems en orden fijo (etapa_1, etapa_2, etapa_3, los hitos prueba, validacion y migracion_definitiva, etapa_4, el hito aceptacion, etapa_5, etapa_6 y etapa_7), cada uno con estado y `declarable_entregado`. Una etapa es `completada` (con evidencia: declarable), `completada_sin_evidencia` (la cerró alguien a mano: NO se puede decir que está entregada), `en_curso`, `pendiente` u `omitida` (la 2 en acompañamiento: nunca entregada). Un hito es pendiente, en_curso, cumplido (con evidencia) o no_aplica (con motivo). Suma `plan_contextual {activo, at, origen}`: si el plan está activado para esa implementación. Suma `campos`: los 20 campos del formulario tradicional con su estado en el flujo desde la prueba (ya_esta, en_la_instancia, progresivo, solo_con_pago o no_se_pide_ahora; ninguno se descarta, no escribe nada) y `plazo`: en una implementación del flujo nuevo desde la prueba con pago, cuándo empiezan los 7 días ({criterio, cargados {ok, fuente, at}|null, validados {ok, ref, at}|null, listo_para_empezar, iniciado_at, motivo}); null en las demás. En el flujo nuevo la etapa 5 sale `omitida` y el hito aceptacion `no_aplica`. 404 si no existe.',
+            'escribe'      => false,
+            'peligrosidad' => 'lectura',
+            'frenos'       => [],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico', 'que_es' => 'La implementación.'],
+            ],
+        ],
+        'POST api/claude/implementations/{id}/plan' => [
+            'para_que'     => 'ACTIVA (o desactiva) el plan contextual de UNA implementación (`data.plan_contextual` de su etapa 1). Con el plan activo: `advance` exige evidencia al completar una etapa (y los hitos migracion_definitiva en la 4 y aceptacion en la 5), y un cliente en prueba gratuita con acompañamiento entra al seguimiento contextual de Martín. Sin el plan, todo funciona como siempre. No manda nada ni toca fechas ni pausas. Responde {dry_run, implementation_id, cambia, plan_contextual}.',
+            'escribe'      => true,
+            'peligrosidad' => 'baja',
+            'frenos'       => [
+                'dry_run por defecto true: sin dry_run=false explícito no escribe nada.',
+                'Lista blanca de parámetros: cualquier otra clave es 422 parametros_de_mas.',
+                'Una implementación completada: 409 implementacion_cerrada. Sin la etapa 1 cargada: 422 sin_etapa.',
+                'Activarla en una implementación de un cliente real es una decisión de Lucas: se pide su OK antes de dry_run=false.',
+            ],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico', 'que_es' => 'La implementación.'],
+                ['nombre' => 'activar', 'obligatorio' => true, 'validacion' => 'required|boolean', 'que_es' => 'true activa el plan, false lo desactiva.'],
+                ['nombre' => 'dry_run', 'obligatorio' => false, 'validacion' => 'nullable|boolean — 🔴 DEFAULT true', 'que_es' => 'Con false escribe. Sin él, simula.'],
+            ],
+        ],
+        'POST api/claude/implementations/{id}/hitos' => [
+            'para_que'     => 'Marca un HITO del plan (prueba, validacion, migracion_definitiva o aceptacion) con su evidencia. `cumplido` exige `evidencia {tipo, ref, detalle?}` con tipo mensaje_entregado (ref = id de un mensaje del equipo a ese cliente que WhatsApp confirmó entregado o leído), captura, medicion, confirmacion_lucas, registro_sistema o confirmacion_del_dueno (ref = id de un mensaje ENTRANTE del dueño; sólo en implementaciones del flujo nuevo desde la prueba: con el hito validacion cumplido y los datos ya cargados, empiezan los 7 días de la prueba); `no_aplica` exige `motivo`. Los de la etapa 4 viven en implementation_stages(4).data.hitos y `aceptacion` en la 5. Responde {dry_run, implementation_id, hito}.',
+            'escribe'      => true,
+            'peligrosidad' => 'baja',
+            'frenos'       => [
+                'dry_run por defecto true: sin dry_run=false explícito no escribe nada (igual valida todo).',
+                'Lista blanca de parámetros: cualquier otra clave es 422 parametros_de_mas. Hito que no existe: 422 hito_desconocido.',
+                '`cumplido` sin evidencia: 422 sin_evidencia. Evidencia mal armada: 422 evidencia_invalida. Mensaje que no figura entregado: 422 evidencia_no_entregada. confirmacion_del_dueno con un mensaje que no es del dueño: 422 evidencia_no_es_del_dueno; en una implementación anterior al flujo nuevo: 422 evidencia_solo_del_flujo_nuevo. `no_aplica` sin motivo: 422 sin_motivo.',
+            ],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico', 'que_es' => 'La implementación.'],
+                ['nombre' => 'hito', 'obligatorio' => true, 'validacion' => 'required|string|max:60', 'que_es' => 'prueba, validacion, migracion_definitiva o aceptacion.'],
+                ['nombre' => 'estado', 'obligatorio' => true, 'validacion' => 'required|string — pendiente, en_curso, cumplido o no_aplica', 'que_es' => 'El estado nuevo del hito.'],
+                ['nombre' => 'evidencia', 'obligatorio' => false, 'validacion' => 'nullable|array {tipo, ref, detalle?}', 'que_es' => 'Obligatoria con cumplido.'],
+                ['nombre' => 'motivo', 'obligatorio' => false, 'validacion' => 'nullable|string|max:500', 'que_es' => 'Obligatorio con no_aplica.'],
+                ['nombre' => 'dry_run', 'obligatorio' => false, 'validacion' => 'nullable|boolean — 🔴 DEFAULT true', 'que_es' => 'Con false escribe. Sin él, simula.'],
             ],
         ],
         'POST api/claude/implementations/{id}/actions' => [
@@ -2656,6 +2976,7 @@ return [
                 '🔴 respuesta_ira_a (ticket | hilo_de_la_implementacion | hilo_de_la_tienda | asistente) es adónde caería lo que conteste el cliente, con la misma decisión que el webhook: ticket con el soporte de Codex prendido y la implementación del sistema en curso en modo manual (o la tienda de la etapa 2 en adelante), o sin implementación en curso. Si no es ticket: 422 motivo respuesta_al_hilo sin mandar nada (la conversación quedaría partida).',
                 '🔴 Idempotente por operation_id (8 a 80 caracteres, letras, números, guión y guión bajo), guardada en implementation_stages.data.whatsapp_ops de la etapa del hito: la misma clave con el mismo contenido (texto, accion, etapa y destinatario normalizado) devuelve 200 con el resultado guardado y repetida=true, sin reenviar ni volver a mirar ventana o reserva; con otro contenido, 409 motivo operation_id_reusado; si la primera sigue mandando (o su proceso se cortó en el medio), 409 motivo envio_en_curso. La búsqueda y la reserva van en una transacción con la implementación bloqueada: dos llamadas simultáneas no mandan dos veces. Un operation_id nuevo por mensaje.',
                 'Un envío que falla (Kapso o Meta) NO tira: 200 con enviado=false, estado=failed y el error; no registra la acción. 🔴 Un failed no se reintenta solo (la misma clave devuelve el failed guardado): reintentar es una decisión, con una operation_id nueva. estado=partial (ventana abierta, texto partido, salieron las primeras partes) SÍ registra la acción: el cliente ya recibió algo; las partes que faltan quedan en el ticket para reintentarlas desde la bandeja. estado=unknown: el envío tiró una excepción y no se sabe si salió; mirá el ticket antes de mandar nada.',
+                '🔴 Martín es el ejecutor ÚNICO del seguimiento (1/12/2026): con accion=seguimiento y dry_run=false, si el cliente tiene un seguimiento de implementación que no terminó, 422 motivo seguimiento_lo_manda_martin y no se manda nada. El simulacro y las demás acciones no cambian; para registrar un contacto propio se usa POST .../actions.',
                 'Corre síncrono adentro del request (como el botón de la bandeja): con texto partido son hasta unos segundos por parte.',
             ],
             'parametros'   => [
@@ -2673,7 +2994,7 @@ return [
            Reglas en App\Services\ImplementationFollowups\ImplementationFollowupService; los frenos del monitor salen con
            {error, motivo, message} (error y motivo = el código). */
         'GET api/claude/prueba/resumen' => [
-            'para_que'     => 'La foto de las PRUEBAS GRATUITAS para el informe diario (misión prueba-e2e-campana-imperio, 11/11/2026). Un renglón por negocio: las pruebas en curso (clients.estado = prueba), las vencidas hace hasta vencidas_dias días y las que recibieron la encuesta en ese lapso (así entra quien contrató). Responde {generado_at, vencidas_dias, hitos_fuente: admin|instancia, novedades_alcance: ensayo|todos (el setting prueba_novedades_alcance: a quién le llegan la encuesta, el aviso de que termina, los correos por paso, la bienvenida v2 y los pasos nuevos), hitos_catalogo: {tipo: rótulo, en el orden de los pasos}, totales: {en_curso, vencidas, contrataron, encuestas_respondidas}, pruebas: [{client_id, nombre, estado, es_ensayo, recibe_novedades, lead_id, contacto, tiene_correo, dias, dia_actual, dias_restantes, inicio_at, vence_at, vencida, instancia: {nombre, estado, alias_slug, dormida_at}|null, hitos: {tipo: fecha ISO|null}, hitos_hechos, hitos_total, hitos_sin_soporte: [tipos que su sistema todavía no informa], proximo_hito (el próximo paso que se le pide, según su alcance y su versión), hoy: {paso: hito|null (el que sale hoy por WhatsApp), paso_en_el_correo: hito|null (el día del aviso de que termina, el paso que va debajo del aviso en el correo; no cuenta como enviado), motivo_sin_paso: texto|null, aviso_dia_5: bool, vence_hoy: bool (vence dentro de 24 h; igual sale paso salvo que falten menos de 3 h), encuesta_pendiente: bool, plantilla: nombre|null, video_codigo: 04..09|null} (qué le sale HOY, con las mismas reglas que el empujón de las 10:00 y sin mandar nada), envios: [{canal: whatsapp|correo|sistema, plantilla, hito, estado: enviado|en_cola|fallido|enviando, detalle, enviado_at, created_at}] (los últimos 40, el más nuevo primero), ultimo_mensaje: {id, ticket_id, canal: whatsapp|sistema, de: negocio|equipo, kind, texto (hasta 300 caracteres), created_at}|null, encuesta: {id, motivo: vencida|contrato, enviada_at, respondida_at, estrellas, atencion_buena, implementacion_practica, soporte_sirvio, probo_gestion, probo_tienda, probo_agentes, comentario, contrato_al_responder}|null}]}. dia_actual, dias_restantes, vencida y proximo_hito son null para quien ya contrató. En `envios`, plantilla dice qué fue: cc_prueba_bienvenida*, cc_prueba_paso_<hito>, cc_prueba_dia_5, cc_prueba_fin_encuesta (encuesta al que no contrató), cc_prueba_encuesta_contrato (al que contrató), video_04, aviso_tomas (al closer), correo_paso_<hito>, correo_dia_5, correo_fin_encuesta. Nunca devuelve el token de la encuesta (los enlaces /prueba/encuesta/… de un mensaje o de un detalle salen tapados) ni teléfonos ni correos.',
+            'para_que'     => 'La foto de las PRUEBAS GRATUITAS para el informe diario (misión prueba-e2e-campana-imperio, 11/11/2026). Un renglón por negocio: las pruebas en curso (clients.estado = prueba), las vencidas hace hasta vencidas_dias días y las que recibieron la encuesta en ese lapso (así entra quien contrató). Responde {generado_at, vencidas_dias, hitos_fuente: admin|instancia, novedades_alcance: ensayo|todos (el setting prueba_novedades_alcance: a quién le llegan la encuesta, el aviso de que termina, los correos por paso, la bienvenida v2 y los pasos nuevos), hitos_catalogo: {tipo: rótulo, en el orden de los pasos}, totales: {en_curso, vencidas, contrataron, encuestas_respondidas}, pruebas: [{client_id, nombre, estado, es_ensayo, recibe_novedades, lead_id, contacto, tiene_correo, dias, dia_actual, dias_restantes, inicio_at, vence_at, vencida, instancia: {nombre, estado, alias_slug, dormida_at}|null, hitos: {tipo: fecha ISO|null}, hitos_hechos, hitos_total, hitos_sin_soporte: [tipos que su sistema todavía no informa], proximo_hito (el próximo paso que se le pide, según su alcance y su versión), hoy: {paso: hito|null (el que sale hoy por WhatsApp), paso_en_el_correo: hito|null (el día del aviso de que termina, el paso que va debajo del aviso en el correo; no cuenta como enviado), motivo_sin_paso: texto|null, aviso_dia_5: bool, vence_hoy: bool (vence dentro de 24 h; igual sale paso salvo que falten menos de 3 h), encuesta_pendiente: bool, plantilla: nombre|null, video_codigo: 04..09|null} (qué le sale HOY, con las mismas reglas que el empujón de las 10:00 y sin mandar nada), envios: [{canal: whatsapp|correo|sistema, plantilla, hito, estado: enviado|en_cola|fallido|enviando, detalle, enviado_at, created_at}] (los últimos 40, el más nuevo primero), ultimo_mensaje: {id, ticket_id, canal: whatsapp|sistema, de: negocio|equipo, kind, texto (hasta 300 caracteres), created_at}|null, omisiones: [{dia, motivo: acuerdo_vigente|seguimiento_contextual|contacto_reciente|contacto_humano_reciente|acompanamiento_activo|tope_de_repeticion|hito_superado, submotivo (juan_llama_primero, escribe_lucas, pausa, compromiso_abierto), paso, detalle}] (por qué NO salió el empujón: las últimas 10, la más nueva primero; un acuerdo viejo que sigue trabando a un negocio se ve acá), encuesta: {id, motivo: vencida|contrato, enviada_at, respondida_at, estrellas, atencion_buena, implementacion_practica, soporte_sirvio, probo_gestion, probo_tienda, probo_agentes, comentario, contrato_al_responder}|null}]}. dia_actual, dias_restantes, vencida y proximo_hito son null para quien ya contrató. En `envios`, plantilla dice qué fue: cc_prueba_bienvenida*, cc_prueba_paso_<hito>, cc_prueba_dia_5, cc_prueba_fin_encuesta (encuesta al que no contrató), cc_prueba_encuesta_contrato (al que contrató), video_04, aviso_tomas (al closer), correo_paso_<hito>, correo_dia_5, correo_fin_encuesta. Nunca devuelve el token de la encuesta (los enlaces /prueba/encuesta/… de un mensaje o de un detalle salen tapados) ni teléfonos ni correos.',
             'escribe'      => false,
             'peligrosidad' => 'lectura',
             'frenos'       => [],
@@ -2681,6 +3002,55 @@ return [
                 ['nombre' => 'vencidas_dias', 'obligatorio' => false, 'validacion' => 'sometimes|integer|min:0|max:60 (default 7)', 'que_es' => 'Hasta cuántos días atrás se incluyen las pruebas vencidas y las encuestas.'],
                 ['nombre' => 'consultar_instancia', 'obligatorio' => false, 'validacion' => 'sometimes|boolean (default false)', 'que_es' => 'Con 1, los hitos de cada prueba en curso o vencida se leen EN VIVO de su sistema (un pedido por negocio: más lento). Sin él salen de los eventos que cada sistema ya reportó al admin.'],
                 ['nombre' => 'client_id', 'obligatorio' => false, 'validacion' => 'sometimes|integer|min:1', 'que_es' => 'Solo ese cliente (si entra en el lapso).'],
+            ],
+        ],
+        /* La fecha de fin de la prueba gratuita (misión simulacion-embudo-perfiles, U10, 29/11/2026). Delegan en los métodos del panel. */
+        'GET api/claude/clients/{id}/prueba' => [
+            'para_que'     => 'Cómo está la prueba gratuita de un CLIENTE (el mismo JSON que el panel, GET client/{id}/prueba): {en_prueba, estado (prueba|prueba_vencida|prueba_borrada), client_id, lead_id, trial_days, trial_ends_at (ISO), dias_restantes, inicio_at (el alta), url, instancia, max_dias}. Un cliente que no está en prueba devuelve {en_prueba: false, estado, instancia: null}. 404 si el cliente no existe.',
+            'escribe'      => false,
+            'peligrosidad' => 'lectura',
+            'frenos'       => [],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico', 'que_es' => 'El cliente (clients.id).'],
+            ],
+        ],
+        'PUT api/claude/clients/{id}/prueba' => [
+            'para_que'     => 'Cambia cuándo termina la prueba gratuita de un CLIENTE, con los MISMOS efectos que el panel (PUT client/{id}/prueba): escribe trial_days y trial_ends_at (el alta más esos días), reactiva una prueba vencida si la fecha nueva es futura (estado vuelve a prueba), despierta la instancia dormida y le avisa al ERP del cliente por C3 (POST prueba/vencimiento: el aviso de «prueba vencida» sale de esa fecha). Responde el JSON de la prueba más c3 {estado, ...} con el resultado del aviso al ERP. Mandá trial_days (días desde el alta) o vence_el (el día en que termina, AAAA-MM-DD hora de Argentina): el servidor lo convierte en días desde el DÍA del alta.',
+            'escribe'      => true,
+            'peligrosidad' => 'media',
+            'frenos'       => [
+                'Sólo clientes en prueba (prueba, prueba_vencida o prueba_borrada): 422 si el cliente no lo está. 404 si no existe. Sin la clave, 401.',
+                'trial_days de 1 a 365 (422 fuera de rango). vence_el con formato AAAA-MM-DD y que caiga entre 1 y 365 días después del alta (422 si es anterior o más lejana). Las dos claves a la vez: 422.',
+                'Con fecha futura la prueba vencida vuelve a prueba y la instancia se despierta; con fecha pasada una prueba en curso se vence. El aviso al ERP puede fallar sin deshacer el cambio: mirá c3.estado.',
+            ],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico', 'que_es' => 'El cliente (clients.id).'],
+                ['nombre' => 'trial_days', 'obligatorio' => false, 'validacion' => 'integer 1..365 (no con vence_el)', 'que_es' => 'Días de prueba contados desde el alta del cliente.'],
+                ['nombre' => 'vence_el', 'obligatorio' => false, 'validacion' => 'fecha AAAA-MM-DD (no con trial_days)', 'que_es' => 'El día en que termina la prueba (hora de Argentina). trial_days = días desde el día del alta hasta esa fecha.'],
+            ],
+        ],
+        'GET api/claude/leads/{id}/prueba' => [
+            'para_que'     => 'Cómo está la prueba gratuita del cliente de un LEAD (el mismo JSON que el panel, GET lead/{id}/prueba). Un lead sin cliente en prueba devuelve {en_prueba: false, estado: null, instancia: null}. 404 si el lead no existe.',
+            'escribe'      => false,
+            'peligrosidad' => 'lectura',
+            'frenos'       => [],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico', 'que_es' => 'El lead (leads.id).'],
+            ],
+        ],
+        'PUT api/claude/leads/{id}/prueba' => [
+            'para_que'     => 'Cambia cuándo termina la prueba gratuita del cliente de un LEAD, igual que PUT api/claude/clients/{id}/prueba (mismos efectos que el panel PUT lead/{id}/prueba: trial_days/trial_ends_at, reactivación de la vencida, despertar de la instancia y aviso al ERP por C3, con su resultado en c3). Mandá trial_days (1..365 días desde el alta) o vence_el (AAAA-MM-DD).',
+            'escribe'      => true,
+            'peligrosidad' => 'media',
+            'frenos'       => [
+                'El lead tiene que tener un cliente en prueba: sin cliente 422 («El lead no tiene un cliente en prueba»). 404 si el lead no existe. Sin la clave, 401.',
+                'trial_days de 1 a 365 (422 fuera de rango, p. ej. 0). vence_el con formato AAAA-MM-DD, entre 1 y 365 días después del alta. Las dos claves a la vez: 422.',
+                'Con fecha futura la prueba vencida vuelve a prueba y la instancia se despierta. El aviso al ERP puede fallar sin deshacer el cambio: mirá c3.estado.',
+            ],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico', 'que_es' => 'El lead (leads.id).'],
+                ['nombre' => 'trial_days', 'obligatorio' => false, 'validacion' => 'integer 1..365 (no con vence_el)', 'que_es' => 'Días de prueba contados desde el alta del cliente.'],
+                ['nombre' => 'vence_el', 'obligatorio' => false, 'validacion' => 'fecha AAAA-MM-DD (no con trial_days)', 'que_es' => 'El día en que termina la prueba (hora de Argentina).'],
             ],
         ],
         'GET api/claude/support-codex/implementation-followups/pending' => [
@@ -2796,6 +3166,26 @@ return [
                 ['nombre' => 'client_id', 'obligatorio' => true, 'validacion' => 'required|integer|min:1', 'que_es' => 'El cliente.'],
             ],
         ],
+        /* Las alertas del seguimiento que verifica el Coordinador (misión seguimiento-implementacion-contextual, 1/12/2026). */
+        'GET api/claude/implementation-followups/alertas' => [
+            'para_que'     => 'Las ALERTAS del seguimiento de implementaciones sin verificar, de la más vieja a la más nueva: cada aviso a Lucas (frenado, fallido, pedido de Martín, envío incierto y los nuevos entrega_fallida —WhatsApp informó que el seguimiento NO le llegó al cliente— y entrega_revisar —24 horas sin estado de entrega—) que el Coordinador todavía no verificó. Respuesta {alertas: [{evento_id, client_id, client_name, seguimiento_id, kind, motivo, texto, at, aviso}]}. El Coordinador es el dueño del seguimiento y de verificarlas.',
+            'escribe'      => false,
+            'peligrosidad' => 'lectura',
+            'frenos'       => [],
+        ],
+        'POST api/claude/implementation-followups/alertas/{evento}/verificar' => [
+            'para_que'     => 'El Coordinador deja asentado que miró una alerta del seguimiento: guarda data.verificacion {at, por: "coordinador", nota} en el evento y la saca de la lista. Idempotente: verificar una que ya estaba verificada devuelve 200 con la verificación anterior y no cambia nada. Responde {evento_id, verificacion, ya_estaba}. No manda nada al cliente ni toca el seguimiento.',
+            'escribe'      => true,
+            'peligrosidad' => 'baja',
+            'frenos'       => [
+                'Un evento que no existe o que nunca avisó a Lucas: 404 sin_alerta.',
+                'La nota es obligatoria (qué se miró y qué se decidió).',
+            ],
+            'parametros'   => [
+                ['nombre' => '{evento} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico', 'que_es' => 'El evento de la alerta (evento_id de GET .../alertas).'],
+                ['nombre' => 'nota', 'obligatorio' => true, 'validacion' => 'required|string|min:1|max:500', 'que_es' => 'Qué se miró y qué se decidió.'],
+            ],
+        ],
         'PATCH api/claude/implementation-followups/{id}' => [
             'para_que'     => 'Cambios de Lucas sobre un seguimiento de implementación (estado, intervalo, tope sin respuesta, pausa, hitos que no aplican), con evento source lucas. Reactivarlo (status activo desde frenado o pausado) pone sin respuesta en 0. Responde {seguimiento}.',
             'escribe'      => true,
@@ -2872,7 +3262,7 @@ return [
             ],
         ],
         'POST api/claude/agent-implementations/{id}/stages/{n}' => [
-            'para_que'     => 'Registra una etapa (1 a 8): su estado, lo que se suma a su data (se MEZCLA: las claves nuevas pisan las del mismo nombre, el resto queda) y una nota opcional (evento nota). Si el estado cambió deja un evento avance. Recalcula current_stage = la primera etapa que no está completed ni skipped (8 si todas). in_progress pone started_at; completed/skipped ponen completed_at; pending limpia las dos. 200 {model}.',
+            'para_que'     => 'Registra una etapa (1 a 8): su estado, lo que se suma a su data (se MEZCLA: las claves nuevas pisan las del mismo nombre, el resto queda) y una nota opcional (evento nota). Si el estado cambió deja un evento avance. Recalcula current_stage = la etapa MÁS ALTA iniciada (en curso o completa), sin contar la 7 (Pago y verificación, que se adelanta); si ya está completa, la primera abierta por encima (8 si todas); si nada está iniciado, la primera que no está completed ni skipped. Una Preparación sin cerrar no frena la actual. in_progress pone started_at; completed/skipped ponen completed_at; pending limpia las dos. 200 {model}.',
             'escribe'      => true,
             'peligrosidad' => 'baja',
             'frenos'       => [
@@ -2886,7 +3276,7 @@ return [
                 ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico', 'que_es' => 'La implementación.'],
                 ['nombre' => '{n} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; 1 a 8', 'que_es' => 'La etapa.'],
                 ['nombre' => 'status', 'obligatorio' => true, 'validacion' => 'required|string|in:pending,in_progress,completed,skipped', 'que_es' => 'El estado de la etapa.'],
-                ['nombre' => 'data', 'obligatorio' => false, 'validacion' => 'nullable|array (objeto JSON)', 'que_es' => 'Preparación flujo2 exige true booleano en version_ok, extension_ok, numero_personal_solicitado, numero_personal_cargado, asistente_whatsapp_activo, agente_personal_probado, app_link_enviado, acceso_sistema_verificado, onboarding_completado y pdf_agentes_enviado; además pdf_agentes_url HTTPS terminada en .pdf. El PDF se registra después de WhatsApp y onboarding. Otras claves sugeridas en AgentImplementation::STAGES.'],
+                ['nombre' => 'data', 'obligatorio' => false, 'validacion' => 'nullable|array (objeto JSON)', 'que_es' => 'Preparación flujo2 exige true booleano en version_ok, extension_ok, numero_personal_solicitado, numero_personal_cargado, asistente_whatsapp_activo, agente_personal_probado, app_link_enviado, acceso_sistema_verificado, onboarding_completado y pdf_agentes_enviado; además pdf_agentes_url HTTPS terminada en .pdf. El PDF se registra después de WhatsApp y onboarding. onboarding_completado lo marca solo el admin (agentes:sincronizar-onboarding, cada 30 minutos) cuando la empresa del cliente informa que el dueño ya contó su negocio, en «Conozcámonos» o con los 13 temas esenciales por WhatsApp (versión con el onboarding conversacional); registrarlo a mano sigue valiendo. Convención de «quién frena» (la lee el despacho de OpenClaw; no cambia el contrato): data.frena = nosotros|cliente|tercero|lucas y data.frena_nota (texto de hasta 300 caracteres) en la etapa actual; para cargarlos sin crear evento mandá el mismo status que ya tiene la etapa y sin nota. Otras claves sugeridas en AgentImplementation::STAGES.'],
                 ['nombre' => 'nota', 'obligatorio' => false, 'validacion' => 'nullable|string|max:1000', 'que_es' => 'Una nota que queda como evento de la etapa.'],
             ],
         ],
@@ -2953,19 +3343,137 @@ return [
         /* «El local» (misión el-local, 3/11/2026, contrato A del plan). Lo llama el reporter local
            (herramientas/el-local/reporter.py) cada minuto; ver ClaudeLocalOficinaController y OficinaIngestService. */
         'POST api/claude/local/oficina' => [
-            'para_que'     => 'El reporter local de la PC de Lucas informa cómo está cada slot del pool para dibujar las oficinas de «El local» (/local del admin): upsert por `slot` en local_oficina_slots (y BORRA los slots que no vinieron en el reporte, salvo que `slots` llegue vacío: la tabla es un espejo del pool) y pulso del reporter en admin_settings (clave local_reporter_pulso = {last_seen_at, version, host, slots_total, sesiones}). Sin pulso por más de 5 minutos la escena muestra oficina.reporter.ok = false. Responde 200 {ok: true, recibido_at, slots}.',
+            'para_que'     => 'El reporter local de la PC de Lucas informa cómo está su trabajo para dibujar las oficinas de «El local» (/local del admin). Dos contratos conviven: v1 (reporter de Windows, sin `contrato`): upsert por `slot` en local_oficina_slots (y BORRA los slots que no vinieron, salvo que `slots` llegue vacío) y pulso en admin_settings (local_reporter_pulso). v2 (reporter de Linux, `contrato: 2`, desde el 25/11/2026): en lugar del pool de slots manda las MISIONES en curso de todos los orígenes (Claude Code, OpenClaw, Codex, soporte, Dots) con etapa, fase, worktrees, agentes y su historial de fases, el Workboard y las tareas programadas de OpenClaw, y la cola de misiones por recursos; se guarda en admin_settings (local_pc_misiones, local_pc_workboard, local_pc_openclaw, local_pc_cola; cada JSON recortado a 60 000 bytes: se descartan primero las terminadas/hechas y después las más viejas, con `recortado: true`), el historial de fases en la tabla local_mission_phases (una fila por misión, fase y vuelta; una fase `inferida` conserva el primer `desde` que se vio) y BORRA TODAS las filas de local_oficina_slots (el pool ya no existe). Sin pulso por más de 5 minutos la escena muestra oficina.reporter.ok = false. Responde 200 {ok, recibido_at, slots, misiones, contrato} (un v1 recibe misiones 0 y contrato 1).',
             'escribe'      => true,
             'peligrosidad' => 'baja',
             'frenos'       => [
                 'Solo escribe filas del admin (local_oficina_slots y una clave de admin_settings). No toca el sistema de ningún cliente ni le manda nada a nadie.',
                 'Se valida TODO antes de escribir (422 con `errors` por campo y `errores`, como el resto del bloque): un estado, una fase, un rol, un runtime o un estado de agente fuera de los enums, un slot repetido o más de 60 slots / 20 agentes por slot no guardan nada.',
                 'Privacidad: solo forma del trabajo (slot, proyecto, estado, rama, slug de misión, fase, roles y horarios). No hay campo para textos de planes, nombres de chats ni datos de tickets; las claves desconocidas se ignoran.',
-                'Idempotente: reenviar el mismo reporte deja las mismas filas (upsert por slot). Un slot que deja de venir se borra; un reporte con `slots` vacío no borra nada (solo actualiza el pulso).',
+                'Idempotente: reenviar el mismo reporte deja las mismas filas (upsert por slot). Un slot que deja de venir se borra; un reporte v1 con `slots` vacío no borra nada (solo actualiza el pulso).',
+                'Contrato v2: sólo forma del trabajo (misiones, fases, worktrees, roles, tarjetas y tareas con título recortado); nunca textos de pedidos, notas, comentarios ni mensajes. Un reporte v2 SÍ borra todas las filas de local_oficina_slots y es compatible hacia atrás: un v1 posterior vuelve la escena al modo slots.',
             ],
             'parametros'   => [
                 ['nombre' => 'slots', 'obligatorio' => true, 'validacion' => 'present|array|max:60; cada uno: slot (required|integer|min:1|max:999|distinct), estado (required|in:libre,trabajando,colgado,huerfano), y opcionales proyecto (string ≤ 20), rama (≤ 120), mision (≤ 120), fase (in:tomado,plan,construccion,revision,tests,merge,informe,novedad,cierre), claim_iniciado_at y ultima_actividad_at (date, ISO con zona), sucios (integer 0..65535), agentes (array ≤ 20; en cada agente rol, runtime y estado son OBLIGATORIOS: rol required|in:orquestador,planificador,constructor,revisor,verificador,redactor,otro; runtime required|in:claude,codex; estado required|in:busy,activo,idle; y opcionales desde_at (date) y nombre (≤ 120))', 'que_es' => 'Los slots del pool (los 35 siempre: los libres con estado libre y el resto en null/[]).'],
                 ['nombre' => 'reporter', 'obligatorio' => false, 'validacion' => 'nullable|array: version (≤ 40), host (≤ 120), enviado_at (date), slots_total (integer 0..60)', 'que_es' => 'Quién reporta. slots_total va al pulso (si falta, la cantidad de slots recibidos).'],
                 ['nombre' => 'sesiones', 'obligatorio' => false, 'validacion' => 'nullable|array: claude_busy, claude_idle, codex_activos (nullable|integer|min:0|max:10000)', 'que_es' => 'Conteo de sesiones de Claude y Codex en la PC, para el pulso.'],
+                ['nombre' => 'contrato', 'obligatorio' => false, 'validacion' => 'nullable|integer|in:1,2 (ausente = 1)', 'que_es' => 'Versión del contrato. Con 2 el reporte es del reporter de Linux: `slots` va como lista vacía y se usan misiones, openclaw y cola. `reporter.plataforma` (≤ 20) va al pulso.'],
+                ['nombre' => 'misiones', 'obligatorio' => false, 'validacion' => 'nullable|array|max:60; cada una con id (required|string|max:80|distinct), origen (required|in:openclaw,claude-code,soporte,codex,dots,desconocido), estado (required|in:trabajando,esperando_lucas,trabada,terminada), y opcionales titulo (≤ 160, se guarda a 120), etapa (in:plan,construccion,revision,tests,merge,cierre), fase (regex ^[a-z0-9-]{1,40}$), fase_inferida, slug, tarjeta_id, ticket (integer ≥ 1), repos (≤ 8), worktrees (≤ 8: repo, carpeta obligatorios; rama, sucios, ultima_actividad_at), agentes (≤ 20: rol in:coordinador,arquitecto,programador,revisor,operador,explorador,otro, runtime in:claude,codex,openclaw y estado in:activo,idle obligatorios), desde_at, ultima_actividad_at, fase_desde (date) y fase_historial (≤ 20: fase y desde obligatorios; etapa, hasta, segundos, inferida)', 'que_es' => 'Las misiones en curso de la PC. Lo que no está en el contrato (pedido, resumen, conversación…) no se guarda.'],
+                ['nombre' => 'misiones_omitidas', 'obligatorio' => false, 'validacion' => 'nullable|integer|min:0|max:100000', 'que_es' => 'Cuántas misiones quedaron fuera del reporte por el tope del reporter.'],
+                ['nombre' => 'openclaw', 'obligatorio' => false, 'validacion' => 'nullable|array: gateway (estado in:ok,degradado,caido,desconocido, version, verificado_at), workboard (ok, total, conteo por estado, tarjetas ≤ 200: id, titulo, estado in:triage,backlog,todo,scheduled,ready,running,review,blocked,done obligatorios; prioridad, etiquetas, agente, actualizada_at, vence_at, mision_id) y tareas (ok, items ≤ 60: id, nombre, habilitada, tipo in:modelo,comando,otro obligatorios; agente, condicion, frecuencia, expresion, ultimo_resultado in:ok,error,omitida,otro, fechas y errores_seguidos)', 'que_es' => 'El gateway de OpenClaw, su Workboard y sus tareas programadas. Sin `openclaw` el bloque guardado se borra y la escena lo muestra en null.'],
+                ['nombre' => 'cola', 'obligatorio' => false, 'validacion' => 'nullable|array: ok, fallidas, en_espera (≤ 50: slug obligatorio; titulo, prioridad in:urgent,high,normal,low, origen, encolada_at, espera_min, motivos in:memoria,swap,cpu,cupo,pesados, intentos), ultimo_chequeo (at obligatorio; RAM, swap, carga, núcleos y umbrales numéricos ≥ 0, lanzadas ≤ 20) y chequeos (≤ 20, cada uno con at obligatorio)', 'que_es' => 'La cola de misiones esperando recursos (sólo lectura de lo que ya escribe cola_misiones.py). No son mesas ni cuentan como misiones en curso. Sin `cola` el bloque guardado se borra.'],
+            ],
+        ],
+        /* Seguimiento de misiones en el Admin (misión dotin-misiones-admin, 26/11/2026). La Gamer publica estado, eventos y
+           preguntas y consume las respuestas que Lucas (Admin) o Dotin (MCP decisiones) registraron; ver ClaudeMissionsController. */
+        'PUT api/claude/missions/{slug}' => [
+            'para_que'     => 'La Gamer publica el estado COMPLETO de una misión (upsert por `seq`): estado (en_cola, activa, pausada_tecnica, esperando_decision, terminada, detenida), fase, último avance, qué falta, motivo, ejecución, actividad real y pregunta abierta. Un `seq` menor o igual al guardado no se aplica (200 aplicado=false, motivo seq_viejo). `fase_desde` sólo cambia si cambia la fase y `estado_desde` sólo si cambia el estado. `terminada` exige evidencia (merges repo@rama=sha o archivos con sha256), si no es 422 terminada_sin_evidencia. La frescura se mide con la hora del Admin (`reportado_at`). Con `pregunta_abierta` distinta (o null) cierra las otras preguntas abiertas y rechaza sus respuestas pendientes.',
+            'escribe'      => true,
+            'peligrosidad' => 'baja',
+            'frenos'       => [
+                'Sólo escribe filas del admin (mission_*). No toca el sistema de ningún cliente ni manda mensajes.',
+                'Idempotente por `seq`: reenviar lo mismo no cambia nada.',
+                'Se valida todo antes de escribir (422 con `errors`); los textos largos se recortan.',
+                'Sin ninguna ruta que registre respuestas: esta clave sólo publica.',
+            ],
+            'parametros'   => [
+                ['nombre' => 'seq', 'obligatorio' => true, 'validacion' => 'required|integer|min:1', 'que_es' => 'Orden de la publicación.'],
+                ['nombre' => 'host', 'obligatorio' => true, 'validacion' => 'required|string|max:60', 'que_es' => 'PC que reporta.'],
+                ['nombre' => 'estado', 'obligatorio' => true, 'validacion' => 'required|in:en_cola,activa,pausada_tecnica,esperando_decision,terminada,detenida', 'que_es' => 'Estado del seguimiento.'],
+                ['nombre' => 'evidencia', 'obligatorio' => false, 'validacion' => 'nullable|array: merges (≥1, ^[a-z-]+@[a-z0-9._/-]+=[0-9a-f]{7,40}$) o archivos (≥1: ruta ≤ 200, sha256 64 hex)', 'que_es' => 'Obligatoria si estado=terminada.'],
+                ['nombre' => 'pregunta_abierta', 'obligatorio' => false, 'validacion' => 'nullable|array: question_uid, revision', 'que_es' => 'La pregunta que sigue abierta (null = ninguna).'],
+                ['nombre' => 'titulo, origen, pedido_id, hilo, repos, fase, fase_desde, estado_desde, ultimo_avance, pendiente, motivo, proximo_paso, ejecucion_n, intentos_tecnicos, arranque_confirmado_at, ultima_actividad_real_at', 'obligatorio' => false, 'validacion' => 'nullable; formatos en ClaudeMissionsController / plan §2.2.2', 'que_es' => 'El resto del estado.'],
+            ],
+        ],
+        'POST api/claude/missions/{slug}/events' => [
+            'para_que'     => 'Un hito del historial de la misión (arranque_confirmado, corte_tecnico, reanudacion, pregunta, respuesta_aplicada, detenida, terminada, fase). Idempotente por `event_uid`: repetido da 200 duplicado=true. Misión inexistente: 404 mision_inexistente.',
+            'escribe'      => true,
+            'peligrosidad' => 'baja',
+            'frenos'       => [
+                'Sólo escribe filas del admin (mission_*). No toca el sistema de ningún cliente ni manda mensajes.',
+                'Idempotente por event_uid.',
+            ],
+            'parametros'   => [
+                ['nombre' => 'event_uid', 'obligatorio' => true, 'validacion' => 'required|regex ^[A-Za-z0-9-]{8,64}$', 'que_es' => 'Clave de idempotencia.'],
+                ['nombre' => 'tipo', 'obligatorio' => true, 'validacion' => 'required|in:arranque_confirmado,corte_tecnico,reanudacion,pregunta,respuesta_aplicada,detenida,terminada,fase', 'que_es' => 'Tipo de hito.'],
+                ['nombre' => 'ocurrido_at', 'obligatorio' => true, 'validacion' => 'required|date', 'que_es' => 'Cuándo pasó.'],
+                ['nombre' => 'estado, fase, texto', 'obligatorio' => false, 'validacion' => 'nullable (texto se recorta a 300)', 'que_es' => 'Detalle.'],
+            ],
+        ],
+        'POST api/claude/missions/{slug}/questions' => [
+            'para_que'     => 'La Gamer publica una pregunta de decisión para Lucas (2 a 6 opciones con su impacto, una recomendada, tipo ordinaria o sensible) o una revisión nueva de la misma. Uid nuevo: 201 y reemplaza a la abierta; misma revisión: 200 duplicada; revisión mayor: actualiza y rechaza la respuesta de la revisión vieja; revisión menor 409 revision_vieja; uid ya resuelto 409 pregunta_cerrada; de otra misión 409 pregunta_ajena.',
+            'escribe'      => true,
+            'peligrosidad' => 'baja',
+            'frenos'       => [
+                'Sólo escribe filas del admin (mission_*). No toca el sistema de ningún cliente ni manda mensajes.',
+                'Idempotente por question_uid y revisión.',
+                'Una pregunta sensible nunca se responde por el Admin ni por MCP.',
+            ],
+            'parametros'   => [
+                ['nombre' => 'question_uid', 'obligatorio' => true, 'validacion' => 'required|uuid', 'que_es' => 'Identificador de la pregunta.'],
+                ['nombre' => 'revision', 'obligatorio' => true, 'validacion' => 'required|integer|min:1', 'que_es' => 'Revisión.'],
+                ['nombre' => 'tipo', 'obligatorio' => true, 'validacion' => 'required|in:ordinaria,sensible', 'que_es' => 'Sensible = OK personal de Lucas.'],
+                ['nombre' => 'pregunta', 'obligatorio' => true, 'validacion' => 'required|string|max:500', 'que_es' => 'Texto.'],
+                ['nombre' => 'opciones', 'obligatorio' => true, 'validacion' => 'required|array|min:2|max:6: clave (^[A-Za-z0-9_-]{1,20}$, distinta), texto ≤ 200, impacto ≤ 300', 'que_es' => 'Opciones.'],
+                ['nombre' => 'recomendada', 'obligatorio' => false, 'validacion' => 'nullable|una de las claves', 'que_es' => 'Opción recomendada.'],
+            ],
+        ],
+        'GET api/claude/missions/answers/pending' => [
+            'para_que'     => 'Las respuestas registradas por Lucas o Dotin que la Gamer todavía tiene que tomar (estado registrada o reclamada), por id ascendente, SIN `opcion` ni `texto`: el aviso no es la respuesta. Con `host` sólo las misiones de esa PC.',
+            'escribe'      => false,
+            'peligrosidad' => 'lectura',
+            'frenos'       => [
+            ],
+            'parametros'   => [
+                ['nombre' => 'host', 'obligatorio' => false, 'validacion' => 'nullable|string', 'que_es' => 'Sólo las misiones de esa PC.'],
+                ['nombre' => 'limit', 'obligatorio' => false, 'validacion' => 'nullable|integer (por defecto 20, tope 100)', 'que_es' => 'Cantidad máxima.'],
+            ],
+        ],
+        'POST api/claude/missions/answers/{id}/claim' => [
+            'para_que'     => 'La Gamer reclama una respuesta con su claim_token: registrada pasa a reclamada. Mismo token otra vez: 200; otro token: 409 reclamada_por_otro; aplicada 409 ya_aplicada; rechazada 409 rechazada. No devuelve el contenido.',
+            'escribe'      => true,
+            'peligrosidad' => 'baja',
+            'frenos'       => [
+                'Sólo escribe filas del admin (mission_*). No toca el sistema de ningún cliente ni manda mensajes.',
+                'Idempotente por claim_token.',
+            ],
+            'parametros'   => [
+                ['nombre' => 'claim_token', 'obligatorio' => true, 'validacion' => 'required|uuid', 'que_es' => 'Token que la Gamer genera y guarda ANTES de reclamar; identifica a quien la reclamó.'],
+            ],
+        ],
+        'GET api/claude/missions/{slug}/questions/{uid}/answer' => [
+            'para_que'     => 'La pregunta y su respuesta vigente (registrada, reclamada o aplicada) CON opción y texto, para que la misión la lea. Pregunta de otra misión: 409 pregunta_ajena; sin respuesta: 404 sin_respuesta.',
+            'escribe'      => false,
+            'peligrosidad' => 'lectura',
+            'frenos'       => [
+            ],
+            'parametros'   => [
+            ],
+        ],
+        'POST api/claude/missions/answers/{id}/applied' => [
+            'para_que'     => 'La Gamer confirma que aplicó la respuesta: reclamada pasa a aplicada y la pregunta también. Repetido con el mismo token: 200 ya_aplicada=true sin mover applied_at; token distinto 409 token_distinto; sin reclamar 409 sin_reclamar; rechazada 409.',
+            'escribe'      => true,
+            'peligrosidad' => 'baja',
+            'frenos'       => [
+                'Sólo escribe filas del admin (mission_*). No toca el sistema de ningún cliente ni manda mensajes.',
+                'Idempotente: una sola aplicación.',
+            ],
+            'parametros'   => [
+                ['nombre' => 'claim_token', 'obligatorio' => true, 'validacion' => 'required|uuid', 'que_es' => 'Token que la Gamer genera y guarda ANTES de reclamar; identifica a quien la reclamó.'],
+                ['nombre' => 'ejecucion_n', 'obligatorio' => true, 'validacion' => 'required|integer|min:0', 'que_es' => 'Ejecución que la aplicó.'],
+            ],
+        ],
+        'POST api/claude/missions/answers/{id}/reject' => [
+            'para_que'     => 'La Gamer descarta una respuesta (ajena, obsoleta, cerrada, mision_inexistente, sensible u otro): queda rechazada y la pregunta cerrada con ese motivo (con `otro` vuelve a abierta). Una aplicada es 409 ya_aplicada; repetir sobre una rechazada es 200.',
+            'escribe'      => true,
+            'peligrosidad' => 'baja',
+            'frenos'       => [
+                'Sólo escribe filas del admin (mission_*). No toca el sistema de ningún cliente ni manda mensajes.',
+                'Idempotente.',
+            ],
+            'parametros'   => [
+                ['nombre' => 'motivo', 'obligatorio' => true, 'validacion' => 'required|in:ajena,obsoleta,cerrada,mision_inexistente,sensible,otro', 'que_es' => 'Por qué se descarta.'],
+                ['nombre' => 'detalle', 'obligatorio' => false, 'validacion' => 'nullable|string (se recorta a 300)', 'que_es' => 'Detalle.'],
             ],
         ],
     ],

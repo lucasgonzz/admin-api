@@ -198,6 +198,10 @@ class PruebaDemoSetupService
             ],
         ];
 
+        if ($instancia->primer_recorrido_url !== null) {
+            $payload['prueba']['primer_recorrido_url'] = $instancia->primer_recorrido_url;
+        }
+
         $google_api_key = ImplementationSettings::get_google_api_key_demo();
         if ($google_api_key !== '') {
             $payload['google_custom_search_api_key'] = $google_api_key;

@@ -56,6 +56,8 @@ class LeadContextoParaSoporteService
             'notas'              => $lead->notes,
             'llamadas'           => $this->llamadas($lead),
             'charla_con_martin'  => $this->charla($lead),
+            // Misión wa-conversaciones-lead: lo que Lucas habló con el lead por su WhatsApp personal (clave aditiva, mismas columnas que la de Martín).
+            'charla_por_whatsapp_personal' => $this->charla_personal($lead),
             'resumen_demo'       => $lead->demo_summary !== null && trim((string) $lead->demo_summary) !== '' ? (string) $lead->demo_summary : null,
         ];
     }
@@ -86,6 +88,26 @@ class LeadContextoParaSoporteService
         }
 
         return $salida;
+    }
+
+    /**
+     * Los últimos mensajes del WhatsApp personal de Lucas con el lead o su cliente, en orden cronológico. Los resuelve
+     * {@see \App\Services\Conversations\SubjectConversationsService} (la misma definición de «conversación del sujeto» que usa la ficha
+     * y el historial de Martín). Si falla la lectura, la clave queda vacía y el resto del bloque no se toca.
+     *
+     * @param Lead $lead
+     *
+     * @return array<int, array{fecha: string, de: string, texto: string}>
+     */
+    private function charla_personal(Lead $lead): array
+    {
+        try {
+            return app(\App\Services\Conversations\SubjectConversationsService::class)->personal_chat_for_support($lead, 20);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Contexto de soporte: no se pudo leer el WhatsApp personal del lead.', ['lead_id' => $lead->id, 'error' => get_class($e)]);
+
+            return [];
+        }
     }
 
     /**

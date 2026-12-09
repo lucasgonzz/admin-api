@@ -80,7 +80,7 @@ class BienvenidaV2YEnElSistemaTest extends BaseDeLaPrueba
      */
     private function plantillas_de_la_prueba_v2(bool $aprobadas, array $nombres): void
     {
-        foreach (PruebaPlantillasService::todas() as $nombre => $definicion) {
+        foreach (PruebaPlantillasService::todas() + self::bienvenidas_limpias() as $nombre => $definicion) {
             if (! in_array($nombre, $nombres, true)) {
                 continue;
             }
@@ -123,14 +123,14 @@ class BienvenidaV2YEnElSistemaTest extends BaseDeLaPrueba
     public function con_la_v2_aprobada_sale_la_bienvenida_que_explica_los_agentes_una_sola_vez(): void
     {
         $espia = $this->espiar_sender();
-        [$client, $lead] = $this->negocio([PruebaPlantillasService::BIENVENIDA, PruebaPlantillasService::BIENVENIDA_V2]);
+        [$client, $lead] = $this->negocio([PruebaPlantillasService::BIENVENIDA_V6, PruebaPlantillasService::BIENVENIDA_V7]);
 
         $servicio = app(PruebaWhatsappService::class);
         $this->assertSame('enviado', $servicio->enviar_bienvenida($lead, $client)['estado']);
         $this->assertSame('ya_enviada', $servicio->enviar_bienvenida($lead, $client)['estado']);
 
         $this->assertCount(1, $espia->plantillas);
-        $this->assertSame(PruebaPlantillasService::BIENVENIDA_V2, $espia->plantillas[0]['template_name']);
+        $this->assertSame(PruebaPlantillasService::BIENVENIDA_V7, $espia->plantillas[0]['template_name']);
         $url = \App\Services\Prueba\PruebaCorreoService::url_del_sistema($client);
         $this->assertStringStartsWith('https://', (string) $url);
         $this->assertSame(['Marcela', $url], $espia->plantillas[0]['variables'], 'El nombre y la dirección del sistema.');
@@ -141,11 +141,12 @@ class BienvenidaV2YEnElSistemaTest extends BaseDeLaPrueba
         $this->assertStringContainsString('en Agentes, tenés dos ayudas: Soporte, que soy yo', $mensaje->body);
         $this->assertStringContainsString('tu Asistente personal, al que le preguntás por tu negocio', $mensaje->body);
         $this->assertStringContainsString('pedime un recorrido guiado y te lo muestro en tu pantalla', $mensaje->body);
-        $this->assertStringContainsString('por WhatsApp o desde Soporte, en tu sistema', $mensaje->body, 'Sirve para los dos canales.');
+        $this->assertStringContainsString('existe el servicio de implementación, con pago único: lo hacemos nosotros', $mensaje->body, 'Sólo ofrece la implementación contratada.');
+        $this->assertDoesNotMatchRegularExpression('/sin costo|te cargamos|carguemos|vos mismo|tu Excel/i', $mensaje->body);
         $this->assertStringNotContainsString('{{', $mensaje->body);
 
         $this->assertSame(1, PruebaWhatsappEnvio::where('client_id', $client->id)->count());
-        $this->assertSame(PruebaPlantillasService::BIENVENIDA_V2, PruebaWhatsappEnvio::where('client_id', $client->id)->value('plantilla'));
+        $this->assertSame(PruebaPlantillasService::BIENVENIDA_V7, PruebaWhatsappEnvio::where('client_id', $client->id)->value('plantilla'));
 
         /* El resumen de la pestaña la reconoce como bienvenida. */
         $this->assertTrue(app(\App\Services\PruebaDelClienteService::class)->resumen($client, $lead, false)['bienvenida_enviada']);
@@ -155,20 +156,20 @@ class BienvenidaV2YEnElSistemaTest extends BaseDeLaPrueba
     public function mientras_meta_no_aprueba_la_v2_sale_la_de_siempre_y_el_setting_v1_la_fuerza(): void
     {
         $espia = $this->espiar_sender();
-        [$client, $lead] = $this->negocio([PruebaPlantillasService::BIENVENIDA], [PruebaPlantillasService::BIENVENIDA_V2]);
+        [$client, $lead] = $this->negocio([PruebaPlantillasService::BIENVENIDA_V6], [PruebaPlantillasService::BIENVENIDA_V7]);
 
         $plantillas = app(PruebaPlantillasService::class);
-        $this->assertSame(PruebaPlantillasService::BIENVENIDA, $plantillas->bienvenida_vigente(false), 'La v2 está PENDING.');
-        $this->assertSame(PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE, $plantillas->bienvenida_vigente(true), 'La v2 con asistente ni está registrada.');
+        $this->assertSame(PruebaPlantillasService::BIENVENIDA_V6, $plantillas->bienvenida_vigente(false), 'La v2 está PENDING.');
+        $this->assertSame(PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V7, $plantillas->bienvenida_vigente(true), 'Ninguna con asistente está aprobada: queda en cola la limpia más nueva, nunca una que prometa gratis.');
 
-        FollowupTemplate::where('template_name', PruebaPlantillasService::BIENVENIDA_V2)->update(['activa' => true, 'meta_status' => 'APPROVED']);
-        $this->assertSame(PruebaPlantillasService::BIENVENIDA_V2, $plantillas->bienvenida_vigente(false));
+        FollowupTemplate::where('template_name', PruebaPlantillasService::BIENVENIDA_V7)->update(['activa' => true, 'meta_status' => 'APPROVED']);
+        $this->assertSame(PruebaPlantillasService::BIENVENIDA_V7, $plantillas->bienvenida_vigente(false));
 
         AdminSetting::set(PruebaSettings::KEY_BIENVENIDA_VERSION, 'v1');
-        $this->assertSame(PruebaPlantillasService::BIENVENIDA, $plantillas->bienvenida_vigente(false));
+        $this->assertSame(PruebaPlantillasService::BIENVENIDA_V6, $plantillas->bienvenida_vigente(false));
 
         $this->assertSame('enviado', app(PruebaWhatsappService::class)->enviar_bienvenida($lead, $client)['estado']);
-        $this->assertSame(PruebaPlantillasService::BIENVENIDA, $espia->plantillas[0]['template_name']);
+        $this->assertSame(PruebaPlantillasService::BIENVENIDA_V6, $espia->plantillas[0]['template_name']);
     }
 
     /** @test */
@@ -178,14 +179,14 @@ class BienvenidaV2YEnElSistemaTest extends BaseDeLaPrueba
         $nombres    = array_column($simulacion, 'plantilla');
 
         foreach ([
-            PruebaPlantillasService::BIENVENIDA_V2, PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V2,
+            PruebaPlantillasService::BIENVENIDA_V7, PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V7,
             PruebaPlantillasService::DIA_5, PruebaPlantillasService::FIN_ENCUESTA, PruebaPlantillasService::ENCUESTA_CONTRATO,
             'cc_prueba_paso_articulo_actualizado', 'cc_prueba_paso_venta_cc', 'cc_prueba_paso_articulo_creado_v2',
         ] as $nueva) {
             $this->assertContains($nueva, $nombres);
         }
 
-        foreach (PruebaPlantillasService::todas() as $nombre => $definicion) {
+        foreach (PruebaPlantillasService::todas() + self::bienvenidas_limpias() as $nombre => $definicion) {
             $cuerpo = $definicion['body'];
             $this->assertLessThanOrEqual(1024, mb_strlen($cuerpo), $nombre . ': Meta acepta hasta 1024 caracteres.');
             $this->assertStringStartsNotWith('{{', $cuerpo, $nombre . ': no puede empezar con una variable.');
@@ -207,7 +208,7 @@ class BienvenidaV2YEnElSistemaTest extends BaseDeLaPrueba
     public function con_la_plantilla_en_cola_el_negocio_igual_ve_la_bienvenida_y_el_video_en_su_sistema_una_sola_vez(): void
     {
         $espia = $this->espiar_sender();
-        [$client, $lead] = $this->negocio([], [PruebaPlantillasService::BIENVENIDA]);
+        [$client, $lead] = $this->negocio([], [PruebaPlantillasService::BIENVENIDA_V6]);
         AdminSetting::set(PruebaVideoCatalogoService::key('04'), PruebaVideoCatalogoService::URLS_APROBADAS['04']);
 
         $servicio = app(PruebaWhatsappService::class);
@@ -242,13 +243,13 @@ class BienvenidaV2YEnElSistemaTest extends BaseDeLaPrueba
     public function cuando_la_plantilla_sale_de_verdad_la_copia_del_sistema_se_retira_y_no_se_duplica(): void
     {
         $espia = $this->espiar_sender();
-        [$client, $lead] = $this->negocio([], [PruebaPlantillasService::BIENVENIDA]);
+        [$client, $lead] = $this->negocio([], [PruebaPlantillasService::BIENVENIDA_V6]);
 
         $servicio = app(PruebaWhatsappService::class);
         $servicio->enviar_bienvenida($lead, $client);
         $this->assertCount(1, $this->lo_que_ve_el_sistema($client));
 
-        FollowupTemplate::where('template_name', PruebaPlantillasService::BIENVENIDA)->update(['activa' => true, 'meta_status' => 'APPROVED']);
+        FollowupTemplate::where('template_name', PruebaPlantillasService::BIENVENIDA_V6)->update(['activa' => true, 'meta_status' => 'APPROVED']);
         $this->assertSame('enviado', $servicio->enviar_bienvenida($lead, $client)['estado']);
 
         $this->assertCount(1, $espia->plantillas);
@@ -265,7 +266,7 @@ class BienvenidaV2YEnElSistemaTest extends BaseDeLaPrueba
     public function si_meta_rechaza_el_envio_el_negocio_tambien_la_ve_en_su_sistema_una_sola_vez(): void
     {
         $espia = $this->espiar_sender(false);
-        [$client, $lead] = $this->negocio([PruebaPlantillasService::BIENVENIDA]);
+        [$client, $lead] = $this->negocio([PruebaPlantillasService::BIENVENIDA_V6]);
 
         $servicio = app(PruebaWhatsappService::class);
         $this->assertSame('fallido', $servicio->enviar_bienvenida($lead, $client)['estado']);
@@ -280,7 +281,7 @@ class BienvenidaV2YEnElSistemaTest extends BaseDeLaPrueba
     public function con_la_plantilla_aprobada_no_se_deja_ninguna_copia(): void
     {
         $this->espiar_sender();
-        [$client, $lead] = $this->negocio([PruebaPlantillasService::BIENVENIDA]);
+        [$client, $lead] = $this->negocio([PruebaPlantillasService::BIENVENIDA_V6]);
 
         $this->assertSame('enviado', app(PruebaWhatsappService::class)->enviar_bienvenida($lead, $client)['estado']);
 

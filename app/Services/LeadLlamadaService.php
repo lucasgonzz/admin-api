@@ -7,6 +7,7 @@ use App\Models\Admin;
 use App\Models\AdminTask;
 use App\Models\Lead;
 use App\Models\LeadLlamada;
+use App\Models\LeadLlamadaGrabacion;
 use App\Models\LeadPipelineStatus;
 use App\Models\PipelineOpportunity;
 use App\Models\PipelineStage;
@@ -59,6 +60,9 @@ class LeadLlamadaService
 
     /** Caracteres de la transcripción de cada llamada en el contexto de Martín. */
     const TRANSCRIPCION_PARA_MARTIN = 1500;
+
+    /** Cuántos caracteres del resumen de una grabación (E3) ve Martín por llamada: el resumen ya viene acotado a 1.500. */
+    const RESUMEN_DE_GRABACION_PARA_MARTIN = 1500;
 
     /** @var TableroDeJuanService */
     private $tablero;
@@ -162,10 +166,72 @@ class LeadLlamadaService
                 }
             }
 
-            $this->cerrar_las_tareas_del_embudo($lead, $hecha_por);
+            $this->cerrar_las_tareas_del_embudo($lead, $hecha_por, $llamada->created_at);
+
+            /* Compromisos (misión leads-referidos-compromisos, E2): la fecha de la llamada pasa a ser el próximo contacto acordado. */
+            $this->actualizar_el_compromiso($lead->fresh(), $llamada, $limpios, $hecha_por);
 
             return ['llamada' => $llamada->fresh(['admin', 'cargada_por']), 'tarjeta' => $this->tarjeta_para_responder($lead), 'duplicada' => false];
         });
+    }
+
+    /**
+     * Compromiso de contacto que deja la llamada (sólo con el motor prendido; apagado, no hace nada).
+     *
+     *  - Con fecha de próxima llamada (no atendió, «volver a llamar», «implementación acordada» o «sigue solo» con fecha) nace un
+     *    compromiso `llamar` que reemplaza al vigente.
+     *  - Una llamada que cierra el caso (no le interesa, ya contrató, pagó la mitad) cancela el vigente: ya no hay nada que retomar.
+     *  - Cualquier otra llamada sin fecha (la fecha automática del día 5 de «sigue solo» NO es un compromiso: nadie la acordó)
+     *    da por cumplido al vigente, porque hubo contacto.
+     * Nunca tira la llamada: un fallo del motor se loguea y la llamada queda registrada.
+     *
+     * @param Lead                 $lead
+     * @param LeadLlamada          $llamada Recién guardada: la huella la incluye para que no cuente como «un cambio».
+     * @param array<string, mixed> $limpios Salida de `validar()`.
+     * @param int                  $hecha_por
+     *
+     * @return void
+     */
+    private function actualizar_el_compromiso(Lead $lead, LeadLlamada $llamada, array $limpios, int $hecha_por)
+    {
+        if (! LeadCompromisoService::activo()) {
+            return;
+        }
+
+        try {
+            $servicio = app(LeadCompromisoService::class);
+            $cierra   = in_array((string) $limpios['resultado'], [LeadLlamada::RESULTADO_NO_LE_INTERESA, LeadLlamada::RESULTADO_YA_CONTRATO, LeadLlamada::RESULTADO_PAGO_LA_MITAD], true);
+
+            if ($cierra) {
+                $servicio->cancelar_los_abiertos($lead, 'La llamada cerró el caso.', $hecha_por);
+
+                return;
+            }
+
+            if ($limpios['proxima_llamada_at'] !== null) {
+                try {
+                    $servicio->crear($lead, [
+                        'vence_at'  => $limpios['proxima_llamada_at'],
+                        'accion'    => \App\Models\LeadCompromiso::ACCION_LLAMAR,
+                        'resumen'   => (string) $limpios['notas'],
+                        'origen'    => \App\Models\LeadCompromiso::ORIGEN_LLAMADA,
+                        'origen_id' => (int) $llamada->id,
+                    ], $hecha_por, ['tarjeta' => false]);
+
+                    return;
+                } catch (PipelineRuleException $e) {
+                    /* El motor rechazó la fecha (a más de 90 días): no se traga en silencio. Igual hubo contacto, así que el
+                       compromiso anterior se cumple abajo. */
+                    \Illuminate\Support\Facades\Log::channel('daily')->warning('LeadLlamadaService: el motor de compromisos rechazó la fecha de la llamada; no se creó compromiso.', [
+                        'lead_id' => $lead->id, 'llamada_id' => $llamada->id, 'errores' => $e->errors(),
+                    ]);
+                }
+            }
+
+            $servicio->cumplir_el_vigente($lead, 'Hubo una llamada sin fecha nueva.', $hecha_por);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::channel('daily')->error('LeadLlamadaService: la llamada quedó registrada pero el compromiso falló.', ['lead_id' => $lead->id, 'error' => $e->getMessage()]);
+        }
     }
 
     /**
@@ -223,7 +289,7 @@ class LeadLlamadaService
      */
     public function a_json(LeadLlamada $llamada)
     {
-        $llamada->loadMissing(['admin', 'cargada_por']);
+        $llamada->loadMissing(['admin', 'cargada_por', 'grabacion']);
 
         return [
             'id'                   => (int) $llamada->id,
@@ -242,6 +308,9 @@ class LeadLlamadaService
             'cargada_por_admin_id' => $llamada->cargada_por_admin_id === null ? null : (int) $llamada->cargada_por_admin_id,
             'cargada_por'          => $llamada->cargada_por ? ['id' => (int) $llamada->cargada_por->id, 'name' => (string) $llamada->cargada_por->name] : null,
             'transcripcion'        => $llamada->transcripcion,
+            /* La grabación de la llamada (E3), sin su transcripción completa: esa se pide con `GET …/grabacion` al desplegarla. Aditivo:
+               una llamada sin grabación trae `grabacion: null`. */
+            'grabacion'            => $llamada->grabacion ? app(LeadLlamadaGrabacionService::class)->a_json($llamada->grabacion, false) : null,
             'created_at'           => $llamada->created_at ? $llamada->created_at->format('Y-m-d H:i:s') : null,
         ];
     }
@@ -278,6 +347,14 @@ class LeadLlamadaService
             return '';
         }
 
+        /* Resúmenes de las grabaciones ya transcriptas (E3), de una sola consulta: `llamada_id => resumen`. */
+        $resumenes = LeadLlamadaGrabacion::query()
+            ->whereIn('lead_llamada_id', $llamadas->pluck('id')->all())
+            ->where('status', LeadLlamadaGrabacion::STATUS_LISTA)
+            ->whereNotNull('resumen')
+            ->orderBy('id')
+            ->pluck('resumen', 'lead_llamada_id');
+
         $lineas = ['LLAMADAS DEL EQUIPO (Juan):'];
         foreach ($llamadas as $llamada) {
             $partes = [
@@ -293,7 +370,10 @@ class LeadLlamadaService
             if ((string) $llamada->notas !== '') {
                 $partes[] = 'Notas: ' . $this->recortar((string) $llamada->notas, self::NOTAS_PARA_MARTIN);
             }
-            if ((string) $llamada->transcripcion !== '') {
+            if (isset($resumenes[$llamada->id]) && trim((string) $resumenes[$llamada->id]) !== '') {
+                /* La llamada se grabó y se transcribió: Martín lee el RESUMEN (hasta 1.500 caracteres), no la transcripción de una hora. */
+                $partes[] = 'Resumen de la grabación: ' . $this->recortar(trim((string) $resumenes[$llamada->id]), self::RESUMEN_DE_GRABACION_PARA_MARTIN);
+            } elseif ((string) $llamada->transcripcion !== '') {
                 $partes[] = 'Transcripción: ' . $this->recortar((string) $llamada->transcripcion, self::TRANSCRIPCION_PARA_MARTIN);
             }
             $lineas[] = '- ' . implode(' · ', $partes);
@@ -539,7 +619,23 @@ class LeadLlamadaService
                 return $this->colocar($tarjeta, TableroDeJuanService::ETAPA_VOLVER_A_LLAMAR, $datos['proxima_llamada_at'], 'Volver a llamar', [], $hecha_por);
 
             case LeadLlamada::RESULTADO_SIGUE_SOLO:
-                return $this->colocar($tarjeta, TableroDeJuanService::ETAPA_EN_PRUEBA_SOLA, $this->dia_cinco_de_la_prueba($lead, $ahora), 'Llamada 2 (día 5)', [], $hecha_por);
+                /* Simulación del embudo, U9 (caso Diego): la fecha que cargó Juan manda sobre el «día 5» de la prueba. */
+                $fecha_de_juan = $datos['proxima_llamada_at'] !== null && $datos['proxima_llamada_at']->gt($ahora) ? $datos['proxima_llamada_at'] : null;
+
+                /* «En prueba por su cuenta» es sólo para quien TIENE una prueba. Sin ella (el lead dijo que la prueba solo pero todavía
+                   no la creó) la tarjeta vuelve a «Volver a llamar» con la etiqueta que lo dice. */
+                if (! $this->tiene_prueba_en_curso($lead)) {
+                    return $this->colocar($tarjeta, TableroDeJuanService::ETAPA_VOLVER_A_LLAMAR, $fecha_de_juan !== null ? $fecha_de_juan : $this->dia_cinco_de_la_prueba($lead, $ahora), 'Sigue solo: todavía no creó su prueba', [], $hecha_por);
+                }
+
+                return $this->colocar(
+                    $tarjeta,
+                    TableroDeJuanService::ETAPA_EN_PRUEBA_SOLA,
+                    $fecha_de_juan !== null ? $fecha_de_juan : $this->dia_cinco_de_la_prueba($lead, $ahora),
+                    $fecha_de_juan !== null ? 'Llamada 2' : 'Llamada 2 (día 5)',
+                    [],
+                    $hecha_por
+                );
 
             case LeadLlamada::RESULTADO_IMPLEMENTACION_ACORDADA:
                 $fecha = $datos['proxima_llamada_at'] !== null ? $datos['proxima_llamada_at'] : $ahora->copy()->addDays(2)->setTime(10, 0, 0);
@@ -611,6 +707,25 @@ class LeadLlamadaService
         $resultado = $this->oportunidades->mover($tarjeta, array_merge($proxima, $extra, ['stage_id' => (int) $etapa->id]), $admin_id);
 
         return $resultado[0];
+    }
+
+    /**
+     * ¿El lead tiene una prueba en curso? Su cliente existe y está en `prueba` o `prueba_vencida`. Es lo que decide si «sigue solo» lo
+     * deja en «En prueba por su cuenta» (U9).
+     *
+     * @param Lead $lead
+     *
+     * @return bool
+     */
+    private function tiene_prueba_en_curso(Lead $lead): bool
+    {
+        if ($lead->promoted_client_id === null) {
+            return false;
+        }
+
+        $cliente = \App\Models\Client::query()->find((int) $lead->promoted_client_id);
+
+        return $cliente !== null && in_array((string) $cliente->estado, \App\Services\Prueba\PruebaCicloService::ESTADOS_EN_PRUEBA, true);
     }
 
     /**
@@ -722,17 +837,31 @@ class LeadLlamadaService
     /**
      * Cierra las tareas abiertas del embudo del lead (`created_via` que empieza con `embudo_`). No toca ninguna otra tarea.
      *
-     * @param Lead $lead
-     * @param int  $admin_id Quién las cierra (el que hizo la llamada).
+     * @param Lead   $lead
+     * @param int    $admin_id Quién las cierra (el que hizo la llamada).
+     * @param mixed  $desde    Momento en que se creó el registro de ESTA llamada: sólo se adoptan las tareas cerradas solas desde entonces
+     *                         (por su cambio de estado, en el mismo registro), no una «Cerrada sola» vieja de otro momento.
      *
      * @return void
      */
-    private function cerrar_las_tareas_del_embudo(Lead $lead, int $admin_id)
+    private function cerrar_las_tareas_del_embudo(Lead $lead, int $admin_id, $desde)
     {
         AdminTask::query()
             ->where('lead_id', (int) $lead->id)
             ->where('created_via', 'like', 'embudo\\_%')
-            ->where('is_done', false)
+            ->where(function ($pendiente) use ($desde) {
+                /* Abiertas, o cerradas SOLAS un instante antes por el cambio de estado del mismo registro de la llamada (U5 de
+                   simulacion-embudo-perfiles): la llamada se queda con el crédito de haberlas cerrado. */
+                $pendiente->where('is_done', false)
+                    ->orWhere(function ($cerrada_sola) use ($desde) {
+                        $cerrada_sola->where('is_done', true)
+                            ->where('done_at', '>=', $desde)
+                            ->where(function ($sin_autor) {
+                                $sin_autor->whereNull('done_by_admin_id')->orWhere('done_by_admin_id', 0);
+                            })
+                            ->where('content', 'like', '%Cerrada sola: el lead pasó a%');
+                    });
+            })
             ->update(['is_done' => true, 'done_at' => AppTime::now(), 'done_by_admin_id' => $admin_id]);
     }
 

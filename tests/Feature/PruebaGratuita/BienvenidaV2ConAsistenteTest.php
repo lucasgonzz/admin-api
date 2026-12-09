@@ -33,8 +33,8 @@ class BienvenidaV2ConAsistenteTest extends BaseDeLaPrueba
         $this->crear_config_whatsapp();
         $this->crear_config_asistente(['display_phone' => self::NUMERO]);
         $this->admin();
-        foreach (PruebaPlantillasService::todas() as $nombre => $definicion) {
-            $aprobada = ! in_array($nombre, [PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V2, PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V3], true);
+        foreach (PruebaPlantillasService::todas() + self::bienvenidas_limpias() as $nombre => $definicion) {
+            $aprobada = ! in_array($nombre, [PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V7, PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V3], true);
             FollowupTemplate::create([
                 'template_name' => $nombre, 'estado' => PruebaPlantillasService::ESTADO, 'dia_numero' => 1,
                 'body_template' => $definicion['body'], 'language_code' => 'es_AR', 'activa' => $aprobada,
@@ -59,11 +59,11 @@ class BienvenidaV2ConAsistenteTest extends BaseDeLaPrueba
         $plantillas = app(PruebaPlantillasService::class);
         $servicio   = app(PruebaWhatsappService::class);
 
-        /* (2) Con la v2 con asistente PENDING: la v2 común, que explica los agentes y dice cómo entrar. */
-        $this->assertSame(PruebaPlantillasService::BIENVENIDA_V2, $plantillas->bienvenida_vigente(true, $client));
+        /* (2) Con la v7 con asistente PENDING: la v7 común, que explica los agentes y dice cómo entrar. */
+        $this->assertSame(PruebaPlantillasService::BIENVENIDA_V7, $plantillas->bienvenida_vigente(true, $client));
         $this->assertSame('enviado', $servicio->enviar_bienvenida($lead, $client)['estado']);
         $url = PruebaCorreoService::url_del_sistema($client);
-        $this->assertSame(PruebaPlantillasService::BIENVENIDA_V2, $espia->plantillas[0]['template_name']);
+        $this->assertSame(PruebaPlantillasService::BIENVENIDA_V7, $espia->plantillas[0]['template_name']);
         $this->assertSame(['Marcela', $url], $espia->plantillas[0]['variables']);
 
         /* El número del asistente llega por el mensaje que ya existe para eso, una sola vez. */
@@ -73,20 +73,21 @@ class BienvenidaV2ConAsistenteTest extends BaseDeLaPrueba
         $this->assertSame(PruebaPlantillasService::ASISTENTE_LISTO, $espia->plantillas[1]['template_name']);
         $this->assertSame(['Marcela', self::NUMERO], $espia->plantillas[1]['variables']);
 
-        /* La variante corta, si Meta la aprueba, va antes que la v2 común; y la v2 con asistente, antes que todas. */
+        /* La variante corta (v3) prometía cargar sin costo: aunque Meta la tenga aprobada NO se elige. Con la v7 con asistente aprobada, va antes que todas. */
         FollowupTemplate::where('template_name', PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V3)->update(['activa' => true, 'meta_status' => 'APPROVED']);
-        $this->assertSame(PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V3, $plantillas->bienvenida_vigente(true, $client));
-        FollowupTemplate::where('template_name', PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V2)->update(['activa' => true, 'meta_status' => 'APPROVED']);
-        $this->assertSame(PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V2, $plantillas->bienvenida_vigente(true, $client));
+        $this->assertSame(PruebaPlantillasService::BIENVENIDA_V7, $plantillas->bienvenida_vigente(true, $client));
+        FollowupTemplate::where('template_name', PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V7)->update(['activa' => true, 'meta_status' => 'APPROVED']);
+        $this->assertSame(PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V7, $plantillas->bienvenida_vigente(true, $client));
 
-        /* (3) Sin ninguna v2 aprobada, la de siempre. */
-        FollowupTemplate::where('template_name', 'like', 'cc_prueba_bienvenida%v_')->update(['activa' => false, 'meta_status' => 'PENDING']);
-        $this->assertSame(PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE, $plantillas->bienvenida_vigente(true, $client));
+        /* (3) Sin ninguna de las nuevas aprobada, la limpia más nueva queda en cola: nunca una vieja que prometa carga gratis. */
+        FollowupTemplate::where('template_name', 'like', 'cc_prueba_bienvenida%')->update(['activa' => false, 'meta_status' => 'PENDING']);
+        $this->assertSame(PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V7, $plantillas->bienvenida_vigente(true, $client));
+        $this->assertNotContains($plantillas->bienvenida_vigente(true, $client), PruebaPlantillasService::BIENVENIDAS_RETIRADAS);
 
         /* Fuera del alcance, la de siempre aunque las v2 estén aprobadas. */
         FollowupTemplate::where('template_name', 'like', 'cc_prueba_bienvenida%')->update(['activa' => true, 'meta_status' => 'APPROVED']);
         AdminSetting::set(PruebaSettings::KEY_NOVEDADES_ALCANCE, 'ensayo');
-        $this->assertSame(PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE, $plantillas->bienvenida_vigente(true, $client));
+        $this->assertSame(PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V6, $plantillas->bienvenida_vigente(true, $client));
     }
 
     /** @test */
@@ -98,7 +99,7 @@ class BienvenidaV2ConAsistenteTest extends BaseDeLaPrueba
         $this->crear_config_whatsapp();
         $this->crear_config_asistente(['display_phone' => self::NUMERO]);
         $this->admin();
-        foreach (PruebaPlantillasService::todas() as $nombre => $definicion) {
+        foreach (PruebaPlantillasService::todas() + self::bienvenidas_limpias() as $nombre => $definicion) {
             FollowupTemplate::create([
                 'template_name' => $nombre, 'estado' => PruebaPlantillasService::ESTADO, 'dia_numero' => 1,
                 'body_template' => $definicion['body'], 'language_code' => 'es_AR', 'activa' => true,
@@ -127,7 +128,7 @@ class BienvenidaV2ConAsistenteTest extends BaseDeLaPrueba
 
         $url = PruebaCorreoService::url_del_sistema($client);
         $this->assertCount(1, $espia->plantillas);
-        $this->assertSame(PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V2, $espia->plantillas[0]['template_name']);
+        $this->assertSame(PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V7, $espia->plantillas[0]['template_name']);
         $this->assertSame(['Marcela', $url, self::NUMERO], $espia->plantillas[0]['variables']);
 
         $mensaje = SupportMessage::where('whatsapp_message_id', 'wamid.plantilla.1')->firstOrFail();
@@ -136,10 +137,7 @@ class BienvenidaV2ConAsistenteTest extends BaseDeLaPrueba
         $this->assertStringNotContainsString('{{', $mensaje->body);
 
         /* Y el orden de las variables en el texto que se crea en Meta es ascendente. */
-        $corta = PruebaPlantillasService::cuerpo_de(PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V3);
-        $this->assertTrue(strpos($corta, '{{1}}') < strpos($corta, '{{2}}') && strpos($corta, '{{2}}') < strpos($corta, '{{3}}'));
-        $this->assertLessThan(500, mb_strlen($corta));
-        $cuerpo = PruebaPlantillasService::cuerpo_de(PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V2);
+        $cuerpo = PruebaPlantillasService::cuerpo_de(PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V7);
         $this->assertTrue(strpos($cuerpo, '{{1}}') < strpos($cuerpo, '{{2}}') && strpos($cuerpo, '{{2}}') < strpos($cuerpo, '{{3}}'));
     }
 }

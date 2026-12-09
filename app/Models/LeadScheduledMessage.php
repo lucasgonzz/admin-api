@@ -97,6 +97,15 @@ class LeadScheduledMessage extends Model
      */
     public const CANCELED_CAMBIO_DE_ESTADO = 'cambio_de_estado';
 
+    /** El número del lead es el de un cliente (Soporte lo atiende): no recibe seguimientos de venta (simulación del embudo, U7). */
+    public const CANCELED_ES_CLIENTE = 'es_cliente';
+
+    /** Lo último que escribió el lead es la respuesta automática de un comercio: un seguimiento no se le manda a un contestador (U7). */
+    public const CANCELED_AUTORRESPUESTA = 'autorrespuesta';
+
+    /** El lead salió del embudo de ventas (`leads.fuera_del_embudo_motivo`, p. ej. un cliente con un reclamo de soporte) (U7). */
+    public const CANCELED_FUERA_DEL_EMBUDO = 'fuera_del_embudo';
+
     /**
      * Un paso del embudo venció con una conversación pendiente (una pregunta sin contestar o una sugerencia de Martín sin
      * enviar), se lo pospuso y ya no entra en la ventana de 24 h o en la franja.
@@ -108,6 +117,24 @@ class LeadScheduledMessage extends Model
 
     /** Un paso del embudo ya no se pudo reprogramar al volver a anclarlo (quedó fuera de la ventana de 24 h). */
     public const CANCELED_REANCLADO = 'reanclado';
+
+    /**
+     * El lead tiene un compromiso de contacto vigente (misión leads-referidos-compromisos, E2): el próximo contacto ya está
+     * acordado para una fecha, así que el seguimiento genérico del embudo queda suspendido.
+     */
+    public const CANCELED_COMPROMISO_VIGENTE = 'compromiso_vigente';
+
+    /** Ronda 7: el lead está escalado a una persona con un motivo; los seguimientos de venta no salen mientras siga así. */
+    public const CANCELED_ESCALADO = 'escalado';
+
+    /**
+     * Misión embudo-prueba-y-reunion-lucas: el paso `nuevo_30m` (la página a los 30 minutos) no salió porque, después de programarlo, ya le llegó al
+     * lead un mensaje nuestro con comerciocity.com: no hace falta mandarle la página dos veces.
+     */
+    public const CANCELED_YA_TIENE_LA_PAGINA = 'ya_tiene_la_pagina';
+
+    /** Un paso `link_*` programado antes del modo «prueba y reunión»: con el modo prendido Martín no pasa el link y el paso no se envía. */
+    public const CANCELED_SIN_LINK_EN_EL_MODO = 'sin_link_en_el_modo';
 
     /**
      * Estados de un lead a los que NO se les programa ni se les manda un mensaje comercial.

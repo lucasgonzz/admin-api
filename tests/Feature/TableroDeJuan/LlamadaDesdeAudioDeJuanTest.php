@@ -140,7 +140,8 @@ class LlamadaDesdeAudioDeJuanTest extends BaseDelTableroDeJuan
         $this->assertSame('Texto de la transcripción del audio.', $respuesta->json('llamada.transcripcion'));
 
         /* Los mismos efectos que una llamada manual. */
-        $this->assertSame('en_prueba_sola', $this->clave_de_la_columna($tarjeta));
+        /* Misión simulacion-embudo-perfiles (U9, CA43/P8): el lead no tiene prueba, así que `sigue_solo` lo deja en «Volver a llamar». */
+        $this->assertSame('esperando_llamada', $this->clave_de_la_columna($tarjeta));
         foreach ([$tarea_a, $tarea_b] as $tarea) {
             $this->assertTrue((bool) $tarea->fresh()->is_done, 'La tarea del embudo queda cerrada.');
             $this->assertSame((int) $this->juan->id, (int) $tarea->fresh()->done_by_admin_id, 'La cierra Juan, no el agente.');

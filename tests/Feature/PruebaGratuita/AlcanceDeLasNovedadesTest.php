@@ -44,7 +44,7 @@ class AlcanceDeLasNovedadesTest extends BaseDeLaPrueba
         Mail::fake();
         $this->crear_config_whatsapp();
         $this->admin();
-        foreach (PruebaPlantillasService::todas() as $nombre => $definicion) {
+        foreach (PruebaPlantillasService::todas() + self::bienvenidas_limpias() as $nombre => $definicion) {
             FollowupTemplate::create([
                 'template_name' => $nombre, 'estado' => PruebaPlantillasService::ESTADO, 'dia_numero' => 1,
                 'body_template' => $definicion['body'], 'language_code' => 'es_AR', 'activa' => true,
@@ -60,7 +60,7 @@ class AlcanceDeLasNovedadesTest extends BaseDeLaPrueba
 
         if ($con_bienvenida) {
             PruebaWhatsappEnvio::create([
-                'client_id' => $client->id, 'lead_id' => $lead->id, 'plantilla' => PruebaPlantillasService::BIENVENIDA,
+                'client_id' => $client->id, 'lead_id' => $lead->id, 'plantilla' => PruebaPlantillasService::BIENVENIDA_V6,
                 'estado' => PruebaWhatsappEnvio::ESTADO_ENVIADO, 'dia' => now(PruebaWhatsappService::ZONA)->subDay()->toDateString(),
                 'enviado_at' => now()->subDay(),
             ]);
@@ -137,7 +137,7 @@ class AlcanceDeLasNovedadesTest extends BaseDeLaPrueba
         $this->la_instancia_contesta([]);
 
         $this->assertSame('enviado', app(PruebaWhatsappService::class)->enviar_bienvenida($lead, $client)['estado']);
-        $this->assertSame(PruebaPlantillasService::BIENVENIDA, $espia->plantillas[0]['template_name'], 'La v2 está aprobada, pero no es para él.');
+        $this->assertSame(PruebaPlantillasService::BIENVENIDA_V6, $espia->plantillas[0]['template_name'], 'La v2 está aprobada, pero no es para él.');
 
         /* Otro negocio real, con la bienvenida en cola: no se le abre el ticket ni se le deja la copia. */
         FollowupTemplate::where('template_name', 'like', 'cc_prueba_bienvenida%')->update(['activa' => false, 'meta_status' => 'PENDING']);
@@ -177,7 +177,8 @@ class AlcanceDeLasNovedadesTest extends BaseDeLaPrueba
         $this->assertSame([PruebaPlantillasService::DIA_5, 'cc_prueba_paso_articulo_actualizado'], $del_sistema());
         $this->assertSame([], $espia->plantillas);
         Mail::assertSent(ComercioCityMail::class, 2);
-        $this->assertCount(12, app(PruebaDelClienteService::class)->resumen($client, $lead, true)['hitos_lista']);
+        /* Superado por seguimiento-implementacion-contextual (1/12/2026): `agente_trabajo` suma el hito 13 al catálogo. */
+        $this->assertCount(13, app(PruebaDelClienteService::class)->resumen($client, $lead, true)['hitos_lista']);
 
         /* Y la encuesta, cuando se la manda el reloj de ensayo (el barrido real saltea a las cuentas de ensayo). */
         $this->assertSame('enviada', app(\App\Services\Prueba\PruebaEncuestaService::class)->enviar($client, PruebaEncuesta::MOTIVO_VENCIDA)['estado']);
@@ -203,7 +204,7 @@ class AlcanceDeLasNovedadesTest extends BaseDeLaPrueba
         $this->assertTrue(PruebaSettings::novedades_para($client));
 
         $this->assertSame('enviado', $servicio->enviar_bienvenida($lead, $client)['estado']);
-        $this->assertSame(PruebaPlantillasService::BIENVENIDA_V2, $espia->plantillas[0]['template_name']);
+        $this->assertSame(PruebaPlantillasService::BIENVENIDA_V7, $espia->plantillas[0]['template_name']);
 
         PruebaWhatsappEnvio::where('client_id', $client->id)->update(['dia' => now(PruebaWhatsappService::ZONA)->subDay()->toDateString()]);
         $this->assertSame('enviado', $servicio->empujar($client, $lead)['estado']);
@@ -226,7 +227,8 @@ class AlcanceDeLasNovedadesTest extends BaseDeLaPrueba
         $respuesta = $this->getJson('/api/claude/prueba/resumen?client_id=' . $client->id, $this->headers_de_claude())->assertOk();
         $this->assertSame('ensayo', $respuesta->json('novedades_alcance'));
         $this->assertFalse($respuesta->json('pruebas.0.recibe_novedades'));
-        $this->assertSame(12, $respuesta->json('pruebas.0.hitos_total'));
+        /* Superado por seguimiento-implementacion-contextual (1/12/2026): `agente_trabajo` suma el hito 13 al catálogo. */
+        $this->assertSame(13, $respuesta->json('pruebas.0.hitos_total'));
         $this->assertNotNull($respuesta->json('pruebas.0.hitos.venta_cc'));
     }
 }

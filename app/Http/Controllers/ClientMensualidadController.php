@@ -59,15 +59,22 @@ class ClientMensualidadController extends Controller
 
         // Validación acotada de los inputs de mensualidad y datos fiscales del receptor.
         $validated = $request->validate([
-            'precio_plan' => ['required', 'numeric', 'min:0'],
-            'precio_por_cuenta' => ['required', 'numeric', 'min:0'],
-            'cantidad_empleados' => ['required', 'integer', 'min:0'],
+            /* Los precios no se cambian desde este PUT (se cambian registrando una actualización de
+               precio). Ya no son obligatorios: con la clave ausente o null NO se toca el valor guardado
+               (antes un cliente sin precio terminaba con precio 0 en el admin y en su sistema); con un
+               valor, un SPA anterior sigue aplicándolo como siempre. Ronda 2 de cobranza-sincronia-y-bloqueo. */
+            'precio_plan' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'precio_por_cuenta' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            /* Los empleados son un dato del sistema del cliente: se traen con «Traer datos del cliente» y
+               no se editan desde el admin (misión cobranza-sincronia-y-bloqueo, 30/11/2026). Ya no es
+               obligatorio y, si un SPA anterior en caché lo manda, se valida y se DESCARTA más abajo. */
+            'cantidad_empleados' => ['sometimes', 'nullable', 'integer', 'min:0'],
             'tiene_ecommerce' => ['boolean'],
             'tiene_mercado_libre' => ['boolean'],
             'tiene_tienda_nube' => ['boolean'],
-            'precio_ecommerce' => ['nullable', 'numeric', 'min:0'],
-            'precio_mercado_libre' => ['nullable', 'numeric', 'min:0'],
-            'precio_tienda_nube' => ['nullable', 'numeric', 'min:0'],
+            'precio_ecommerce' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'precio_mercado_libre' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'precio_tienda_nube' => ['sometimes', 'nullable', 'numeric', 'min:0'],
             'payment_expired_at' => ['nullable', 'date'],
             // Primer mes que se cobra (misión modulo-cobranzas, 18/9/2026). Se guarda como día 1.
             'mensualidad_inicio' => ['nullable', 'date'],
@@ -87,7 +94,23 @@ class ClientMensualidadController extends Controller
             /* Cliente que no paga mensualidad (misión no-paga-mensualidad, 29/10/2026). Opcional por
                la misma razón: un SPA anterior no manda la clave y no tiene por qué apagar la marca. */
             'no_paga_mensualidad' => ['nullable', 'boolean'],
+            /* «Bloquear sistema» (misión cobranza-sincronia-y-bloqueo, 30/11/2026). Opcional por la misma
+               razón: una clave ausente o null no desbloquea. Guardarlo no bloquea al cliente: se aplica
+               al enviar la mensualidad a su sistema. */
+            'bloquear_sistema' => ['nullable', 'boolean'],
         ]);
+
+        // Los empleados vienen del sistema del cliente: lo que mande el SPA no se guarda.
+        unset($validated['cantidad_empleados']);
+
+        /* Precios ausentes o null: se conserva lo guardado. `guardar()` asigna los precios de módulo tal
+           cual vienen (null = «usar el precio por cuenta», que necesitan los otros llamadores), así que
+           acá se completan con los valores actuales del cliente. */
+        foreach (['precio_plan', 'precio_por_cuenta', 'precio_ecommerce', 'precio_mercado_libre', 'precio_tienda_nube'] as $campo_precio) {
+            if (! array_key_exists($campo_precio, $validated) || $validated[$campo_precio] === null) {
+                $validated[$campo_precio] = $client->{$campo_precio};
+            }
+        }
 
         $service->guardar($client, $validated);
 

@@ -22,8 +22,8 @@ use Tests\TestCase;
  *     responde 200, el contexto de Martín se arma y el PUT con esa entrada da 422 sin guardar. Los tests
  *     corren con el manejo de errores real de Laravel, que convierte un aviso «Array to string conversion»
  *     en `ErrorException`.
- *  2. La implementación asistida es OPCIONAL: el bloque lo dice y el mensaje por defecto de la oferta ya
- *     no promete que es gratis.
+ *  2. La implementación se contrata y la hacemos nosotros (política del 02/12/2026; antes era OPCIONAL con
+ *     vía gratuita): el bloque lo dice y el mensaje por defecto de la oferta ya no promete que es gratis.
  *  3. Una sola forma de redondear y formatear dinero y porcentajes para el bloque y para la oferta.
  *  4. Una lista mandada como objeto suelto da 422 (antes se ignoraba con 200).
  *  5. La notación de las claves de `errors` del 422 (por `clave`) queda fijada.
@@ -260,7 +260,7 @@ class PreciosVigentesRevisionE1Test extends TestCase
      * ================================================================================== */
 
     /**
-     * El bloque de Martín dice, en una línea fija, que la implementación asistida es opcional y qué
+     * El bloque de Martín dice, en una línea fija, que la implementación se contrata (no hay vía gratuita de carga) y qué
      * recibe quien la paga.
      *
      * @return void
@@ -269,9 +269,11 @@ class PreciosVigentesRevisionE1Test extends TestCase
     {
         $bloque = PreciosVigentesSettings::bloque_para_el_agente();
 
-        $this->assertStringContainsString('La implementación asistida es OPCIONAL', $bloque);
-        $this->assertStringContainsString('por su cuenta', $bloque);
-        $this->assertStringContainsString('video', $bloque);
+        $this->assertStringContainsString('La implementación se contrata (pago único) y la hacemos nosotros', $bloque);
+        $this->assertStringContainsString('no hay una vía gratuita de carga de datos', $bloque);
+        $this->assertStringContainsString('datos de ejemplo', $bloque);
+        $this->assertStringNotContainsString('por su cuenta', $bloque);
+        $this->assertStringNotContainsString('OPCIONAL', $bloque);
         $this->assertStringContainsString('desarrollos a medida de por vida', $bloque);
         $this->assertStringContainsString('con la mitad', $bloque);
     }

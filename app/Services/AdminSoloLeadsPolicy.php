@@ -106,6 +106,120 @@ class AdminSoloLeadsPolicy
     ];
 
     /**
+     * Rutas de leads de otros medios (misión leads-referidos-compromisos, E1): Juan carga un lead que le llegó por
+     * teléfono o por un referido. Se suman a `RUTAS_PERMITIDAS` SIN tocarla (los tests de E5 fijan esa lista).
+     * Mismo formato: «<MÉTODO> <uri>» como `Route::uri()`. Cada entrada existe y lleva `admin.solo_leads`.
+     *
+     * @var array<int, string>
+     */
+    const RUTAS_DE_LEADS_EXTERNOS = [
+        'POST api/admin/lead/externo',
+    ];
+
+    /**
+     * Claves anidadas que el perfil ve SÓLO en la respuesta de `RUTAS_DE_LEADS_EXTERNOS`: `primer_contacto` es un
+     * objeto `{estado, motivo?, plantilla?}` (sólo textos) que le dice a Juan si el primer WhatsApp salió o por qué no.
+     *
+     * @var array<int, string>
+     */
+    const CLAVES_DE_LEADS_EXTERNOS = ['primer_contacto'];
+
+    /**
+     * Rutas de los compromisos de contacto (misión leads-referidos-compromisos, E2): Juan ve los compromisos de sus leads, anota el
+     * «llamame el viernes», lo reprograma y lo cancela. Se suman a `RUTAS_PERMITIDAS` SIN tocarla. Ninguna le escribe al lead: lo
+     * que el motor le mande sale por su camino de siempre (sugerencia con aprobación). Mismo formato: «<MÉTODO> <uri>» como
+     * `Route::uri()`; cada entrada existe y lleva `admin.solo_leads`.
+     *
+     * @var array<int, string>
+     */
+    const RUTAS_DE_COMPROMISOS = [
+        'GET api/admin/lead/{id}/compromisos',
+        'POST api/admin/lead/{id}/compromisos',
+        'PUT api/admin/lead-compromisos/{id}',
+        'POST api/admin/lead-compromisos/{id}/cancelar',
+    ];
+
+    /**
+     * Claves anidadas que el perfil ve SÓLO en las respuestas de `RUTAS_DE_COMPROMISOS`: `compromisos` es la lista del historial
+     * (cada uno con sus columnas escalares, sin relaciones).
+     *
+     * @var array<int, string>
+     */
+    const CLAVES_DE_COMPROMISOS = ['compromisos'];
+
+    /**
+     * Rutas de la grabación de la llamada (misión leads-referidos-compromisos, E3): Juan sube el audio de la llamada que hizo a uno de
+     * sus leads, ve cómo va la transcripción y la reintenta. Se suman a `RUTAS_PERMITIDAS` SIN tocarla. Ninguna le escribe al lead: sólo
+     * suben un archivo y lo transcriben. Mismo formato: «<MÉTODO> <uri>» como `Route::uri()`; cada entrada existe y lleva
+     * `admin.solo_leads`.
+     *
+     * @var array<int, string>
+     */
+    const RUTAS_DE_GRABACION = [
+        'POST api/admin/lead/{id}/llamadas/{llamada_id}/grabacion',
+        'POST api/admin/lead/{id}/llamadas/{llamada_id}/grabacion/partes',
+        'POST api/admin/lead/{id}/llamadas/{llamada_id}/grabacion/completar',
+        'POST api/admin/lead/{id}/llamadas/{llamada_id}/grabacion/reintentar',
+        'POST api/admin/lead/{id}/llamadas/{llamada_id}/grabacion/resumir',
+        'GET api/admin/lead/{id}/llamadas/{llamada_id}/grabacion',
+    ];
+
+    /**
+     * Claves anidadas que el perfil ve SÓLO en las respuestas de `RUTAS_DE_GRABACION` y en el listado de llamadas
+     * (`GET lead/{id}/llamadas`): `grabacion` es el estado de la grabación (sólo columnas escalares, sin la ruta del archivo ni su
+     * huella) y `faltantes` la lista de partes que no llegaron.
+     *
+     * @var array<int, string>
+     */
+    const CLAVES_DE_GRABACION = ['grabacion', 'faltantes'];
+
+    /**
+     * Rutas de las conversaciones de WhatsApp de una oportunidad (misión wa-conversaciones-lead): resumen por canal y mensajes de
+     * cada canal. Se suman a `RUTAS_PERMITIDAS` y a `RUTAS_DEL_TABLERO` SIN tocarlas (las fijan tests). Son de sólo lectura y su
+     * recurso se verifica contra la base (`RECURSOS_DE_CONVERSACIONES`): Juan sólo las pide para oportunidades del pipeline de
+     * Leads. La ruta firmada de la media del personal NO está acá: no es autenticada y no pasa por el perfil.
+     *
+     * @var array<int, string>
+     */
+    const RUTAS_DE_CONVERSACIONES = [
+        'GET api/admin/pipeline-opportunities/{id}/conversaciones',
+        'GET api/admin/pipeline-opportunities/{id}/conversaciones/{canal}',
+    ];
+
+    /**
+     * Rutas de la prueba gratuita del lead (misión ficha-lead-prueba, D6): Juan ve en la ficha del tablero los días, la fecha de fin y
+     * el link del sistema del lead, y puede cargar ese link (es un dato del lead, no toca el sistema del cliente). NO puede cambiar los
+     * días ni la fecha: `PUT lead/{leadId}/prueba` dispara C3 al ERP y reactiva/despierta instancias, y sigue en 403 junto con
+     * `GET/PUT client/{clientId}/prueba`. Se suman a `RUTAS_PERMITIDAS` SIN tocarla. Mismo formato: «<MÉTODO> <uri>» como
+     * `Route::uri()`; cada entrada existe y lleva `admin.solo_leads`. La salida pasa por el filtro común (se cae `instancia`).
+     *
+     * @var array<int, string>
+     */
+    const RUTAS_DE_PRUEBA = [
+        'GET api/admin/lead/{leadId}/prueba',
+        'PUT api/admin/lead/{leadId}/prueba/link',
+    ];
+
+    /**
+     * Regla de recurso de cada ruta de `RUTAS_DE_CONVERSACIONES`: la oportunidad tiene que ser del pipeline de Leads y tener un
+     * lead como sujeto, igual que la ficha.
+     *
+     * @var array<string, string>
+     */
+    const RECURSOS_DE_CONVERSACIONES = [
+        'GET api/admin/pipeline-opportunities/{id}/conversaciones'          => SoloLeadsRecursos::OPORTUNIDAD_DE_LEADS,
+        'GET api/admin/pipeline-opportunities/{id}/conversaciones/{canal}'  => SoloLeadsRecursos::OPORTUNIDAD_DE_LEADS,
+    ];
+
+    /**
+     * Claves anidadas que el perfil ve SÓLO en las respuestas de `RUTAS_DE_CONVERSACIONES`: el sujeto, los canales con su resumen,
+     * los mensajes y la media de cada uno (sólo escalares: url firmada, mime y nombre).
+     *
+     * @var array<int, string>
+     */
+    const CLAVES_DE_CONVERSACIONES = ['sujeto', 'canales', 'mensajes', 'media'];
+
+    /**
      * Rutas del tablero cuyo recurso hay que verificar contra la base: «<MÉTODO> <uri>» => regla de
      * {@see SoloLeadsRecursos}. Sin esto el perfil abriría el tablero y las tarjetas de CUALQUIER pipeline (por ejemplo
      * «Agentes»): la URL sola no dice a qué pipeline pertenece el `{id}`.
@@ -217,6 +331,7 @@ class AdminSoloLeadsPolicy
     const CAMPOS_MINIMOS_DE_RELACIONES = [
         'target_client'     => ['id', 'name', 'company_name'],
         'promoted_client'   => ['id', 'name', 'company_name'],
+        'referido_por_client' => ['id', 'name', 'company_name'],
         'demo'              => ['id', 'nombre', 'erp_spa_url', 'demo_id', 'demo_date', 'demo_start_time', 'demo_end_time', 'demo_setup_status'],
         'created_by_admin'  => ['id', 'name'],
         'sent_by_admin'     => ['id', 'name'],
@@ -297,7 +412,13 @@ class AdminSoloLeadsPolicy
     {
         $clave = $this->clave_de_ruta($metodo, $uri);
 
-        if (! in_array($clave, self::RUTAS_PERMITIDAS, true) && ! in_array($clave, self::RUTAS_DEL_TABLERO, true)) {
+        if (! in_array($clave, self::RUTAS_PERMITIDAS, true)
+            && ! in_array($clave, self::RUTAS_DEL_TABLERO, true)
+            && ! in_array($clave, self::RUTAS_DE_LEADS_EXTERNOS, true)
+            && ! in_array($clave, self::RUTAS_DE_COMPROMISOS, true)
+            && ! in_array($clave, self::RUTAS_DE_GRABACION, true)
+            && ! in_array($clave, self::RUTAS_DE_CONVERSACIONES, true)
+            && ! in_array($clave, self::RUTAS_DE_PRUEBA, true)) {
             return false;
         }
 
@@ -324,6 +445,10 @@ class AdminSoloLeadsPolicy
     public function regla_de_recurso(string $metodo, string $uri)
     {
         $clave = $this->clave_de_ruta($metodo, $uri);
+
+        if (isset(self::RECURSOS_DE_CONVERSACIONES[$clave])) {
+            return self::RECURSOS_DE_CONVERSACIONES[$clave];
+        }
 
         return isset(self::RECURSOS_DEL_TABLERO[$clave]) ? self::RECURSOS_DEL_TABLERO[$clave] : null;
     }
@@ -404,6 +529,25 @@ class AdminSoloLeadsPolicy
     {
         /* Sólo las rutas del tablero suman las claves anidadas del tablero; el resto filtra como siempre. */
         $extra = $clave_de_ruta !== null && in_array($clave_de_ruta, self::RUTAS_DEL_TABLERO, true) ? self::CLAVES_DEL_TABLERO : [];
+        /* El alta de un lead de otro medio suma `primer_contacto` (sólo textos) a su respuesta. */
+        if ($clave_de_ruta !== null && in_array($clave_de_ruta, self::RUTAS_DE_LEADS_EXTERNOS, true)) {
+            $extra = array_merge($extra, self::CLAVES_DE_LEADS_EXTERNOS);
+        }
+
+        /* Los compromisos de contacto suman la lista `compromisos` (sólo escalares) a su respuesta. */
+        if ($clave_de_ruta !== null && in_array($clave_de_ruta, self::RUTAS_DE_COMPROMISOS, true)) {
+            $extra = array_merge($extra, self::CLAVES_DE_COMPROMISOS);
+        }
+
+        /* La grabación de la llamada suma `grabacion` y `faltantes`; el listado de llamadas (que ya es del tablero) suma `grabacion`. */
+        if ($clave_de_ruta !== null && (in_array($clave_de_ruta, self::RUTAS_DE_GRABACION, true) || $clave_de_ruta === 'GET api/admin/lead/{id}/llamadas')) {
+            $extra = array_merge($extra, self::CLAVES_DE_GRABACION);
+        }
+
+        /* Las conversaciones de WhatsApp de la oportunidad suman `sujeto`, `canales`, `mensajes` y `media` (sólo escalares). */
+        if ($clave_de_ruta !== null && in_array($clave_de_ruta, self::RUTAS_DE_CONVERSACIONES, true)) {
+            $extra = array_merge($extra, self::CLAVES_DE_CONVERSACIONES);
+        }
 
         return $this->filtrar_nodo($valor, $extra);
     }

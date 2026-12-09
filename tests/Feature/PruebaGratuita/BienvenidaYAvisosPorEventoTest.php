@@ -29,7 +29,7 @@ class BienvenidaYAvisosPorEventoTest extends BaseDeLaPrueba
         $espia = $this->espiar_sender();
         $this->crear_config_whatsapp();
         $this->admin();
-        $this->plantillas_de_la_prueba(true, [PruebaPlantillasService::BIENVENIDA]);
+        $this->plantillas_de_la_prueba(true, [PruebaPlantillasService::BIENVENIDA_V6]);
 
         $client = $this->cliente_en_prueba();
         $lead   = $this->lead_en_prueba($client, 'Marcela Gómez');
@@ -39,7 +39,7 @@ class BienvenidaYAvisosPorEventoTest extends BaseDeLaPrueba
         $this->evento($lead, 'prueba.ingreso')->assertStatus(200);
 
         $this->assertCount(1, $espia->plantillas, 'La bienvenida sale por plantilla.');
-        $this->assertSame(PruebaPlantillasService::BIENVENIDA, $espia->plantillas[0]['template_name']);
+        $this->assertSame(PruebaPlantillasService::BIENVENIDA_V6, $espia->plantillas[0]['template_name']);
         $this->assertSame((string) $client->phone, $espia->plantillas[0]['to']);
         $this->assertSame(['Marcela'], $espia->plantillas[0]['variables']);
         $this->assertCount(0, $espia->textos, 'Nunca texto libre: la ventana está cerrada.');
@@ -71,7 +71,7 @@ class BienvenidaYAvisosPorEventoTest extends BaseDeLaPrueba
         $espia = $this->espiar_sender();
         $this->crear_config_whatsapp();
         $this->admin();
-        $this->plantillas_de_la_prueba(false, [PruebaPlantillasService::BIENVENIDA]);
+        $this->plantillas_de_la_prueba(false, [PruebaPlantillasService::BIENVENIDA_V6]);
 
         $client = $this->cliente_en_prueba();
         $lead   = $this->lead_en_prueba($client);
@@ -91,13 +91,13 @@ class BienvenidaYAvisosPorEventoTest extends BaseDeLaPrueba
         $this->assertSame('plantilla_inactiva', (string) $en_cola->first()->detalle);
 
         /* Meta la aprueba (lo haría templates:sync-meta) y el empujón diario la manda. */
-        FollowupTemplate::where('template_name', PruebaPlantillasService::BIENVENIDA)->update(['activa' => true, 'meta_status' => 'APPROVED']);
+        FollowupTemplate::where('template_name', PruebaPlantillasService::BIENVENIDA_V6)->update(['activa' => true, 'meta_status' => 'APPROVED']);
 
         $resultado = app(PruebaWhatsappService::class)->empujar($client, $lead);
 
         $this->assertSame('bienvenida_enviado', $resultado['estado']);
         $this->assertCount(1, $espia->plantillas);
-        $this->assertSame(PruebaPlantillasService::BIENVENIDA, $espia->plantillas[0]['template_name']);
+        $this->assertSame(PruebaPlantillasService::BIENVENIDA_V6, $espia->plantillas[0]['template_name']);
         $this->assertSame(0, PruebaWhatsappEnvio::where('client_id', $client->id)->where('estado', PruebaWhatsappEnvio::ESTADO_EN_COLA)->count(), 'La cola se vacía al salir.');
         $this->assertSame(1, PruebaWhatsappEnvio::where('client_id', $client->id)->where('estado', PruebaWhatsappEnvio::ESTADO_ENVIADO)->count());
     }

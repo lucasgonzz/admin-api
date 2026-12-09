@@ -295,6 +295,13 @@ Route::middleware('admin.inbound.strict')->prefix('inbound/agentes')->group(func
     Route::get('soporte/{uuid}', 'Api\InboundAgentesController@conversacion')->whereUuid('uuid');
 });
 
+/* Aviso inmediato de pedido nuevo de la tienda (misión cruzada whatsapp-aviso-pedido, 25/11/2026, contrato C3):
+   el empresa-api del cliente avisa que llegó un pedido y el admin encola el WhatsApp del asistente. Clave
+   obligatoria: el cliente sale de X-Admin-Api-Key. Bloque aislado a propósito (otras misiones tocan este archivo). */
+Route::middleware('admin.inbound.strict')->prefix('inbound/asistente')->group(function () {
+    Route::post('pedido-nuevo', 'Api\InboundAsistentePedidoNuevoController@store');
+});
+
 Route::middleware('admin.inbound.key')
     ->prefix('inbound')
     ->group(function () {
@@ -394,6 +401,12 @@ Route::middleware('claude.task.key')
         /* La foto de las pruebas gratuitas para el informe diario (misión cruzada prueba-e2e-campana-imperio,
            11/11/2026): solo lectura. */
         Route::get('prueba/resumen', 'Api\ClaudePruebaController@resumen');
+        /* La fecha de fin de la prueba (misión simulacion-embudo-perfiles, U10; pedido de Lucas del 29/11/2026): se cambia también desde
+           Claude Code u OpenClaw. DELEGAN en los métodos del panel (PUT client|lead/{id}/prueba): mismos efectos, C3 incluido. */
+        Route::get('clients/{id}/prueba', 'Api\ClaudePruebaFinController@cliente_show')->whereNumber('id');
+        Route::put('clients/{id}/prueba', 'Api\ClaudePruebaFinController@cliente_update')->whereNumber('id');
+        Route::get('leads/{id}/prueba', 'Api\ClaudePruebaFinController@lead_show')->whereNumber('id');
+        Route::put('leads/{id}/prueba', 'Api\ClaudePruebaFinController@lead_update')->whereNumber('id');
 
         // Atención desde la suscripción de Codex: endpoints aditivos, nunca un modelo genérico.
         Route::get('support-codex/settings', 'Api\ClaudeSupportCodexController@settings');
@@ -483,6 +496,8 @@ Route::middleware('claude.task.key')
         Route::post('support-codex/tickets/{id}/tour', 'Api\SupportTourController@ofrecer')->whereNumber('id');
         Route::post('support-codex/tickets/{id}/tour/prepare', 'Api\SupportTourController@preparar')->whereNumber('id');
         Route::post('support-codex/tickets/{id}/release', 'Api\ClaudeSupportCodexController@release');
+        // Carril «no necesita respuesta» de Martín (misión martin-descripcion-y-actualizaciones, contrato C1).
+        Route::post('support-codex/tickets/{id}/no-reply', 'Api\ClaudeSupportCodexController@no_reply')->whereNumber('id');
         Route::post('support-codex/tickets/{id}/resume', 'Api\ClaudeSupportCodexController@resume');
         Route::post('support-codex/tickets/{id}/mission-started', 'Api\ClaudeSupportCodexController@mission_started');
         Route::get('support-codex/tickets/{id}/scheduled-upgrade', 'Api\ClaudeSupportScheduledUpgradeController@show')
@@ -649,6 +664,38 @@ Route::middleware('claude.task.key')
            confirm_count exacto y confirm_token del conjunto) están en ClaudeLeadsPipelineController.
            `leads/status-batch` se declara ANTES que cualquier ruta con {id} de este mismo bloque
            por la misma razón que `upgrades/preview`: que ninguna la capture. */
+        /* Alta de leads de OTROS medios (referidos, WhatsApp personal de Lucas, llamadas): misión
+           leads-referidos-compromisos, E1. `dry_run` por defecto TRUE; el contexto previo se AGREGA, nunca reemplaza.
+           `POST leads` va con los segmentos fijos, antes de toda ruta con {id}. */
+        Route::post('leads', 'Api\ClaudeLeadsExternosController@store_json');
+        Route::post('leads/{id}/contexto-previo', 'Api\ClaudeLeadsExternosController@contexto_previo_json')
+            ->whereNumber('id');
+        /* Compromisos de contacto (misión leads-referidos-compromisos, E2): lo que Lucas pacta en su WhatsApp personal («escribile el
+           martes»). `dry_run` por defecto TRUE en las dos escrituras; sin la clave, 401 como todo `claude/*`. */
+        Route::get('leads/{id}/compromisos', 'Api\ClaudeLeadsExternosController@compromisos_index_json')
+            ->whereNumber('id');
+        Route::post('leads/{id}/compromisos', 'Api\ClaudeLeadsExternosController@compromisos_store_json')
+            ->whereNumber('id');
+        Route::post('lead-compromisos/{id}/cancelar', 'Api\ClaudeLeadsExternosController@compromiso_cancelar_json')
+            ->whereNumber('id');
+        /* La CUALIFICACIÓN real del lead (misión seguimiento-implementacion-contextual, 1/12/2026): negocio o necesidad + interés explícito o
+           acuerdo de retomar. Sólo LEE: no manda nada ni cambia el estado del lead. */
+        Route::get('leads/{id}/cualificacion', 'Api\ClaudeLeadCualificacionController@show_json')
+            ->whereNumber('id');
+        /* Entrega real de los compromisos (misión entrega-real-compromisos, 1/12/2026): corregir el estado de un compromiso y reintentar un
+           envío que Meta no entregó. Los dos con motivo y solicitante obligatorios, auditoría en `correcciones_auditadas` y `dry_run` por
+           defecto TRUE. */
+        Route::post('lead-compromisos/{id}/corregir', 'Api\ClaudeCorreccionesDeEntregaController@corregir_compromiso_json')
+            ->whereNumber('id');
+        Route::post('lead-compromisos/{id}/reintentar', 'Api\ClaudeCorreccionesDeEntregaController@reintentar_compromiso_json')
+            ->whereNumber('id');
+        /* Etapa B: corregir la fila de un hito de la prueba gratuita que Meta no entregó (revisar | fallido | enviado). Mismos frenos. */
+        Route::post('prueba-envios/{id}/corregir', 'Api\ClaudeCorreccionesDeEntregaController@corregir_prueba_envio_json')
+            ->whereNumber('id');
+        /* Ronda 3: corregir la entrega REAL de un mensaje de soporte histórico (aceptado por la API, pero Meta informó `failed`). Sin SQL, con
+           motivo, solicitante, auditoría y `dry_run` por defecto TRUE. No envía nada. */
+        Route::post('support-messages/{id}/corregir-entrega', 'Api\ClaudeCorreccionesDeEntregaController@corregir_entrega_de_soporte_json')
+            ->whereNumber('id');
         Route::post('leads/status-batch', 'Api\ClaudeLeadsPipelineController@update_status_batch_json');
         Route::post('leads/{id}/status', 'Api\ClaudeLeadsPipelineController@update_status_json');
 
@@ -868,6 +915,24 @@ Route::middleware('claude.task.key')
         Route::post('upgrades/{id}/deploy/retry-commands', 'Api\ClaudeUpgradeOpsController@deploy_retry_commands_json');
         Route::post('upgrades/{id}/deploy/expire-stuck', 'Api\ClaudeUpgradeOpsController@deploy_expire_stuck_json');
 
+        /* ==========================================================================================
+         | Aviso "estamos actualizando el sistema" (misión aviso-actualizacion-sistema, 25/11/2026)
+         |
+         | Bloque propio y a propósito separado de las rutas de upgrades de arriba: otra misión
+         | (martin-descripcion-y-actualizaciones) también agrega rutas `claude/` en este archivo, y
+         | con cada cosa en su bloque el conflicto de merge es sólo de líneas contiguas.
+         |
+         | 🔴 Con AVISO_DE_ACTUALIZACION_HABILITADO apagado (el default) las cuatro contestan 409
+         | `aviso_apagado` y no le hablan a ningún cliente. No arrancan ningún deployment: pedir el OK
+         | a los usuarios conectados, leer cómo va, cancelarlo, y prender o soltar el aviso a mano.
+         | Los frenos están en ClaudeAvisoDeActualizacionController y están documentados en
+         | config/claude_catalog.php.
+         |========================================================================================= */
+        Route::post('upgrades/{id}/pedido-de-ok', 'Api\ClaudeAvisoDeActualizacionController@pedir_ok_json');
+        Route::get('upgrades/{id}/pedido-de-ok', 'Api\ClaudeAvisoDeActualizacionController@estado_json');
+        Route::delete('upgrades/{id}/pedido-de-ok', 'Api\ClaudeAvisoDeActualizacionController@cancelar_json');
+        Route::post('upgrades/{id}/aviso-de-actualizacion', 'Api\ClaudeAvisoDeActualizacionController@aviso_json');
+
         /* Tiendas (ecommerce) de los clientes: lectura y ACTUALIZACIÓN.
            🔴 Las dos rutas de escritura arrancan pipelines SSH reales contra el hosting de un
            negocio (compilan tienda-spa en el VPS de builds y suben SPA + API por SFTP). Los frenos
@@ -917,6 +982,19 @@ Route::middleware('claude.task.key')
         /* «El local» (misión el-local, 3/11/2026, contrato A): el reporter local de la PC de Lucas manda cada
            minuto cómo está cada slot del pool. Upsert por slot + pulso en admin_settings; no toca nada más. */
         Route::post('local/oficina', 'Api\ClaudeLocalOficinaController@store_json');
+
+        /* Seguimiento de misiones en el Admin (misión dotin-misiones-admin, 26/11/2026): la Gamer publica el estado, los
+           eventos y las preguntas de cada misión y consume las respuestas que Lucas dio en el Admin (pending, claim,
+           respuesta, applied, reject). `{slug}` es el de la misión (`cc:<slug>` en los datos). Esta clave NO registra
+           respuestas: las registra Lucas (Admin) o Dotin (conector MCP de decisiones). */
+        Route::put('missions/{slug}', [\App\Http\Controllers\Api\ClaudeMissionsController::class, 'publicar_estado'])->where('slug', '[a-z0-9][a-z0-9._-]{0,76}');
+        Route::post('missions/{slug}/events', [\App\Http\Controllers\Api\ClaudeMissionsController::class, 'publicar_evento'])->where('slug', '[a-z0-9][a-z0-9._-]{0,76}');
+        Route::post('missions/{slug}/questions', [\App\Http\Controllers\Api\ClaudeMissionsController::class, 'publicar_pregunta'])->where('slug', '[a-z0-9][a-z0-9._-]{0,76}');
+        Route::get('missions/answers/pending', [\App\Http\Controllers\Api\ClaudeMissionsController::class, 'respuestas_pendientes']);
+        Route::post('missions/answers/{id}/claim', [\App\Http\Controllers\Api\ClaudeMissionsController::class, 'reclamar_respuesta'])->whereNumber('id');
+        Route::post('missions/answers/{id}/applied', [\App\Http\Controllers\Api\ClaudeMissionsController::class, 'aplicar_respuesta'])->whereNumber('id');
+        Route::post('missions/answers/{id}/reject', [\App\Http\Controllers\Api\ClaudeMissionsController::class, 'rechazar_respuesta'])->whereNumber('id');
+        Route::get('missions/{slug}/questions/{uid}/answer', [\App\Http\Controllers\Api\ClaudeMissionsController::class, 'ver_respuesta'])->where('slug', '[a-z0-9][a-z0-9._-]{0,76}');
 
         /* Plantillas de CLIENTE (soporte). Idempotentes por `template_name`: reenviar la misma
            plantilla actualiza la fila, nunca crea una segunda, y nunca borra las que no vinieron
@@ -1006,6 +1084,17 @@ Route::middleware('claude.task.key')
         Route::post('implementations/{id}/advance', 'Api\ClaudeImplementationOpsController@advance_json')
             ->whereNumber('id');
 
+        /* El PLAN POR ETAPAS con evidencia (misión seguimiento-implementacion-contextual, 1/12/2026): las siete etapas más los hitos
+           prueba, validación, migración definitiva y aceptación, y nunca una etapa o un hito entregado sin evidencia. GET lee el plan;
+           POST plan lo activa o desactiva por implementación; POST hitos marca un hito (cumplido pide evidencia, no_aplica pide motivo).
+           🔴 dry_run por defecto TRUE en las dos escrituras. Sin migración: todo vive en implementation_stages.data. */
+        Route::get('implementations/{id}/plan', 'Api\ClaudeImplementationPlanController@show_json')
+            ->whereNumber('id');
+        Route::post('implementations/{id}/plan', 'Api\ClaudeImplementationPlanController@activar_json')
+            ->whereNumber('id');
+        Route::post('implementations/{id}/hitos', 'Api\ClaudeImplementationPlanController@hitos_json')
+            ->whereNumber('id');
+
         /* Registrar lo que se hizo POR FUERA (un WhatsApp mandado por WhatsApp Web, un mail, una llamada). 🔴 Solo
            REGISTRA: no manda nada. Escribe la huella en data.actions[] de la etapa (así el checklist del panel se
            tilda) y, con canal=whatsapp_web, el saliente del hilo con whatsapp_message_id "waweb-<uuid>" (nunca
@@ -1052,6 +1141,12 @@ Route::middleware('claude.task.key')
            seguimiento-de-implementaciones, 11/11/2026): listar, alta manual y cambios (con evento source lucas). */
         Route::get('implementation-followups', 'Api\ClaudeImplementationFollowupController@index');
         Route::post('implementation-followups', 'Api\ClaudeImplementationFollowupController@store');
+        /* Las ALERTAS del seguimiento que verifica el Coordinador (misión seguimiento-implementacion-contextual, 1/12/2026): los avisos a
+           Lucas (frenado, fallido, pedido de Martín, envío incierto, entrega_fallida y entrega_revisar) sin verificar, y la verificación.
+           Van antes de `implementation-followups/{id}` para que una ruta fija no la capture el comodín. */
+        Route::get('implementation-followups/alertas', 'Api\ClaudeImplementationFollowupController@alertas');
+        Route::post('implementation-followups/alertas/{evento}/verificar', 'Api\ClaudeImplementationFollowupController@verificar_alerta')
+            ->whereNumber('evento');
         Route::patch('implementation-followups/{id}', 'Api\ClaudeImplementationFollowupController@update')
             ->whereNumber('id');
 
@@ -1118,6 +1213,31 @@ Route::prefix('admin')->group(function () {
         ->middleware('signed')
         ->middleware('throttle:adjuntos-firmados');
 
+    /* Media del WhatsApp personal para el panel (misión wa-conversaciones-lead): URL FIRMADA propia, sin token, igual que los adjuntos de
+       arriba. La URI no contiene `whatsapp-personal` a propósito: las rutas de ese número son sólo de agentes (siete, fijadas por test) y
+       el panel sólo recibe esta URL dentro de una respuesta autorizada de las conversaciones de una oportunidad. */
+    Route::get('conversation-personal-media/{id}/file', [\App\Http\Controllers\PipelineOpportunityConversationsController::class, 'personal_media_file'])
+        ->name('conversation.personal.media.file')
+        ->whereNumber('id')
+        ->withoutMiddleware('throttle:api')
+        ->middleware('signed')
+        ->middleware('throttle:adjuntos-firmados');
+
+    /* WhatsApp PERSONAL de Lucas (número en coexistencia con Kapso), sólo para agentes (misión wa-personal-coexistencia).
+     * `admin.solo_agente` va ANTES de `admin.solo_leads`: un humano o un `solo_leads` recibe 404 y no se entera de que existe.
+     * Ninguna de estas rutas está bajo `claude/*` ni en `whatsapp-config`. */
+    Route::middleware(['auth:sanctum', 'admin.solo_agente', 'admin.solo_leads'])
+        ->prefix('whatsapp-personal')
+        ->group(function () {
+            Route::get('estado', [\App\Http\Controllers\Api\WhatsappPersonalController::class, 'estado']);
+            Route::get('plantillas', [\App\Http\Controllers\Api\WhatsappPersonalController::class, 'plantillas']);
+            Route::get('chats', [\App\Http\Controllers\Api\WhatsappPersonalController::class, 'chats']);
+            Route::get('chats/{telefono}/mensajes', [\App\Http\Controllers\Api\WhatsappPersonalController::class, 'mensajes']);
+            Route::post('chats/{telefono}/leer', [\App\Http\Controllers\Api\WhatsappPersonalController::class, 'leer']);
+            Route::get('mensajes/{id}/media', [\App\Http\Controllers\Api\WhatsappPersonalController::class, 'media'])->whereNumber('id');
+            Route::post('enviar', [\App\Http\Controllers\Api\WhatsappPersonalController::class, 'enviar']);
+        });
+
     // `admin.solo_leads` (E5): perfil «Sólo Leads». Con el flag apagado vuelve en la primera línea; con él
     // encendido sólo deja pasar lo de AdminSoloLeadsPolicy. Toda ruta autenticada nueva debe pasar por acá.
     Route::middleware(['auth:sanctum', 'admin.solo_leads'])->group(function () {
@@ -1145,6 +1265,12 @@ Route::prefix('admin')->group(function () {
         Route::post('client', [ClientController::class, 'store_json']);
         Route::put('client/{id}', [ClientController::class, 'update_json']);
         Route::delete('client/{id}', [ClientController::class, 'destroy_json']);
+
+        /* Marcas «requiere actualización» (misión martin-descripcion-y-actualizaciones, contrato C6): listado por
+           cliente, alta idempotente por external_key y resolución manual. */
+        Route::get('client-upgrade-marks', [\App\Http\Controllers\ClientUpgradeMarkController::class, 'index']);
+        Route::post('client-upgrade-marks', [\App\Http\Controllers\ClientUpgradeMarkController::class, 'store']);
+        Route::patch('client-upgrade-marks/{id}/resolve', [\App\Http\Controllers\ClientUpgradeMarkController::class, 'resolve'])->whereNumber('id');
 
         // Configuración fiscal (AFIP) propia de ComercioCity: fila única, GET/PUT.
         Route::get('comerciocity-afip-config', [ComerciocityAfipConfigController::class, 'show_json']);
@@ -1218,6 +1344,8 @@ Route::prefix('admin')->group(function () {
         Route::post('client/{id}/prueba/reanudar', [\App\Http\Controllers\ClientImplementacionContratadaController::class, 'reanudar_json'])->whereNumber('id');
         Route::get('lead/{leadId}/prueba', [\App\Http\Controllers\PruebaInstanciaController::class, 'prueba_del_lead_json']);
         Route::put('lead/{leadId}/prueba', [\App\Http\Controllers\PruebaInstanciaController::class, 'cambiar_dias_del_lead_json']);
+        /* Link del sistema que el lead tiene instalado (misión ficha-lead-prueba): sólo si está haciendo la prueba. */
+        Route::put('lead/{leadId}/prueba/link', [\App\Http\Controllers\PruebaInstanciaController::class, 'guardar_link_del_lead_json']);
         Route::get('prueba/instancias', [\App\Http\Controllers\PruebaInstanciaController::class, 'index_json']);
         Route::post('prueba/instancias/mantener', [\App\Http\Controllers\PruebaInstanciaController::class, 'mantener_json']);
         Route::post('prueba/instancias/{id}/dormir', [\App\Http\Controllers\PruebaInstanciaController::class, 'dormir_json']);
@@ -1406,6 +1534,8 @@ Route::prefix('admin')->group(function () {
         Route::post('lead/{id}/marcar-respondido', [LeadChatsController::class, 'marcar_respondido_json'])->where('id', '[0-9]+');
         Route::get('lead/{id}', [LeadController::class, 'show_json']);
         Route::post('lead', [LeadController::class, 'store_json']);
+        /* Alta de un lead de otro medio (referido, WhatsApp personal, llamada): misión leads-referidos-compromisos, E1. */
+        Route::post('lead/externo', [\App\Http\Controllers\LeadAltaExternaController::class, 'store_json']);
         Route::put('lead/{id}', [LeadController::class, 'update_json']);
         Route::delete('lead/{id}', [LeadController::class, 'destroy_json']);
         Route::post('lead/{id}/send-presentation-mail', [LeadController::class, 'send_presentation_mail_json']);
@@ -1422,6 +1552,9 @@ Route::prefix('admin')->group(function () {
         /* Marca manual "el lead ya no recibe mensajes": saca sus entregas fallidas del rojo de la
            grilla, que está reservado para lo que se puede reintentar. Es un toggle. */
         Route::put('lead/{id}/toggle-no-recibe-mensajes', [LeadController::class, 'toggle_no_recibe_mensajes_json']);
+        /* Bloqueo del número de WhatsApp de la ficha (misión bloquear-numero-lead): se bloquea el número completo, no el lead. */
+        Route::get('lead/{id}/whatsapp-block', [LeadController::class, 'whatsapp_block_show_json'])->whereNumber('id');
+        Route::put('lead/{id}/whatsapp-block', [LeadController::class, 'whatsapp_block_update_json'])->whereNumber('id');
         Route::post('lead/{id}/promote', [LeadController::class, 'store_promote_json']);
         Route::post('lead/{id}/promote-to-client', [LeadController::class, 'promote_to_client_json']);
         Route::post('lead/{id}/run-user-setup', [LeadController::class, 'run_user_setup_json']);
@@ -1662,6 +1795,13 @@ Route::prefix('admin')->group(function () {
            agentes del mostrador, bandeja «Para Lucas», oficinas y eventos—, con cache de 20 s. */
         Route::get('local/escena', [\App\Http\Controllers\Api\LocalEscenaController::class, 'escena_json']);
         Route::post('local/misiones/{id}/iniciar', [\App\Http\Controllers\Api\LocalMisionesController::class, 'iniciar'])->whereNumber('id');
+        /* Detalle (pedido del cliente + prompt) y edición del prompt de una misión pendiente (misión local-detalle-mision).
+           `{mission_id}` es el id de support_codex_missions, no el del ticket. */
+        Route::get('local/misiones/{mission_id}/detalle', [\App\Http\Controllers\Api\LocalMisionesController::class, 'detalle'])->whereNumber('mission_id');
+        Route::put('local/misiones/{mission_id}/prompt', [\App\Http\Controllers\Api\LocalMisionesController::class, 'editar'])->whereNumber('mission_id');
+        /* Respuesta de Lucas a una decisión ORDINARIA de una misión (misión dotin-misiones-admin, 26/11/2026). Las preguntas
+           sensibles nunca se registran por acá (403 `requiere_ok_personal`). */
+        Route::post('local/missions/{slug}/questions/{uid}/answer', [\App\Http\Controllers\Api\AdminMissionsController::class, 'responder'])->where('slug', '[a-z0-9][a-z0-9._-]{0,76}');
 
         /* Agenda personal tipo Structured (misión agenda-admin, 31/10/2026): la vista de abajo de
            las tarjetas del Inicio y la pantalla /agenda. Cada admin ve y opera SOLO sus tareas: una
@@ -1716,6 +1856,8 @@ Route::prefix('admin')->group(function () {
         Route::post('support-message/{id}/approve-ai-draft', [\App\Http\Controllers\Api\SupportMessageController::class, 'approve_ai_draft']);
         Route::post('support-message/{id}/discard-ai-draft', [\App\Http\Controllers\Api\SupportMessageController::class, 'discard_ai_draft']);
         Route::patch('support-ticket/{id}/attention', [\App\Http\Controllers\Api\SupportTicketController::class, 'attention']);
+        Route::patch('support-ticket/{id}/pin', [\App\Http\Controllers\Api\SupportTicketController::class, 'pin'])->whereNumber('id');
+        Route::patch('support-ticket/{id}/mark-unread', [\App\Http\Controllers\Api\SupportTicketController::class, 'mark_unread'])->whereNumber('id');
         Route::post('support-ticket/{id}/toggle-claude-auto-reply', [\App\Http\Controllers\Api\SupportTicketController::class, 'toggle_claude_auto_reply']);
         Route::post('support-ticket/{id}/toggle-requiere-verificacion', [\App\Http\Controllers\Api\SupportTicketController::class, 'toggle_requiere_verificacion']);
         Route::post('support-ticket/{ticket_id}/typing', [\App\Http\Controllers\Api\SupportMessageController::class, 'typing']);
@@ -1982,6 +2124,9 @@ Route::prefix('admin')->group(function () {
         Route::get('pipeline-opportunities', [PipelineOpportunityController::class, 'index_json']);
         Route::get('pipeline-opportunities/agenda', [PipelineOpportunityController::class, 'agenda_json']);
         Route::get('pipeline-opportunities/{id}', [PipelineOpportunityController::class, 'show_json'])->whereNumber('id');
+        /* Conversaciones de WhatsApp del sujeto de la oportunidad (misión wa-conversaciones-lead): resumen por canal y mensajes. */
+        Route::get('pipeline-opportunities/{id}/conversaciones', [\App\Http\Controllers\PipelineOpportunityConversationsController::class, 'summary_json'])->whereNumber('id');
+        Route::get('pipeline-opportunities/{id}/conversaciones/{canal}', [\App\Http\Controllers\PipelineOpportunityConversationsController::class, 'messages_json'])->whereNumber('id');
         Route::put('pipeline-opportunities/{id}', [PipelineOpportunityController::class, 'update_json'])->whereNumber('id');
         Route::post('pipeline-opportunities/{id}/move', [PipelineOpportunityController::class, 'move_json'])->whereNumber('id');
         Route::post('pipeline-opportunities/{id}/notes', [PipelineOpportunityController::class, 'store_note_json'])->whereNumber('id');
@@ -1990,6 +2135,21 @@ Route::prefix('admin')->group(function () {
         /* Tablero de Juan (misión embudo-juan-pipeline): «Registrar llamada», «Mis tareas» y la búsqueda de candidatos. */
         Route::post('lead/{id}/llamadas', [LeadLlamadaController::class, 'store_json'])->whereNumber('id');
         Route::get('lead/{id}/llamadas', [LeadLlamadaController::class, 'index_json'])->whereNumber('id');
+
+        /* Compromisos de contacto con el lead (misión leads-referidos-compromisos, E2). Ninguna de estas rutas le escribe al lead. */
+        Route::get('lead/{id}/compromisos', [\App\Http\Controllers\LeadCompromisoController::class, 'index_json'])->whereNumber('id');
+        Route::post('lead/{id}/compromisos', [\App\Http\Controllers\LeadCompromisoController::class, 'store_json'])->whereNumber('id');
+        Route::put('lead-compromisos/{id}', [\App\Http\Controllers\LeadCompromisoController::class, 'update_json'])->whereNumber('id');
+        Route::post('lead-compromisos/{id}/cancelar', [\App\Http\Controllers\LeadCompromisoController::class, 'cancelar_json'])->whereNumber('id');
+
+        /* Grabación de la llamada de Juan (misión leads-referidos-compromisos, E3): subida por partes de 4 MB, estado y reintento.
+           Sólo suben y transcriben un audio: ninguna le escribe al lead (las puede usar el perfil «Sólo Leads»). */
+        Route::post('lead/{id}/llamadas/{llamada_id}/grabacion', [\App\Http\Controllers\LeadLlamadaGrabacionController::class, 'iniciar_json'])->whereNumber('id')->whereNumber('llamada_id');
+        Route::post('lead/{id}/llamadas/{llamada_id}/grabacion/partes', [\App\Http\Controllers\LeadLlamadaGrabacionController::class, 'parte_json'])->whereNumber('id')->whereNumber('llamada_id');
+        Route::post('lead/{id}/llamadas/{llamada_id}/grabacion/completar', [\App\Http\Controllers\LeadLlamadaGrabacionController::class, 'completar_json'])->whereNumber('id')->whereNumber('llamada_id');
+        Route::post('lead/{id}/llamadas/{llamada_id}/grabacion/reintentar', [\App\Http\Controllers\LeadLlamadaGrabacionController::class, 'reintentar_json'])->whereNumber('id')->whereNumber('llamada_id');
+        Route::post('lead/{id}/llamadas/{llamada_id}/grabacion/resumir', [\App\Http\Controllers\LeadLlamadaGrabacionController::class, 'resumir_json'])->whereNumber('id')->whereNumber('llamada_id');
+        Route::get('lead/{id}/llamadas/{llamada_id}/grabacion', [\App\Http\Controllers\LeadLlamadaGrabacionController::class, 'mostrar_json'])->whereNumber('id')->whereNumber('llamada_id');
         Route::get('lead-tablero/mis-tareas', [LeadTableroController::class, 'mis_tareas_json']);
         Route::get('lead-tablero/candidatos', [LeadTableroController::class, 'candidatos_json']);
         Route::post('lead-tablero/tareas/{id}/hecha', [LeadTableroController::class, 'tarea_hecha_json'])->whereNumber('id');
@@ -2019,6 +2179,28 @@ Route::prefix('admin')->group(function () {
         Route::get('client/{clientId}/reset-datos/registros', [\App\Http\Controllers\ClientResetDatosController::class, 'registros_json']);
     });
 });
+
+/* Conector MCP de sólo lectura (misión dots-openclaw, 25/11/2026): registro dinámico de clientes, token y el
+   endpoint JSON-RPC. Públicos a nivel de ruta: cada uno hace su propia validación (el registro sólo acepta los
+   redirects de ChatGPT, el token exige código + PKCE o refresh, el endpoint exige bearer). Con `mcp.enabled = false`
+   dan 404. Los metadatos y la pantalla de consentimiento están en web.php. */
+Route::post('/mcp/oauth/register', [\App\Http\Controllers\Api\McpOauthController::class, 'registrar_json'])->withoutMiddleware('throttle:api')->middleware('throttle:mcp-registro');
+Route::post('/mcp/oauth/token', [\App\Http\Controllers\Api\McpOauthController::class, 'token_json'])->withoutMiddleware('throttle:api')->middleware('throttle:mcp-token');
+Route::post('/mcp', [\App\Http\Controllers\Api\McpController::class, 'mensaje'])->withoutMiddleware('throttle:api')->middleware('throttle:mcp-endpoint');
+Route::match(['GET', 'DELETE'], '/mcp', [\App\Http\Controllers\Api\McpController::class, 'no_permitido']);
+/* WhatsApp directo desde Dotin/ChatGPT (misión dotin-whatsapp-admin, 26/11/2026): dos recursos OAuth separados, uno de
+   lectura (`whatsapp.read`) y otro de envío (`whatsapp.send`). Con `mcp.whatsapp_enabled = false` (el default) dan 404. */
+Route::post('/mcp/whatsapp', [\App\Http\Controllers\Api\McpController::class, 'mensaje_whatsapp'])->withoutMiddleware('throttle:api')->middleware('throttle:mcp-endpoint');
+Route::post('/mcp/whatsapp-envio', [\App\Http\Controllers\Api\McpController::class, 'mensaje_whatsapp_envio'])->withoutMiddleware('throttle:api')->middleware('throttle:mcp-endpoint');
+Route::get('/mcp/whatsapp', [\App\Http\Controllers\Api\McpController::class, 'no_permitido_whatsapp']);
+Route::delete('/mcp/whatsapp', [\App\Http\Controllers\Api\McpController::class, 'no_permitido_whatsapp']);
+Route::get('/mcp/whatsapp-envio', [\App\Http\Controllers\Api\McpController::class, 'no_permitido_whatsapp']);
+Route::delete('/mcp/whatsapp-envio', [\App\Http\Controllers\Api\McpController::class, 'no_permitido_whatsapp']);
+/* Decisiones de misiones desde Dotin/ChatGPT (misión dotin-misiones-admin, 26/11/2026): un recurso OAuth propio
+   (`missions.answer`) que sólo registra respuestas a preguntas ORDINARIAS. Con `mcp.decisiones_enabled = false` (el default) da 404. */
+Route::post('/mcp/decisiones', [\App\Http\Controllers\Api\McpController::class, 'mensaje_decisiones'])->withoutMiddleware('throttle:api')->middleware('throttle:mcp-endpoint');
+Route::get('/mcp/decisiones', [\App\Http\Controllers\Api\McpController::class, 'no_permitido_decisiones']);
+Route::delete('/mcp/decisiones', [\App\Http\Controllers\Api\McpController::class, 'no_permitido_decisiones']);
 
 // Debug: control del tiempo virtual (solo accesible en local — el controller aborta 404 en producción)
 Route::get('/debug/virtual-time', [DebugVirtualTimeController::class, 'show']);

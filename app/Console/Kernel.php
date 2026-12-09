@@ -22,14 +22,32 @@ class Kernel extends ConsoleKernel
         $schedule->exec(self::artisan_sin_el_lock_del_cron('support:check-codex-health'))
             ->everyMinute()->withoutOverlapping(2)->runInBackground();
         $schedule->command('support:notify-attention')->everyMinute()->withoutOverlapping(5);
+        /* Misión push-mensajes-por-aprobar: push por cada mensaje (lead, soporte, chat de la demo) que espera el ok de una persona. */
+        $schedule->exec(self::artisan_sin_el_lock_del_cron('pending-approvals:notify'))->everyMinute()->withoutOverlapping(5)->runInBackground();
         $schedule->exec(self::artisan_sin_el_lock_del_cron('support:notify-blocked-migrations'))
             ->everyMinute()->withoutOverlapping(5)->runInBackground();
         if (\App\Services\SupportScheduledUpgradeService::enabled()) {
             $schedule->exec(self::artisan_sin_el_lock_del_cron('support:process-scheduled-upgrades'))
                 ->everyMinute()->withoutOverlapping(5)->runInBackground();
         }
+        /* Retención del WhatsApp personal de Lucas (misión wa-personal-coexistencia): borra los mensajes de más de
+         * 90 días y los chats que quedan vacíos. De madrugada, cuando nadie está escribiendo. */
+        $schedule->command('whatsapp:personal-depurar')->dailyAt('04:10')->withoutOverlapping();
+
         // Una vez por día alcanza: un cliente se queda sin teléfono cargado una vez, no cada cinco minutos.
         $schedule->command('support:check-clients-without-phone')->dailyAt('09:00');
+
+        /* Marcas «requiere actualización» (misión martin-descripcion-y-actualizaciones, 25/11/2026): cada hora mira si
+         * salió una versión que contiene cada corrección pendiente (GitHub, sólo si hay versiones nuevas o la marca se
+         * resolvió por fecha) y resuelve las que el cliente ya instaló. El cierre de un upgrade lo dispara además al
+         * instante; esto cubre lo que se haya perdido. */
+        $schedule->command('client-upgrade-marks:refresh')->hourly()->withoutOverlapping(30);
+
+        /* Misión onboarding-conversacional-whatsapp: le pregunta a la empresa de cada cliente con una implementación de
+         * Agentes de IA abierta si el dueño ya contó su negocio (formulario de la app o los temas esenciales por
+         * WhatsApp) y marca solo el hito `onboarding_completado`. Cada media hora alcanza (el dueño no lo nota) y
+         * `withoutOverlapping` porque el barrido le pega al `empresa-api` de cada cliente, uno atrás del otro. */
+        $schedule->command('agentes:sincronizar-onboarding')->cron('*/30 * * * *')->withoutOverlapping(10);
 
         /* Los informes de la mañana del mostrador, por WhatsApp, a los dueños con el asistente por
          * WhatsApp prendido (misión asistente-por-whatsapp, 16/9/2026).
@@ -66,6 +84,22 @@ class Kernel extends ConsoleKernel
         $schedule->exec(self::artisan_sin_el_lock_del_cron('asistente:enviar-avisos'))
             ->everyMinute()
             ->withoutOverlapping(10)
+            ->runInBackground();
+
+        /* Los teléfonos de los empleados, cada hora (misión asistente-empleados, 3/12/2026).
+         *
+         * El admin reconoce a un empleado que le escribe al asistente por el teléfono que tiene cargado en
+         * `client_employees`, y ese número sale del usuario del empleado en el sistema del cliente. Antes lo
+         * copiaba sólo el botón de la ficha; ahora lo copia este comando, y sólo aplica lo que el sistema
+         * del cliente confirma que filtró por dueño (`filtrado_por_dueno`).
+         *
+         * Mismo molde que `asistente:enviar-avisos`: en segundo plano y sin heredar el candado del cron
+         * (le pega en serie al `empresa-api` de cada cliente, y en primer plano clavaría `schedule:run`), y
+         * con `withoutOverlapping(30)` puesto a mano porque el default del candado son 24 HORAS: una corrida
+         * que muera sin soltarlo dejaría sin sincronizar todo un día. */
+        $schedule->exec(self::artisan_sin_el_lock_del_cron('asistente:sincronizar-empleados'))
+            ->hourly()
+            ->withoutOverlapping(30)
             ->runInBackground();
 
         /* Los recordatorios de la Agenda por WhatsApp: «recordame el viernes a las 10 que…» (misión
@@ -186,6 +220,16 @@ class Kernel extends ConsoleKernel
             ->withoutOverlapping(10);
 
         $schedule->command('leads:check-followups')->everyTwoHours();
+
+        /* El motor de compromisos de contacto (misión leads-referidos-compromisos, E2): cada minuto toma los compromisos vencidos y
+         * los ejecuta (tarea para Juan o mensaje de Martín) o los re-evalúa con IA. Con `lead_compromisos_activo` apagado no hace nada.
+         * 🔴 En segundo plano y sin heredar el candado del cron (`artisan_sin_el_lock_del_cron()`): la re-evaluación y la redacción
+         * llaman a la IA (hasta 30 s) y en primer plano clavarían `schedule:run`. `withoutOverlapping(10)` con el número a mano: el
+         * default del candado son 24 HORAS. Además cada compromiso se toma con su propio candado en la base. */
+        $schedule->exec(self::artisan_sin_el_lock_del_cron('leads:compromisos'))
+            ->everyMinute()
+            ->withoutOverlapping(10)
+            ->runInBackground();
 
         /* Estado de las plantillas de WhatsApp en Meta (misión plantillas-meta-y-leads-humano,
          * 13/10/2026).
@@ -418,6 +462,24 @@ class Kernel extends ConsoleKernel
         // OpenAI puede tardar más de un minuto por imagen. Una tanda no debe demorar las otras colas.
         $schedule->exec(self::artisan_sin_el_lock_del_cron(
             'queue:work database --queue=' . \App\Jobs\GenerarImagenOpenAiJob::COLA . ' --max-time=60 --stop-when-empty'
+        ))
+            ->everyMinute()
+            ->runInBackground();
+
+        /*
+         * Worker de la cola `transcripciones` (misión leads-referidos-compromisos, E3, 26/11/2026): transcribir la grabación de una
+         * llamada de Juan son varios pedidos a OpenAI y una llamada larga tarda varios minutos. Cola y worker propios para que no
+         * demore a los demás jobs (ni al revés).
+         *
+         * 🔴 `--timeout=1500` (25 minutos) es el mismo número que `TranscribirGrabacionDeLlamadaJob::$timeout`, y los dos tienen que
+         * quedar DEBAJO del `retry_after` de la conexión `database` (2400, `config/queue.php`): si no, el job se vuelve a ofrecer mientras
+         * sigue corriendo. Sin `--timeout` el worker usaría 60 s y mataría la transcripción a la mitad.
+         * 🔴 `--queue=…` va en el MEDIO del comando a propósito, igual que el del asistente: así el texto
+         * `queue:work database --stop-when-empty` sigue identificando a UN solo evento (el worker de `default`), que es lo que fija
+         * `SchedulerSinElLockDelCronTest`. Sin `withoutOverlapping()` por el mismo motivo que los otros: serializaría la cola.
+         */
+        $schedule->exec(self::artisan_sin_el_lock_del_cron(
+            'queue:work database --queue=' . \App\Models\LeadLlamadaGrabacion::COLA . ' --timeout=1500 --stop-when-empty'
         ))
             ->everyMinute()
             ->runInBackground();

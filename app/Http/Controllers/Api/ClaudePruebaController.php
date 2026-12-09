@@ -174,6 +174,9 @@ class ClaudePruebaController extends Controller
                 : null,
             /* Qué le sale HOY, con las mismas reglas que el empujón de las 10:00 y sin mandar nada. */
             'hoy'            => $hoy,
+            /* Por qué NO salió el empujón en los últimos días (acuerdo vigente, contacto humano, acompañamiento, tope…): las últimas 10, la más
+               nueva primero. Un acuerdo viejo que sigue trabando a un cliente se ve acá (misión seguimiento-implementacion-contextual). */
+            'omisiones'      => \App\Services\Prueba\GuardaDeContextoDelEmpujeService::omisiones_de((int) $client->id, 10),
             'envios'         => $envios,
             'ultimo_mensaje' => $this->ultimo_mensaje($client),
             'encuesta'       => $encuesta !== null ? $encuesta->resumen() : null,

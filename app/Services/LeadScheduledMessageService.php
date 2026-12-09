@@ -672,6 +672,8 @@ class LeadScheduledMessageService
     /**
      * Los frenos propios de un paso de seguimiento del embudo (E3), en este orden:
      *  1. el interruptor del flujo de entrada está apagado → se cancela (`flujo_apagado`);
+     *  1b. (U7) el lead salió del embudo, es un cliente o lo último que escribió es una autorrespuesta → se cancela (`fuera_del_embudo`,
+     *      `es_cliente`, `autorrespuesta`), antes de cualquier espera;
      *  2. el lead ya no está en el estado para el que se programó → se cancela (`cambio_de_estado`);
      *  3. hay una conversación a medio contestar (pregunta sin contestar, sugerencia sin enviar o generación de la IA
      *     agendada) → se pospone 60 minutos, y si ya no entra en la ventana de 24 h o en la franja se cancela
@@ -689,8 +691,57 @@ class LeadScheduledMessageService
             return $this->marcar_cancelado($programado, LeadScheduledMessage::CANCELED_FLUJO_APAGADO);
         }
 
+        /* Freno 0 (misión leads-referidos-compromisos, E2): hay un compromiso de contacto vigente, el seguimiento genérico se
+           suspende. Con el motor apagado no frena nada. */
+        if (LeadCompromisoService::suspende_los_seguimientos($lead)) {
+            return $this->marcar_cancelado($programado, LeadScheduledMessage::CANCELED_COMPROMISO_VIGENTE);
+        }
+
+        /* Frenos de ruido (simulación del embudo, U7). 🔴 Van ANTES de la espera por conversación pendiente: un lead que escribió algo
+           sin contestar tiene que ver cancelado el paso, no pospuesto 60 minutos para salir después igual.
+           - salió del embudo de ventas (cliente con un reclamo de soporte);
+           - su número es el de un cliente (Soporte lo atiende, no ventas);
+           - lo último que escribió es la autorrespuesta de un comercio. */
+        if (trim((string) $lead->fuera_del_embudo_motivo) !== '') {
+            return $this->marcar_cancelado($programado, LeadScheduledMessage::CANCELED_FUERA_DEL_EMBUDO);
+        }
+        if ((new ClientPhoneDirectory())->es_lead_de_un_cliente($lead)) {
+            return $this->marcar_cancelado($programado, LeadScheduledMessage::CANCELED_ES_CLIENTE);
+        }
+        if (LeadPideBajaDetector::el_ultimo_entrante_es_autorrespuesta($lead)) {
+            return $this->marcar_cancelado($programado, LeadScheduledMessage::CANCELED_AUTORRESPUESTA);
+        }
+        /* Dado de baja (el lead pidió que no le escribamos más, o una persona lo marcó): también antes de la espera, porque la
+           confirmación de la baja queda como «conversación a medio contestar» y pospondría el paso en vez de cancelarlo. */
+        if ($lead->no_recibe_mensajes_at !== null) {
+            return $this->marcar_cancelado($programado, LeadScheduledMessage::CANCELED_LEAD_NO_RECIBE);
+        }
+
+        /* Ronda 7 (Omar #2486): un lead escalado (después de los frenos de ruido, que tienen su propio motivo) a una persona con motivo no recibe seguimientos de venta mientras siga escalado. */
+        if (LeadEmbudoSeguimientosService::esta_escalado_con_motivo($lead)) {
+            return $this->marcar_cancelado($programado, LeadScheduledMessage::CANCELED_ESCALADO);
+        }
+
         if ((string) $lead->status !== (string) $programado->estado_lead_al_programar) {
             return $this->marcar_cancelado($programado, LeadScheduledMessage::CANCELED_CAMBIO_DE_ESTADO);
+        }
+
+        /* Ronda 2 del modo «prueba y reunión»: los pasos `link_*` (con el link de la prueba) que quedaron pendientes de antes del modo no salen. */
+        if (LeadPruebaYReunionService::activo() && strpos((string) $programado->paso_embudo, 'link_') === 0) {
+            return $this->marcar_cancelado($programado, LeadScheduledMessage::CANCELED_SIN_LINK_EN_EL_MODO);
+        }
+
+        /* Charla antes de la demo: una fila programada ANTES de prender la charla guarda el texto viejo (las dos formas, la prueba gratis) o es
+           la plantilla del día 3 que ofrece el link. El día 3 no sale; los textos se reemplazan por el de la charla vigente. Reusa
+           `CANCELED_REANCLADO` (no hay constante propia). */
+        if (LeadEmbudoSeguimientosService::no_sale_en_la_charla($programado, $lead)) {
+            return $this->marcar_cancelado($programado, LeadScheduledMessage::CANCELED_REANCLADO);
+        }
+        LeadEmbudoSeguimientosService::poner_el_texto_de_la_charla($programado, $lead);
+
+        /* Modo «prueba y reunión»: la página a los 30 minutos no se manda si ya salió un mensaje nuestro con comerciocity.com después de programarla. */
+        if ((string) $programado->paso_embudo === 'nuevo_30m' && $this->ya_se_le_dio_la_pagina($programado)) {
+            return $this->marcar_cancelado($programado, LeadScheduledMessage::CANCELED_YA_TIENE_LA_PAGINA);
         }
 
         if (! LeadEmbudoSeguimientosService::hay_conversacion_pendiente($lead)) {
@@ -714,6 +765,39 @@ class LeadScheduledMessageService
         $programado->save();
 
         return LeadScheduledMessage::STATUS_PENDIENTE;
+    }
+
+    /**
+     * ¿Ya le salió al lead, después de programado este paso, un mensaje nuestro (del sistema, de la IA o de un setter) que lleva la página
+     * comerciocity.com? Se mira lo efectivamente enviado (el texto editado, si lo hubo) y no los eventos de estado.
+     *
+     * @param LeadScheduledMessage $programado Paso `nuevo_30m`.
+     *
+     * @return bool
+     */
+    private function ya_se_le_dio_la_pagina(LeadScheduledMessage $programado): bool
+    {
+        $desde = $programado->created_at;
+
+        $mensajes = LeadMessage::query()
+            ->where('lead_id', (int) $programado->lead_id)
+            ->whereIn('sender', ['sistema', 'setter'])
+            ->where('status', 'enviado')
+            ->where('is_status_event', false)
+            ->whereNotNull('sent_at')
+            ->when($desde !== null, function ($query) use ($desde) {
+                $query->where('sent_at', '>=', $desde);
+            })
+            ->get();
+
+        foreach ($mensajes as $mensaje) {
+            $texto = trim((string) ($mensaje->edited_content !== null && trim((string) $mensaje->edited_content) !== '' ? $mensaje->edited_content : $mensaje->content));
+            if ($texto !== '' && LeadFlujoEntradaService::cumple_el_ancla('pagina', $texto)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

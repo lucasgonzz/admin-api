@@ -10,6 +10,7 @@ use App\Models\Implementation;
 use App\Models\ImplementationStage;
 use App\Models\Lead;
 use App\Models\SupportTicket;
+use App\Services\ImplementationPlan\FlujoDesdeLaPruebaService;
 use App\Services\Pipelines\PipelineRuleException;
 use App\Services\Pipelines\TableroDeJuanService;
 use App\Services\Prueba\PruebaCicloService;
@@ -126,6 +127,9 @@ class ImplementacionContratadaService
             'estado'                      => (string) $client->implementacion_contratada,
             'paquetes'                    => array_values((array) $client->implementacion_paquetes),
             'importa_soporte'             => $this->importa_soporte($client),
+            /* Clave heredada del contrato con soporte.py. Desde el 02/12/2026 (la implementación sólo se contrata) el Excel gratis
+               no existe: va SIEMPRE en false, para que un Soporte que todavía la lea no ofrezca nada gratis. */
+            'excel_gratis_disponible'     => false,
             'articulos_los_importa_lucas' => $this->articulos_los_importa_lucas($client),
             'mitad_pagada_at'             => $this->fecha($client->implementacion_mitad_pagada_at),
             'articulos_recibidos_at'      => $this->fecha($client->implementacion_articulos_recibidos_at),
@@ -184,6 +188,13 @@ class ImplementacionContratadaService
 
         if ($en_prueba && ! $this->esta_pausada($client)) {
             $this->pausar_prueba($client);
+        }
+
+        /* Flujo nuevo desde la prueba (1/12/2026): un cliente `no` con marcador que contrata recalcula sus etapas omitidas (las 3, 4 y 6
+           vuelven a correr). Sin marcador esto no hace nada y `fijar()` es el de siempre. */
+        $existente = Implementation::query()->where('client_id', $client->id)->orderByDesc('id')->first();
+        if ($existente !== null) {
+            app(FlujoDesdeLaPruebaService::class)->recalcular_al_pagar($existente, $client);
         }
 
         $this->iniciar_la_implementacion($client);
@@ -430,6 +441,10 @@ class ImplementacionContratadaService
             $this->agregar_nota($client, 'Artículos importados OK: sigue la implementación.');
         }
 
+        /* Flujo nuevo desde la prueba (1/12/2026): los datos quedaron CARGADOS; si además están VALIDADOS por el dueño, empiezan los 7 días.
+           Sin marcador (todo lo existente) no hace nada. */
+        app(FlujoDesdeLaPruebaService::class)->evaluar_inicio_del_plazo($client->fresh());
+
         return $client->fresh();
     }
 
@@ -501,6 +516,10 @@ class ImplementacionContratadaService
             $implementacion->save();
 
             $this->agregar_nota($client, 'La prueba ya está instalada: se saltean las etapas 1 y 2.');
+
+            /* Flujo nuevo desde la prueba (1/12/2026): si el cliente viene de la prueba y la implementación nace después del corte, se marca (y
+               se omite la etapa 5 «Entrega»). Si no, la implementación sigue como siempre. */
+            app(FlujoDesdeLaPruebaService::class)->marcar_al_nacer($implementacion->fresh(), $client);
         });
     }
 

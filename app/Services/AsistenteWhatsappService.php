@@ -37,7 +37,23 @@ use Illuminate\Support\Facades\Log;
  */
 class AsistenteWhatsappService
 {
-    public function dueno_por_telefono_exacto(string $phone, bool $para_habilitar_prueba = false): ?Client
+    /**
+     * Resuelve al dueño de un negocio por su teléfono, con comparación estricta.
+     *
+     * Por defecto un teléfono que figura en `client_employees` NO es de un dueño (devuelve null). Con
+     * `$ignorar_empleados` esa regla no se aplica: es lo que usa el número del asistente para que un dueño
+     * cuyo teléfono quedó sincronizado como empleado entre igual como dueño (misión asistente-empleados, ronda 2).
+     * 🔴 Ignora sólo a los contactos VINCULADOS a un usuario de empresa (`empresa_employee_id`, los que crea
+     * el sync); un contacto cargado a mano con ese teléfono sigue excluyéndolo, como siempre (decisión de
+     * `TelefonoPersonalDelDuenoTest::test_un_empleado_con_el_numero_personal_sigue_excluido`).
+     *
+     * @param string $phone                 Teléfono del remitente.
+     * @param bool   $para_habilitar_prueba Con true, los casos ambiguos devuelven null.
+     * @param bool   $ignorar_empleados     Con true, no descarta teléfonos de contactos vinculados a empresa.
+     *
+     * @return Client|null
+     */
+    public function dueno_por_telefono_exacto(string $phone, bool $para_habilitar_prueba = false, bool $ignorar_empleados = false): ?Client
     {
         if (trim($phone) === '') {
             return null;
@@ -47,6 +63,13 @@ class AsistenteWhatsappService
             ->whereNotNull('phone')
             ->where('phone', '!=', '')
             ->get();
+
+        /* Con `$ignorar_empleados` sólo se descartan los contactos cargados a mano (sin vínculo). */
+        if ($ignorar_empleados) {
+            $client_employees = $client_employees->filter(function (ClientEmployee $contacto) {
+                return (int) $contacto->empresa_employee_id <= 0;
+            });
+        }
 
         foreach ($client_employees as $client_employee) {
             if (WhatsappNormalizer::equals_estricto((string) $client_employee->phone, $phone)) {
@@ -115,6 +138,116 @@ class AsistenteWhatsappService
     }
 
     /**
+     * Reconoce al EMPLEADO de un negocio por el teléfono con el que le escribe al número del asistente.
+     *
+     * Misión asistente-empleados (3/12/2026). Se compara con `WhatsappNormalizer::equals_estricto` y no
+     * con la comparación laxa de soporte: un falso positivo le abriría el asistente a alguien con los datos
+     * de OTRO negocio. Sólo cuentan los contactos de clientes activos y que no están en prueba (la prueba
+     * gratuita es del dueño nada más).
+     *
+     * Devuelve siempre un arreglo `['estado' => EMPLEADO_*, 'empleado' => ?ClientEmployee]`:
+     *
+     *   - sin coincidencias → `ninguno`;
+     *   - coincidencias con empleados de DOS o más clientes, o con dos usuarios distintos de empresa del
+     *     mismo cliente → `ambiguo` (no se adivina);
+     *   - el negocio tiene apagado el asistente (`asistente_whatsapp_activo`) o la casilla de empleados
+     *     (`asistente_empleados_activo`) → `apagado`; se evalúa ANTES que el vínculo para no contarle a
+     *     un desconocido que ese negocio existe;
+     *   - el contacto no tiene `empresa_employee_id` (cargado a mano) → `sin_vinculo`;
+     *   - si no → `listo`, con el contacto a atender.
+     *
+     * Si el mismo teléfono es el del dueño y el de un empleado, gana el dueño: el webhook resuelve primero al
+     * dueño (`dueno_por_telefono_exacto()` con `$ignorar_empleados`) y sólo llama a este método si el
+     * teléfono NO es el de ningún dueño.
+     *
+     * @param string $phone Teléfono del remitente tal cual lo mandó Meta.
+     *
+     * @return array{estado: string, empleado: ClientEmployee|null}
+     */
+    public function empleado_por_telefono_exacto(string $phone): array
+    {
+        $resultado_vacio = ['estado' => self::EMPLEADO_NINGUNO, 'empleado' => null];
+
+        if (trim($phone) === '') {
+            return $resultado_vacio;
+        }
+
+        /* Contactos con teléfono de clientes activos y fuera de prueba. */
+        $candidatos = ClientEmployee::query()
+            ->whereNotNull('phone')
+            ->where('phone', '!=', '')
+            ->whereHas('client', function ($consulta) {
+                $consulta->where('is_active', true)
+                    ->where(function ($sin_prueba) {
+                        /* Un `estado` nulo es un cliente común: `NOT IN` solo lo descartaría. */
+                        $sin_prueba->whereNull('estado')
+                            ->orWhereNotIn('estado', array_merge(
+                                PruebaCicloService::ESTADOS_EN_PRUEBA,
+                                [PruebaCicloService::CLIENTE_PRUEBA_BORRADA]
+                            ));
+                    });
+            })
+            ->with('client')
+            ->get();
+
+        /* Los que coinciden por teléfono, de verdad (estricto). */
+        $coincidentes = $candidatos->filter(function (ClientEmployee $contacto) use ($phone) {
+            return WhatsappNormalizer::equals_estricto((string) $contacto->phone, $phone);
+        })->values();
+
+        if ($coincidentes->isEmpty()) {
+            return $resultado_vacio;
+        }
+
+        /* Dos negocios distintos: no se adivina cuál. */
+        if ($coincidentes->pluck('client_id')->unique()->count() > 1) {
+            return ['estado' => self::EMPLEADO_AMBIGUO, 'empleado' => null];
+        }
+
+        $client = $coincidentes->first()->client;
+
+        if ($client === null || ! $client->asistente_whatsapp_activo || ! $client->asistente_empleados_activo) {
+            return ['estado' => self::EMPLEADO_APAGADO, 'empleado' => null];
+        }
+
+        /* Los vinculados a un usuario de empresa; el resto son contactos cargados a mano. */
+        $vinculados = $coincidentes->filter(function (ClientEmployee $contacto) {
+            return (int) $contacto->empresa_employee_id > 0;
+        })->values();
+
+        if ($vinculados->isEmpty()) {
+            return ['estado' => self::EMPLEADO_SIN_VINCULO, 'empleado' => $coincidentes->first()];
+        }
+
+        /* Dos usuarios distintos de empresa con el mismo teléfono en el mismo negocio: tampoco se adivina. */
+        if ($vinculados->pluck('empresa_employee_id')->unique()->count() > 1) {
+            return ['estado' => self::EMPLEADO_AMBIGUO, 'empleado' => null];
+        }
+
+        return ['estado' => self::EMPLEADO_LISTO, 'empleado' => $vinculados->first()];
+    }
+
+    /**
+     * Reemplaza `{negocio}` de un texto fijo por el nombre del negocio.
+     *
+     * Usa el nombre comercial y, si no lo tiene, el nombre de la ficha (el mismo criterio que los avisos a
+     * los admins).
+     *
+     * @param string $texto  Texto con el marcador `{negocio}`.
+     * @param Client $client Cliente cuyo negocio se nombra.
+     *
+     * @return string
+     */
+    public function texto_con_negocio(string $texto, Client $client): string
+    {
+        $nombre = trim((string) ($client->company_name ?? '')) !== ''
+            ? (string) $client->company_name
+            : (string) $client->name;
+
+        return str_replace('{negocio}', $nombre, $texto);
+    }
+
+    /**
      * Texto que recibe el dueño cuando su sistema todavía no tiene el endpoint del asistente.
      *
      * 🔴 Dice la verdad y no pide disculpas genéricas. Es el caso MÁS FRECUENTE durante semanas:
@@ -153,6 +286,54 @@ class AsistenteWhatsappService
      * Prefijo de la clave de caché que limita el aviso del 404 a uno por cliente y por día.
      */
     const CACHE_AVISO_404 = 'asistente_whatsapp_aviso_404';
+
+    /**
+     * Prefijo de la clave de caché que limita a uno por cliente y por día el aviso a los admins de que el
+     * sistema del cliente no tiene la ruta de empleados (misión asistente-empleados, 3/12/2026).
+     *
+     * Es una clave APARTE de `CACHE_AVISO_404` a propósito: un cliente con el empresa viejo puede tener
+     * al dueño y a un empleado escribiendo el mismo día, y un aviso no tiene que tapar al otro.
+     */
+    const CACHE_AVISO_404_EMPLEADOS = 'asistente_whatsapp_aviso_404_empleados';
+
+    /**
+     * Texto para el empleado cuyo teléfono coincide con un contacto del negocio que NO está vinculado a un
+     * usuario del sistema (se cargó a mano en el admin, sin `empresa_employee_id`). `{negocio}` lo
+     * reemplaza `texto_con_negocio()`.
+     */
+    const TEXTO_EMPLEADO_SIN_VINCULO = 'Tu número no está vinculado a un usuario del sistema de {negocio}. '
+        . 'Pedile al dueño que cargue tu teléfono en tu usuario (Empleados) y escribime de nuevo.';
+
+    /**
+     * Texto para el empleado cuando el sistema de su negocio todavía no tiene la ruta de empleados del
+     * asistente (el `empresa-api` es de una versión vieja). Nunca se lo atiende por la ruta del dueño: lo
+     * correría con todos los permisos del dueño. `{negocio}` lo reemplaza `texto_con_negocio()`.
+     */
+    const TEXTO_EMPLEADO_SIN_ACTUALIZACION = 'Todavía no puedo atenderte por acá: el sistema de {negocio} '
+        . 'tiene que actualizarse para que el asistente atienda a los empleados. '
+        . 'Mientras tanto lo puede usar el dueño.';
+
+    /**
+     * Texto para el empleado cuando el sistema de su negocio dice que ese usuario ya no es un empleado
+     * habilitado (lo borraron, o ya no es de ese dueño). `{negocio}` lo reemplaza `texto_con_negocio()`.
+     */
+    const TEXTO_EMPLEADO_NO_HABILITADO = 'Tu usuario ya no está habilitado en el sistema de {negocio}. '
+        . 'Si es un error, pedile al dueño que lo revise.';
+
+    /**
+     * Resultados de `empleado_por_telefono_exacto()`: qué hacer con quien escribe al número del asistente.
+     *
+     *   - `ninguno`: no coincide ningún empleado; sigue la demo del lead o el texto ajeno de siempre.
+     *   - `ambiguo`: coincide con empleados de dos o más negocios; no se adivina, no se atiende.
+     *   - `sin_vinculo`: coincide, pero el contacto no tiene `empresa_employee_id`.
+     *   - `apagado`: el negocio tiene apagado el asistente o la casilla de empleados.
+     *   - `listo`: se atiende.
+     */
+    const EMPLEADO_NINGUNO     = 'ninguno';
+    const EMPLEADO_AMBIGUO     = 'ambiguo';
+    const EMPLEADO_SIN_VINCULO = 'sin_vinculo';
+    const EMPLEADO_APAGADO     = 'apagado';
+    const EMPLEADO_LISTO       = 'listo';
 
     /**
      * Conexión de cola por la que sale el job, explícita.
@@ -314,10 +495,13 @@ class AsistenteWhatsappService
      * @param Client|null          $client Cliente cuyo dueño escribió; null si escribe un lead durante su demo.
      * @param Demo|null            $demo   Instancia de demo, solo si escribe un lead durante su turno.
      * @param Lead|null            $lead   Lead que escribió, solo con `$demo`.
+     * @param ClientEmployee|null  $empleado Empleado del cliente que escribió (misión asistente-empleados,
+     *        3/12/2026); null = el dueño. La fila queda con su `client_employee_id`, que es lo que le abre un
+     *        hilo propio (la cita sólo mira sus filas) y hace que la ida salga por la ruta de empleados.
      *
      * @return ClientAssistantMessage La fila entrante ya persistida.
      */
-    public function recibir(array $parsed, ?Client $client, ?Demo $demo = null, ?Lead $lead = null): ClientAssistantMessage
+    public function recibir(array $parsed, ?Client $client, ?Demo $demo = null, ?Lead $lead = null, ?ClientEmployee $empleado = null): ClientAssistantMessage
     {
         /* El id con el que se agrupa el hilo: el del cliente, o 0 para el de una demo (el cliente virtual
          * no existe en la base y la fila se distingue por `demo_id`). */
@@ -369,6 +553,11 @@ class AsistenteWhatsappService
             $fila->lead_id = $lead !== null ? (int) $lead->id : null;
         }
 
+        /* 🔴 Lo mismo con el empleado: sólo la fila de un empleado toca `client_employee_id`. */
+        if ($empleado !== null) {
+            $fila->client_employee_id = (int) $empleado->id;
+        }
+
         /* La cita se resuelve ACÁ y no en el job a propósito: es una consulta a una tabla propia,
          * no sale a la red, y dejarla resuelta en la fila hace que el hilo se pueda leer sin
          * reconstruir nada. Null significa "no hay cita que resolver" —el dueño no citó, o citó
@@ -376,7 +565,8 @@ class AsistenteWhatsappService
          * con su corte por tiempo. */
         $fila->ai_conversation_id = ClientAssistantMessage::conversacion_por_cita(
             $client_id_del_hilo,
-            $fila->reply_to_whatsapp_message_id
+            $fila->reply_to_whatsapp_message_id,
+            $empleado !== null ? (int) $empleado->id : null
         );
 
         /* 🔴 La metadata de la foto que espera va CIFRADA (cast `encrypted:array` del modelo) y
@@ -391,6 +581,7 @@ class AsistenteWhatsappService
 
         Log::channel('daily')->info('AsistenteWhatsapp: mensaje del dueño recibido.', [
             'client_id'           => $client_id_del_hilo,
+            'client_employee_id'  => $fila->client_employee_id,
             'demo_id'             => $fila->demo_id,
             'lead_id'             => $fila->lead_id,
             'assistant_message_id' => $fila->id,
@@ -1127,6 +1318,12 @@ class AsistenteWhatsappService
             $fila->lead_id = $entrante->lead_id !== null ? (int) $entrante->lead_id : null;
         }
 
+        /* El hilo de un empleado: la respuesta hereda al empleado, así citarla lo lleva a SU conversación y
+         * nadie más se engancha a ella. Una fila del dueño no toca esta columna. */
+        if ($entrante->es_de_empleado()) {
+            $fila->client_employee_id = (int) $entrante->client_employee_id;
+        }
+
         $fila->save();
 
         return $fila;
@@ -1154,6 +1351,8 @@ class AsistenteWhatsappService
      * @param string|null $error               Detalle del fallo, si lo hubo.
      * @param string|null $phone_number_id     Número de WhatsApp por el que salió, o null si no se
      *        sabe. Opcional y último a propósito: la firma vieja sigue andando igual.
+     * @param int|null    $client_employee_id  Empleado al que va la fila (el aviso del escaneo de un
+     *        empleado); null = el dueño. Con él, citar esa fila lleva a la conversación del empleado.
      *
      * @return ClientAssistantMessage
      */
@@ -1165,7 +1364,8 @@ class AsistenteWhatsappService
         ?int $ai_conversation_id,
         string $estado,
         ?string $error = null,
-        ?string $phone_number_id = null
+        ?string $phone_number_id = null,
+        ?int $client_employee_id = null
     ): ClientAssistantMessage {
         $fila                      = new ClientAssistantMessage();
         $fila->client_id           = $client_id;
@@ -1178,6 +1378,12 @@ class AsistenteWhatsappService
         $fila->texto               = $texto;
         $fila->estado              = $estado;
         $fila->error               = $error;
+
+        /* Sólo la fila de un empleado toca la columna (las del dueño no la asignan, ni con null). */
+        if ($client_employee_id !== null && $client_employee_id > 0) {
+            $fila->client_employee_id = $client_employee_id;
+        }
+
         $fila->save();
 
         return $fila;
@@ -1218,6 +1424,40 @@ class AsistenteWhatsappService
             'El dueño le escribió al asistente pero su sistema todavía no tiene las rutas '
                 . 'api/admin-sync/asistente/*. Hay que actualizarlo, o apagarle la casilla '
                 . '"Habla con su asistente por WhatsApp" en su ficha.'
+        );
+
+        return true;
+    }
+
+    /**
+     * Avisa a los admins que el sistema de un cliente todavía no tiene la ruta de empleados del asistente.
+     *
+     * Es el gemelo de `avisar_cliente_sin_endpoint()` (misión asistente-empleados, 3/12/2026): mismo techo de
+     * uno por cliente y por día con `Cache::add()`, pero con su propia clave (`CACHE_AVISO_404_EMPLEADOS`)
+     * para no pisar el aviso del dueño. Lo que se le pide al equipo es actualizar ese sistema, o apagar la
+     * casilla de empleados en la ficha.
+     *
+     * @param Client $client Cliente sin la ruta de empleados.
+     *
+     * @return bool True si este llamado fue el primero del día para ese cliente.
+     */
+    public function avisar_cliente_sin_soporte_de_empleados(Client $client): bool
+    {
+        $clave = self::CACHE_AVISO_404_EMPLEADOS . ':' . $client->id . ':' . now()->toDateString();
+
+        if (! Cache::add($clave, 1, now()->addDay())) {
+            return false;
+        }
+
+        $nombre = trim((string) ($client->company_name ?? '')) !== ''
+            ? (string) $client->company_name
+            : (string) $client->name;
+
+        $this->avisar_a_los_admins(
+            'Asistente por WhatsApp (empleados) - ' . $nombre . ' (cliente #' . $client->id . ')',
+            'Un empleado le escribió al asistente pero el sistema de ' . $nombre . ' todavía no tiene '
+                . 'api/admin-sync/asistente/empleados/*. Hay que actualizarlo, o apagar «Sus empleados '
+                . 'también hablan con el asistente» en su ficha.'
         );
 
         return true;

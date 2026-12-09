@@ -42,8 +42,11 @@ class PreciosVigentesSettings
     /** Tope de meses del descuento de bienvenida. */
     public const MAX_MESES_DESCUENTO = 24;
 
+    /** Claves de los items de implementación que entran en «los tres juntos» (el cuarto item, `agentes_full`, no suma ni descuenta). */
+    public const CLAVES_DE_LOS_TRES_JUNTOS = ['gestion', 'tienda', 'agentes'];
+
     /** Fecha de los valores por defecto (los del pedido de Lucas), para el encabezado del bloque de Martín. */
-    private const FECHA_DE_LOS_DEFAULTS = '21/11/2026';
+    private const FECHA_DE_LOS_DEFAULTS = '29/11/2026';
 
     /**
      * Valores del pedido de Lucas (21/11/2026). Es el contrato de §2.6 sin los sellos `actualizado_*`.
@@ -58,29 +61,34 @@ class PreciosVigentesSettings
             'planes' => [
                 ['clave' => 'inicial', 'nombre' => 'Inicial', 'desde' => 0, 'hasta' => 200, 'usuarios' => 1, 'abono' => 55900, 'excedente' => 760],
                 ['clave' => 'intermedio', 'nombre' => 'Intermedio', 'desde' => 201, 'hasta' => 600, 'usuarios' => 2, 'abono' => 85400, 'excedente' => 570],
-                ['clave' => 'empresa', 'nombre' => 'Empresa', 'desde' => 601, 'hasta' => null, 'usuarios' => 3, 'abono' => 263000, 'excedente' => null],
+                ['clave' => 'empresa', 'nombre' => 'Empresa', 'desde' => 601, 'hasta' => null, 'usuarios' => 3, 'abono' => 182700, 'excedente' => null],
             ],
-            'usuario_extra'        => 30400,
+            'usuario_extra'        => 19000,
             'descuento_bienvenida' => ['porcentaje' => 50, 'meses' => 3],
         ],
-        'tienda'  => ['mensualidad' => 44900],
+        'tienda'  => ['mensualidad' => 24900],
         /* Agentes: UN solo paquete (incluye el agente de WhatsApp). La mensualidad depende del paquete de tokens:
-           ganancia fija + los USD de tokens cotizados al dólar blue de venta. 🔴 `mensualidad` es de SÓLO LECTURA:
+           los USD de tokens cotizados al dólar blue de venta más un porcentaje de ganancia
+           (`ganancia_porcentaje`, desde el 29/11/2026; antes era una ganancia fija en pesos). 🔴 `mensualidad` es de SÓLO LECTURA:
            la calcula la API en `recalcular()`; lo que valga acá es sólo el punto de partida. */
         'agentes' => [
             'incluye'                  => 'Agente de WhatsApp con la migración o configuración inicial del número',
             'uso_de_tokens'            => 'Hacerle preguntas y pedirle cosas a los agentes, y generar imágenes para el negocio',
             'cotizacion_usd'           => ['valor' => 1675, 'referencia' => 'Dólar blue, venta', 'fecha' => '2026-11-20'],
-            'ganancia_por_paquete'     => 30000,
+            'ganancia_porcentaje'      => 20,
             'aviso_consumo_porcentaje' => 80,
             'paquetes'                 => [
-                ['clave' => 'inicial', 'nombre' => 'Inicial', 'tokens_usd' => 10, 'mensualidad' => 46750],
-                ['clave' => 'pro', 'nombre' => 'Pro', 'tokens_usd' => 30, 'mensualidad' => 80250],
-                ['clave' => 'max', 'nombre' => 'Max', 'tokens_usd' => 70, 'mensualidad' => 147250],
+                ['clave' => 'inicial', 'nombre' => 'Inicial', 'tokens_usd' => 10, 'mensualidad' => 20100],
+                ['clave' => 'pro', 'nombre' => 'Pro', 'tokens_usd' => 30, 'mensualidad' => 60300],
+                ['clave' => 'max', 'nombre' => 'Max', 'tokens_usd' => 70, 'mensualidad' => 140700],
             ],
         ],
         /* Implementación: tres productos al mismo precio; los tres juntos con descuento. No hay combos de dos.
-           🔴 `precio_lista` y `precio` de `tres_juntos` son de SÓLO LECTURA (los calcula `recalcular()`). */
+           Misión embudo-prueba-y-reunion-lucas (3/12/2026): un cuarto item, `agentes_full` (el paquete que incluye al agente que contesta
+           WhatsApp, con la migración del número), y `para_arrancar`: monto fijo en pesos con el que ya se empieza a trabajar (null = rige el
+           porcentaje de anticipo de siempre). Los montos de la oferta nueva no se cambian acá: los escribe el comando `embudo:prueba-y-reunion`.
+           🔴 `precio_lista` y `precio` de `tres_juntos` son de SÓLO LECTURA (los calcula `recalcular()`) y suman SÓLO las claves de
+           {@see CLAVES_DE_LOS_TRES_JUNTOS}. */
         'implementaciones' => [
             'anticipo_porcentaje' => 50,
             'reembolsable'        => false,
@@ -88,8 +96,10 @@ class PreciosVigentesSettings
                 ['clave' => 'gestion', 'nombre' => 'Sistema de gestión', 'precio' => 628400],
                 ['clave' => 'tienda', 'nombre' => 'Tienda online', 'precio' => 628400],
                 ['clave' => 'agentes', 'nombre' => 'Agentes', 'precio' => 628400],
+                ['clave' => 'agentes_full', 'nombre' => 'Agentes Full (con el agente que contesta tu WhatsApp)', 'precio' => 628400],
             ],
             'tres_juntos'         => ['descuento_porcentaje' => 30, 'precio_lista' => 1885200, 'precio' => 1319640],
+            'para_arrancar'       => null,
         ],
         'costos_meta' => [
             'vigente_desde'                  => '2026-10-01',
@@ -218,12 +228,13 @@ class PreciosVigentesSettings
      *
      * @param array<string, mixed> $datos    Cuerpo del PUT (el contrato de §2.6, sin `actualizado_*`).
      * @param int|null             $admin_id Admin que edita (para `actualizado_por`).
+     * @param string|null          $sello    Texto de `actualizado_por` cuando no edita un admin (el comando de despliegue usa «Sistema»); null = el de siempre.
      *
      * @return array<string, mixed> El contrato guardado, igual que `to_array()`.
      *
      * @throws ValidationException Si algún valor es inválido.
      */
-    public static function persist_from_request(array $datos, ?int $admin_id = null): array
+    public static function persist_from_request(array $datos, ?int $admin_id = null, ?string $sello = null): array
     {
         $errores = [];
 
@@ -244,7 +255,7 @@ class PreciosVigentesSettings
         $candidato = self::normalizar($candidato);
 
         $candidato['actualizado_en']  = now()->toIso8601String();
-        $candidato['actualizado_por'] = self::nombre_del_admin($admin_id);
+        $candidato['actualizado_por'] = $sello !== null && trim($sello) !== '' ? trim($sello) : self::nombre_del_admin($admin_id);
 
         AdminSetting::set(self::KEY, json_encode($candidato, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
 
@@ -374,6 +385,25 @@ class PreciosVigentesSettings
             $lineas[] = $linea;
         }
 
+        /* Los únicos topes de operaciones (ensayo del 26/11/2026: Martín dijo «hasta 100 operaciones», un tope de la
+           política anterior que recordaba de un recurso viejo). La línea sale de los planes guardados —nunca de
+           números escritos a mano— y no nombra ningún tope viejo: nombrarlo sería sembrarlo en el prompt. Un plan sin
+           `hasta` es ilimitado y no aporta tope. */
+        $topes = [];
+        foreach ($gestion['planes'] as $plan) {
+            if ($plan['hasta'] !== null) {
+                $topes[] = (string) (int) $plan['hasta'];
+            }
+        }
+
+        if (! empty($topes)) {
+            $ultimo_tope  = array_pop($topes);
+            $topes_dichos = empty($topes) ? $ultimo_tope : implode(', ', $topes) . ' y ' . $ultimo_tope;
+
+            $lineas[] = '  - Los únicos topes de operaciones por mes son los de los planes de arriba (' . $topes_dichos
+                . '): cualquier otro tope que recordés es de la política anterior y no rige.';
+        }
+
         $lineas[] = '  - Usuario extra: ' . self::formato_pesos((float) $gestion['usuario_extra']) . ' por mes, en cualquier plan.';
         $lineas[] = '- Tienda online: ' . self::formato_pesos((float) $contrato['tienda']['mensualidad']) . ' por mes.';
 
@@ -409,7 +439,17 @@ class PreciosVigentesSettings
         $hay_anticipo_parcial = $anticipo > 0 && $anticipo < 100;
         $anticipo_texto = self::formato_porcentaje($anticipo);
 
-        if ($hay_anticipo_parcial) {
+        /* Misión embudo-prueba-y-reunion-lucas (D1/D2): con un monto fijo «para arrancar» manda ese monto, no el porcentaje: el encabezado lo
+           dice, los items no llevan paréntesis y no se habla de «la mitad». Sin monto fijo todo sale como antes. */
+        $para_arrancar = $implementaciones['para_arrancar'];
+        $hay_para_arrancar = $para_arrancar !== null && (float) $para_arrancar > 0;
+        if ($hay_para_arrancar) {
+            $hay_anticipo_parcial = false;
+        }
+
+        if ($hay_para_arrancar) {
+            $detalle_anticipo = 'para arrancar alcanza con ' . self::formato_pesos((float) $para_arrancar);
+        } elseif ($hay_anticipo_parcial) {
             $detalle_anticipo = 'se arranca con el ' . $anticipo_texto . ' %, que es el valor entre paréntesis';
         } elseif ($anticipo >= 100) {
             $detalle_anticipo = 'se paga completo';
@@ -421,6 +461,11 @@ class PreciosVigentesSettings
             . ($implementaciones['reembolsable'] ? 'reembolsable' : 'no reembolsable') . '):';
 
         foreach ($implementaciones['items'] as $item) {
+            /* El cuarto producto (agentes full) sólo se ofrece con la oferta nueva (monto «para arrancar» fijo): sin él, el bloque sale como antes. */
+            if (! $hay_para_arrancar && ! in_array($item['clave'], self::CLAVES_DE_LOS_TRES_JUNTOS, true)) {
+                continue;
+            }
+
             $linea_item = '  - ' . $item['nombre'] . ': ' . self::formato_pesos((float) $item['precio']);
 
             /* El valor entre paréntesis sólo existe cuando el anticipo es una parte del precio. */
@@ -456,10 +501,55 @@ class PreciosVigentesSettings
                 : ' Se puede arrancar pagando el ' . $anticipo_texto . ' %.';
         }
 
-        /* Frase fija: la implementación asistida NO es obligatoria (la oferta de la prueba dice que se puede arrancar solo). */
-        $lineas[] = '  - La implementación asistida es OPCIONAL: el lead puede arrancar por su cuenta gratis con la prueba (crea su prueba y sube su'
-            . ' Excel con un video que lo guía). Quien paga la implementación recibe la carga de productos, precios, fotos y descripciones hecha'
+        /* Frase fija (política del 02/12/2026): la implementación sólo se contrata y la hacemos nosotros; la prueba gratis sigue, con
+           datos de ejemplo, y no incluye la carga de los datos del lead. */
+        $lineas[] = '  - La implementación se contrata (pago único) y la hacemos nosotros: no hay una vía gratuita de carga de datos. La prueba gratis'
+            . ' es con datos de ejemplo, sin tarjeta. Quien contrata la implementación recibe la carga de productos, precios, fotos y descripciones hecha'
             . ' por ComercioCity y desarrollos a medida de por vida.' . $frase_anticipo;
+
+        /* Condiciones de la implementación (simulación del embudo, 29/11/2026): la otra parte del pago y el plazo de entrega. Sólo
+           con anticipo parcial hay «otra parte»; el plazo se dice siempre. */
+        if ($hay_anticipo_parcial) {
+            $lineas[] = '  - La otra parte de la implementación se paga junto con la mensualidad siguiente a la entrega, no antes.';
+        } elseif ($hay_para_arrancar) {
+            $lineas[] = '  - El resto de la implementación se paga junto con la mensualidad siguiente a la entrega, no antes. El precio final depende de lo que'
+                . ' necesite el negocio (modificaciones, adaptaciones): se define con Lucas, el dueño, en la reunión.';
+        }
+        $lineas[] = '  - La entrega suele llevar 5 días hábiles desde que el negocio nos pasa su información (depende de cuánto tarde en pasarla).';
+
+        /* Integraciones (Lucas, 29/11/2026): Mercado Libre cuesta lo mismo que la implementación del sistema de gestión (la cifra sale
+           de la fuente, nunca escrita a mano); WooCommerce, Shopify u otra web se prometen y Juan las cotiza: Martín no da número. */
+        $precio_mercado_libre = null;
+        foreach ($implementaciones['items'] as $item) {
+            if ($item['clave'] === 'gestion') {
+                $precio_mercado_libre = (float) $item['precio'];
+            }
+        }
+        if ($precio_mercado_libre !== null) {
+            $lineas[] = '- Integración con Mercado Libre: se puede contratar; pago único igual a la implementación de un producto: '
+                . self::formato_pesos($precio_mercado_libre) . '.';
+        }
+        if (LeadPruebaYReunionService::activo()) {
+            /* Modo «prueba y reunión»: ya no hay llamada de Juan; la cotización la ve Lucas, el dueño, en la reunión. */
+            $lineas[] = '- Integración con WooCommerce, Shopify o cualquier otra web: se puede hacer; se cotiza aparte. No des un número:'
+                . ' decí que lo ve Lucas, el dueño, en la reunión.';
+        } else {
+            $lineas[] = '- Integración con WooCommerce, Shopify o cualquier otra web: se puede hacer; se cotiza aparte. No des un número:'
+                . ' decí que Juan, del equipo, se la cotiza.';
+        }
+
+        /* IVA: ComercioCity sólo emite factura C. */
+        $lineas[] = '- IVA: ComercioCity factura con factura C. Los precios son finales: no se suma IVA y la factura no lo discrimina'
+            . ' (un responsable inscripto no lo computa como crédito fiscal).';
+
+        /* Descuento de bienvenida: la cifra con descuento nunca se dice sola; se dice con lo que queda después (par del primer plan). */
+        if ($hay_promo && ! empty($gestion['planes'])) {
+            $primer_plan = $gestion['planes'][0];
+            $lineas[] = '- Al decir un plan, la cifra con descuento es el precio de BIENVENIDA de los primeros ' . (int) $promo['meses']
+                . ' meses: decilo así y, en la misma frase, cuánto queda después (ej.: «'
+                . self::formato_pesos(self::abono_con_descuento((float) $primer_plan['abono'])) . ' por mes los primeros ' . (int) $promo['meses']
+                . ' meses y después ' . self::formato_pesos((float) $primer_plan['abono']) . '»). Nunca la presentes sola como si fuera el precio.';
+        }
 
         $meta = $contrato['costos_meta'];
         $desde = \DateTime::createFromFormat('Y-m-d', (string) $meta['vigente_desde']);
@@ -494,10 +584,19 @@ class PreciosVigentesSettings
      */
     private static function guia_de_pregunta_de_precio(array $implementaciones): array
     {
+        /* Con un monto fijo «para arrancar» (oferta del 03/12/2026) la guía es otra: con ese monto ya se empieza, las mensualidades están en
+           la página y el precio final depende de lo que necesite el negocio. Sin monto fijo sigue la guía de siempre. */
+        if (! empty($implementaciones['para_arrancar']) && (float) $implementaciones['para_arrancar'] > 0) {
+            return self::guia_de_pregunta_de_precio_para_arrancar($implementaciones);
+        }
+
         /* Precio de cada item por clave (gestion, tienda, agentes) y si todos coinciden. */
         $precios = [];
         foreach ($implementaciones['items'] as $item) {
-            $precios[$item['clave']] = (float) $item['precio'];
+            /* Esta guía es la de la oferta de tres productos: el cuarto (agentes full) sólo aparece en la guía «para arrancar». */
+            if (in_array($item['clave'], self::CLAVES_DE_LOS_TRES_JUNTOS, true)) {
+                $precios[$item['clave']] = (float) $item['precio'];
+            }
         }
 
         $todos_iguales = count(array_unique(array_values($precios))) === 1;
@@ -530,10 +629,60 @@ class PreciosVigentesSettings
         $lineas[] = '1. Si todavía no te presentaste en esta conversación: «Hola, soy Martín, de ComercioCity».';
         $lineas[] = '2. Contale que tenemos 3 productos: el sistema de gestión, la tienda online y los agentes de IA, que automatizan la mayor parte de los procesos digitales del negocio.';
         $lineas[] = '3. Respondé lo que preguntó: ' . $frase_precio . $frase_tres . '. Si preguntó por la mensualidad, dala también.';
-        $lineas[] = '4. Cerrá con un siguiente paso concreto, sólo si el lead todavía no tiene una demo agendada o hecha ni una prueba creada: ofrecele la demo'
-            . ' (decile «prueba gratuita guiada de la plataforma», para conocer los 3 productos; dura alrededor de 1 hora) y también la prueba gratis de '
-            . $dias_de_prueba . ' días. Si acepta la demo, seguí las reglas de la demo para agendarla (horario y mail antes de pasar links).'
-            . ' Si más abajo hay un bloque de la oferta de la prueba, ese bloque manda sobre este paso.';
+        $lineas[] = '4. Cerrá con un siguiente paso concreto, sólo si el lead todavía no tiene una demo agendada o hecha ni una prueba creada:'
+            . ' invitalo a la prueba gratis de ' . $dias_de_prueba . ' días con su propio negocio, sin tarjeta,'
+            . ' y pasale el link de la prueba textual si lo tenés en tu contexto.'
+            . ' La demo guiada se ofrece sólo si el lead la pidió con sus palabras; en ese caso seguí las reglas de la demo para agendarla.'
+            . ' Si más abajo hay un bloque de la oferta de la prueba o del flujo de entrada, ese bloque manda sobre este paso.';
+
+        return $lineas;
+    }
+
+    /**
+     * La guía «CUANDO EL LEAD PREGUNTA PRECIOS» con un monto fijo «para arrancar» (Lucas, 03/12/2026): no se contesta sólo una cifra. Con ese
+     * monto ya se puede empezar a trabajar; las mensualidades están publicadas en comerciocity.com; y el precio final de la implementación
+     * depende de lo que necesite el negocio, para garantizarle que la plataforma le resuelva toda la gestión. Nunca se inventan descuentos.
+     *
+     * @param array<string, mixed> $implementaciones Sección `implementaciones` del contrato (con `para_arrancar` mayor a cero).
+     *
+     * @return array<int, string> Líneas de texto de la guía.
+     */
+    private static function guia_de_pregunta_de_precio_para_arrancar(array $implementaciones): array
+    {
+        /* Desglose por implementación, sólo para quien insiste en saber el monto de cada una. */
+        $partes = [];
+        foreach ($implementaciones['items'] as $item) {
+            $partes[] = $item['nombre'] . ' ' . self::formato_pesos((float) $item['precio']);
+        }
+
+        /* Días de la prueba gratis: los mismos que usa la oferta de la prueba (fuente única). Si la lectura falla, 7. */
+        try {
+            $dias_de_prueba = (int) \App\Services\Prueba\PruebaSettings::dias_default();
+        } catch (\Throwable $e) {
+            $dias_de_prueba = 7;
+        }
+
+        $lineas   = [];
+        $lineas[] = 'CUANDO EL LEAD PREGUNTA PRECIOS (por ejemplo «quiero saber el precio del sistema»), no contestes sólo la cifra. En el mismo mensaje y en este orden:';
+        $lineas[] = '1. Si todavía no te presentaste en esta conversación: «Hola, soy Martín, de ComercioCity».';
+        $lineas[] = '2. Decile que con ' . self::formato_pesos((float) $implementaciones['para_arrancar']) . ' ya podemos empezar a trabajar.';
+        $lineas[] = '3. Contale que las mensualidades están publicadas en comerciocity.com (si preguntó por un plan o por la mensualidad, dala del bloque de arriba).';
+        $lineas[] = '4. Explicale que el precio final de la implementación depende de lo que necesite su negocio (modificaciones, adaptaciones), para poder garantizarle'
+            . ' que la plataforma de ComercioCity le va a solucionar todos sus problemas de gestión.';
+        $lineas[] = '5. Si insiste en el desglose, dale el monto de cada implementación: ' . implode('; ', $partes) . '. Nunca inventes descuentos ni combos.';
+        /* Ronda 2 (3/12/2026): con el modo «prueba y reunión» Martín no pasa ningún link; el siguiente paso es la calificación de los tres puntos y,
+           si los cumple, el sistema le avisa que lo contactamos (lo contacta Lucas). */
+        if (\App\Services\LeadPruebaYReunionService::activo()) {
+            $lineas[] = '6. Cerrá con un siguiente paso concreto, sólo si el lead todavía no tiene una prueba creada: si cumple los tres puntos (al menos 1 empleado,'
+                . ' un problema concreto que resolver y ganas de resolverlo en 1 a 6 semanas), seguí el bloque PRUEBA Y REUNIÓN: el sistema le avisa que lo contactamos para'
+                . ' pasarle el acceso a la prueba gratis de ' . $dias_de_prueba . ' días. Si le falta algún dato, preguntalo con naturalidad. No pases ningún enlace de prueba.';
+
+            return $lineas;
+        }
+
+        $lineas[] = '6. Cerrá con un siguiente paso concreto, sólo si el lead todavía no tiene una prueba creada: si es del rubro (distribuidora, ferretería, supermercado)'
+            . ' invitalo a la prueba gratis de ' . $dias_de_prueba . ' días con su propio negocio, sin tarjeta, y pasale el link de la prueba textual si lo tenés en tu contexto.'
+            . ' Si más abajo hay un bloque de la prueba y la reunión o del flujo de entrada, ese bloque manda sobre este paso.';
 
         return $lineas;
     }
@@ -886,7 +1035,7 @@ class PreciosVigentesSettings
         $contrato['tienda']['mensualidad'] = $numero($contrato['tienda']['mensualidad']);
 
         $contrato['agentes']['cotizacion_usd']['valor']  = $numero($contrato['agentes']['cotizacion_usd']['valor']);
-        $contrato['agentes']['ganancia_por_paquete']     = $numero($contrato['agentes']['ganancia_por_paquete']);
+        $contrato['agentes']['ganancia_porcentaje']      = $numero($contrato['agentes']['ganancia_porcentaje']);
         $contrato['agentes']['aviso_consumo_porcentaje'] = $numero($contrato['agentes']['aviso_consumo_porcentaje']);
 
         foreach ($contrato['agentes']['paquetes'] as $i => $paquete) {
@@ -900,6 +1049,10 @@ class PreciosVigentesSettings
         foreach ($contrato['implementaciones']['items'] as $i => $item) {
             $contrato['implementaciones']['items'][$i]['precio'] = $numero($item['precio']);
         }
+
+        /* «Para arrancar»: vacío o 0 significan «sin monto fijo» (null); con monto, un número natural. */
+        $para_arrancar = $numero($contrato['implementaciones']['para_arrancar']);
+        $contrato['implementaciones']['para_arrancar'] = $para_arrancar !== null && (float) $para_arrancar > 0 ? $para_arrancar : null;
 
         foreach (['descuento_porcentaje', 'precio_lista', 'precio'] as $campo) {
             $contrato['implementaciones']['tres_juntos'][$campo] = $numero($contrato['implementaciones']['tres_juntos'][$campo]);
@@ -919,8 +1072,8 @@ class PreciosVigentesSettings
      * Calcula lo que la API decide (y las puntas sólo muestran): la mensualidad de cada paquete de Agentes y el
      * precio de los tres juntos. A pesos enteros.
      *
-     *  - `paquete.mensualidad = round(ganancia_por_paquete + tokens_usd * cotizacion_usd.valor)`
-     *  - `tres_juntos.precio_lista = suma de los precios de los tres items` (a 2 decimales, sin redondear a enteros)
+     *  - `paquete.mensualidad = round(tokens_usd * cotizacion_usd.valor * (1 + ganancia_porcentaje / 100))`
+     *  - `tres_juntos.precio_lista = suma de los precios de los tres items de {@see CLAVES_DE_LOS_TRES_JUNTOS}` (a 2 decimales, sin redondear a enteros)
      *  - `tres_juntos.precio = round(precio_lista * (100 - descuento_porcentaje) / 100)`
      *
      * Se aplica a un contrato ya validado (los campos de origen son números). Es la única fórmula: la usan la
@@ -933,15 +1086,18 @@ class PreciosVigentesSettings
     private static function recalcular(array $contrato): array
     {
         $cotizacion = (float) $contrato['agentes']['cotizacion_usd']['valor'];
-        $ganancia   = (float) $contrato['agentes']['ganancia_por_paquete'];
+        $ganancia   = (float) $contrato['agentes']['ganancia_porcentaje'];
 
         foreach ($contrato['agentes']['paquetes'] as $i => $paquete) {
-            $contrato['agentes']['paquetes'][$i]['mensualidad'] = (int) round($ganancia + (float) $paquete['tokens_usd'] * $cotizacion);
+            $contrato['agentes']['paquetes'][$i]['mensualidad'] = (int) round((float) $paquete['tokens_usd'] * $cotizacion * (1 + $ganancia / 100));
         }
 
+        /* Sólo suman los tres productos de «los tres juntos»: un item más (agentes full) no cambia ni el precio de lista ni el descuento. */
         $lista = 0.0;
         foreach ($contrato['implementaciones']['items'] as $item) {
-            $lista += (float) $item['precio'];
+            if (in_array($item['clave'], self::CLAVES_DE_LOS_TRES_JUNTOS, true)) {
+                $lista += (float) $item['precio'];
+            }
         }
 
         /* La lista es la suma exacta de los tres items (a 2 decimales, como la vista previa del SPA): redondearla a
@@ -1076,7 +1232,7 @@ class PreciosVigentesSettings
             $errores['agentes.cotizacion_usd.fecha'] = 'La fecha de la cotización tiene que tener el formato AAAA-MM-DD.';
         }
 
-        self::validar_monto($errores, 'agentes.ganancia_por_paquete', $agentes['ganancia_por_paquete'], 'La ganancia por paquete');
+        self::validar_numero($errores, 'agentes.ganancia_porcentaje', $agentes['ganancia_porcentaje'], 0, 1000, 2, 'El porcentaje de ganancia de los paquetes de Agentes');
         self::validar_entero($errores, 'agentes.aviso_consumo_porcentaje', $agentes['aviso_consumo_porcentaje'], 1, 100, 'El porcentaje de consumo que dispara el aviso');
 
         foreach ($agentes['paquetes'] as $paquete) {
@@ -1092,6 +1248,9 @@ class PreciosVigentesSettings
         if (! is_bool($impl['reembolsable'])) {
             $errores['implementaciones.reembolsable'] = 'El dato «reembolsable» de la implementación tiene que ser verdadero o falso.';
         }
+
+        /* «Para arrancar»: monto fijo en pesos (0 a MAX_MONTO) o vacío (null = rige el porcentaje de anticipo). */
+        self::validar_monto($errores, 'implementaciones.para_arrancar', $impl['para_arrancar'], 'El monto para arrancar', true);
 
         self::validar_numero($errores, 'implementaciones.tres_juntos.descuento_porcentaje', $impl['tres_juntos']['descuento_porcentaje'], 0, 100, 2, 'El descuento de los tres juntos');
 

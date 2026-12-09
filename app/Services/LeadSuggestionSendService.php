@@ -205,7 +205,8 @@ class LeadSuggestionSendService
         if ($is_auto_send && AgendaDemoAutomaticaPolicy::activa()) {
             $lead = $lead->fresh() ?: $lead;
             $message = $message->fresh() ?: $message;
-            if (! app(AgendaDemoAutomaticaPolicy::class)->evaluar($lead, $message->pending_actions ?: [], $message, 'envio_bajo_lease')['permitido']) {
+            /* Ronda 5: con el envío sin aprobación la política de agenda no retiene (sólo descarta una acción de agenda no permitida). */
+            if (LeadEnvioSinAprobacion::politica_de_agenda_retiene($lead, $message->pending_actions ?: [], $message, 'envio_bajo_lease')) {
                 app(LeadAiSuggestionAutoSendScheduler::class)->retener_para_aprobacion_humana($message);
                 return $message->fresh() ?: $message;
             }
@@ -261,6 +262,8 @@ class LeadSuggestionSendService
                 $message->save();
 
                 $lead->requiere_intervencion_humana = true;
+                /* Toda escalada deja su motivo: sin él la bandeja no la pone en rojo y primero. */
+                $lead->intervencion_motivo          = 'El horario ofrecido dejó de estar disponible';
                 $lead->save();
 
                 (new LeadConversationErrorLogger())->log(
@@ -1370,6 +1373,28 @@ class LeadSuggestionSendService
          * esto se vuelva a partir en dos.
          */
         $variables = app(LeadFollowupService::class)->build_template_variables($template, $lead);
+
+        /*
+         * Mensajes del motor de compromisos (misión leads-referidos-compromisos, E2): sus variables NO salen de
+         * `build_template_variables` (que deja `{{2}}` vacío en `cc_coord_dia_acordado`), sino de lo que dijo el lead. Se rearman con la
+         * MISMA función que armó la sugerencia, así lo que Juan leyó es lo que recibe el lead. Si ya no se puede completar, el mensaje no
+         * sale: se rechaza (nunca se manda una plantilla con un hueco).
+         */
+        if ((string) $message->system_message_kind === LeadCompromisoService::KIND_DEL_MENSAJE) {
+            $armado = app(LeadCompromisoService::class)->armar_para_el_envio($message, $template, $lead);
+            if ($armado === null) {
+                $message->update([
+                    'status'              => 'rechazado',
+                    'sent_at'             => null,
+                    'whatsapp_send_error' => 'La plantilla del compromiso ya no se puede completar (falta lo que dijo el lead).',
+                ]);
+                $lead->sync_suggestion_flags();
+                LeadBroadcastService::emit_conversation_updated((int) $lead->id, (int) $message->id);
+
+                return $this->fresh_o_en_memoria($message);
+            }
+            $variables = $armado['variables'];
+        }
 
         $context = 'Seguimiento aprobado - Lead #' . $lead->id
             . (! empty($lead->contact_name) ? " ({$lead->contact_name})" : '');

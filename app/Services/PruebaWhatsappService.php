@@ -8,10 +8,15 @@ use App\Helpers\WhatsappNormalizer;
 use App\Models\Admin;
 use App\Models\AdminSetting;
 use App\Models\Client;
+use App\Models\Implementation;
+use App\Models\ImplementationFollowup;
 use App\Models\Lead;
 use App\Models\PruebaWhatsappEnvio;
 use App\Models\SupportMessage;
 use App\Models\SupportTicket;
+use App\Models\WhatsappConfig;
+use App\Services\ImplementationFollowups\DiasHabiles;
+use App\Services\ImplementationFollowups\LecturaDelSeguimientoService;
 use Carbon\Carbon;
 use Database\Seeders\PipelineLeadSeeder;
 use Illuminate\Support\Facades\Cache;
@@ -60,6 +65,9 @@ class PruebaWhatsappService
      * sistema del negocio cuando el WhatsApp no pudo salir. Ver {@see self::asegurar_bienvenida_en_el_sistema()}.
      */
     const MARCA_BIENVENIDA_SISTEMA = 'prueba_bienvenida_sistema';
+
+    /** Permite que el ERP ubique la bienvenida en el mismo hilo aunque el ticket tuviera otro nombre. */
+    const MARCA_PRIMER_RECORRIDO = 'prueba_primer_recorrido';
 
     /** Dentro del alcance de las novedades: cuántas veces sale, como mucho, el WhatsApp de un mismo paso. */
     const TOPE_POR_PASO = 1;
@@ -216,13 +224,56 @@ class PruebaWhatsappService
         }
 
         try {
-            $resultado = $this->bienvenida_por_whatsapp($client, $lead);
+            $primer_recorrido = Prueba\PrimerRecorridoWhatsappService::habilitado_para($client);
+            $resultado = $primer_recorrido
+                ? $this->bienvenida_del_primer_recorrido($client, $lead)
+                : $this->bienvenida_por_whatsapp($client, $lead);
             $this->asegurar_bienvenida_en_el_sistema($client, $lead, $resultado);
 
             return $resultado;
         } finally {
             $reserva->release();
         }
+    }
+
+    /** Envía primero el saludo de Martín y espera la entrega antes de presentar al asistente. */
+    protected function bienvenida_del_primer_recorrido(Client $client, ?Lead $lead): array
+    {
+        $plantilla = PruebaPlantillasService::BIENVENIDA_PRIMER_RECORRIDO;
+        $previo = PruebaWhatsappEnvio::query()->where('client_id', $client->id)
+            ->where('plantilla', $plantilla)->latest('id')->first();
+        if ($previo !== null && $previo->estado !== PruebaWhatsappEnvio::ESTADO_EN_COLA) {
+            $resultado = $previo->estado === PruebaWhatsappEnvio::ESTADO_ENVIADO
+                ? ['estado' => 'ya_enviada', 'detalle' => null]
+                : ['estado' => 'fallido', 'detalle' => $previo->detalle];
+        } else {
+            $url = Prueba\PruebaCorreoService::url_del_sistema($client);
+            $resultado = $url === null
+                ? ['estado' => 'en_cola', 'detalle' => 'La dirección de ingreso todavía no está disponible.']
+                : $this->enviar_plantilla_por_ticket($client, $lead, $plantilla, null, true, $url);
+        }
+
+        if ($lead === null) {
+            return $resultado;
+        }
+
+        $instancia = Prueba\PruebaAsistenteService::instancia_vigente($client);
+        if ($instancia !== null && ! Prueba\PruebaEnsayoSinWhatsappService::es_ensayo($client)) {
+            $estado_entrega = $previo === null || $previo->support_message_id === null ? null
+                : SupportMessage::query()->whereKey($previo->support_message_id)->value('whatsapp_delivery_status');
+            try {
+                app(Prueba\PrimerRecorridoWhatsappService::class)->presentar(
+                    $this->sender, $client, $lead, $instancia, $this->primer_nombre($client, $lead, ''),
+                    in_array($estado_entrega, ['entregado', 'leido'], true)
+                );
+            } catch (\Throwable $e) {
+                Log::warning('PruebaWhatsapp: no se pudo presentar al asistente del primer recorrido.', [
+                    'client_id' => $client->id, 'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return $resultado;
     }
 
     /**
@@ -286,10 +337,10 @@ class PruebaWhatsappService
     {
         $url = (string) Prueba\PruebaCorreoService::url_del_sistema($client);
 
-        if (in_array($plantilla, [PruebaPlantillasService::BIENVENIDA_V2, PruebaPlantillasService::BIENVENIDA_V5], true)) {
+        if (in_array($plantilla, [PruebaPlantillasService::BIENVENIDA_V2, PruebaPlantillasService::BIENVENIDA_V5, PruebaPlantillasService::BIENVENIDA_V7, PruebaPlantillasService::BIENVENIDA_V9], true)) {
             return $url;
         }
-        if (in_array($plantilla, [PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V2, PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V3, PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V5], true)) {
+        if (in_array($plantilla, [PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V2, PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V3, PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V5, PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V7, PruebaPlantillasService::BIENVENIDA_CON_ASISTENTE_V9], true)) {
             return [$url, (string) $numero_asistente];
         }
 
@@ -321,6 +372,7 @@ class PruebaWhatsappService
     {
         try {
             $estado = isset($resultado['estado']) ? (string) $resultado['estado'] : '';
+            $primer_recorrido = Prueba\PrimerRecorridoWhatsappService::habilitado_para($client);
 
             /* Cliente de ensayo (12/11/2026): la bienvenida ya se dejó en la conversación del sistema por
                `enviar_plantilla_por_ticket()`; esta copia abriría un ticket de WhatsApp, que el ensayo no usa. */
@@ -328,7 +380,7 @@ class PruebaWhatsappService
                 return;
             }
 
-            if ($estado === 'enviado') {
+            if ($estado === 'enviado' || ($primer_recorrido && $estado === 'ya_enviada')) {
                 $copia = $this->bienvenida_del_sistema($client);
                 if ($copia !== null) {
                     $copia->delete();
@@ -337,7 +389,7 @@ class PruebaWhatsappService
                 return;
             }
 
-            if (! in_array($estado, ['en_cola', 'fallido'], true) || ! Prueba\PruebaSettings::novedades_para($client)
+            if (! in_array($estado, ['en_cola', 'fallido'], true) || (! $primer_recorrido && ! Prueba\PruebaSettings::novedades_para($client))
                 || $this->bienvenida_del_sistema($client) !== null) {
                 return;
             }
@@ -365,8 +417,10 @@ class PruebaWhatsappService
             }
 
             $url   = Prueba\PruebaCorreoService::url_del_sistema($client);
-            /* E3: la copia para el sistema usa el texto sin carga gratis (v5), con la dirección del sistema. */
-            $texto = PruebaPlantillasService::cuerpo_de(PruebaPlantillasService::BIENVENIDA_V5);
+            /* E3: la copia para el sistema usa el texto sin carga gratis (v7), con la dirección del sistema. */
+            $texto = $primer_recorrido
+                ? PruebaPlantillasService::cuerpo_de(PruebaPlantillasService::BIENVENIDA_PRIMER_RECORRIDO)
+                : PruebaPlantillasService::cuerpo_de(LeadPruebaYReunionService::activo() ? PruebaPlantillasService::BIENVENIDA_V9 : PruebaPlantillasService::BIENVENIDA_V7);
             if ($url === null) {
                 $texto = str_replace(PruebaPlantillasService::COMO_ENTRAR . ' ', '', $texto);
             }
@@ -377,7 +431,7 @@ class PruebaWhatsappService
 
             $catalogo = app(Prueba\PruebaVideoCatalogoService::class)->videos();
             $clave    = 'prueba:' . Prueba\PruebaVideoSoporteService::CODIGO_BIENVENIDA;
-            if (isset($catalogo[$clave])) {
+            if (! $primer_recorrido && isset($catalogo[$clave])) {
                 $texto .= "\n\n" . app(Prueba\PruebaVideoSoporteService::class)->texto_del_video($catalogo[$clave]);
             }
 
@@ -391,7 +445,7 @@ class PruebaWhatsappService
                 /* Sin wamid: no salió por WhatsApp. Lo que lo hace visible en el sistema es esta marca. */
                 'synced_to_client_at'    => now(),
                 'is_trial_import_notice' => true,
-                'erp_auto_reply'         => [self::MARCA_BIENVENIDA_SISTEMA => true],
+                'erp_auto_reply'         => [self::MARCA_BIENVENIDA_SISTEMA => true, self::MARCA_PRIMER_RECORRIDO => $primer_recorrido],
             ]);
 
             try {
@@ -467,6 +521,11 @@ class PruebaWhatsappService
             }
 
             try {
+                /* La misma guarda que el empujón: con un seguimiento contextual en curso, o hablando ya con el equipo, no se le manda encima. (La bienvenida no se suspende por un acuerdo: decisión P2.) */
+                if ($this->guarda_del_seguimiento_contextual($client) !== null) {
+                    continue;
+                }
+
                 $instancia = Prueba\PruebaAsistenteService::instancia_vigente($client);
                 if ($instancia === null || $instancia->lead_id === null) {
                     continue;
@@ -509,8 +568,12 @@ class PruebaWhatsappService
                 $lead  = $this->pruebas->lead_del_cliente($client);
                 $datos = $this->pruebas->datos($client);
 
-                /* E2: una prueba pausada (se está implementando) no tiene día 5 ni hitos. */
-                $tomas = ! empty($datos['pausada']) ? null : $this->avisar_a_tomas_si_es_el_dia_5($client, $lead, $datos);
+                /* E2: una prueba pausada (se está implementando) no tiene día 5 ni hitos. Con un seguimiento contextual en curso (lo lleva
+                   Martín, el closer ya sabe de este cliente) tampoco se manda el aviso del día 5: no deja ni una fila (1/12/2026). */
+                $con_seguimiento = $this->guarda_del_seguimiento_contextual($client);
+                $tomas = (! empty($datos['pausada']) || ($con_seguimiento !== null && $con_seguimiento['estado'] === 'seguimiento_contextual'))
+                    ? null
+                    : $this->avisar_a_tomas_si_es_el_dia_5($client, $lead, $datos);
                 $paso  = $this->empujar($client, $lead, $datos);
 
                 $resultados[] = [
@@ -544,6 +607,26 @@ class PruebaWhatsappService
      */
     public function empujar(Client $client, ?Lead $lead, ?array $datos = null): array
     {
+        /* Guarda de contexto (misión seguimiento-implementacion-contextual, 1/12/2026): antes de TODO —también del recordatorio de archivos, de la
+           bienvenida y del aviso de que termina— se lee el contexto del negocio: acuerdo vigente («Juan llama primero», «escribe Lucas», pausa),
+           seguimiento contextual, contacto reciente y último contacto humano. Si hay un motivo, se calla y deja la omisión registrada. */
+        $contexto = app(Prueba\GuardaDeContextoDelEmpujeService::class);
+        $guarda   = $contexto->antes_de_escribir($client, $lead);
+        if ($guarda !== null) {
+            /* La BIENVENIDA no se suspende por un acuerdo (decisión P2 de Lucas, misión leads-referidos-compromisos): es la primera vez que el
+               negocio sabe quién le escribe y no es un seguimiento. Si todavía no salió, sale; después de ella, el acuerdo manda. */
+            if ($guarda['motivo'] === \App\Models\PruebaEmpujeOmitido::MOTIVO_ACUERDO_VIGENTE && $this->la_bienvenida_esta_pendiente($client)) {
+                $bienvenida = $this->enviar_bienvenida_a($client, $lead);
+                if ($bienvenida['estado'] !== 'ya_enviada') {
+                    return ['estado' => 'bienvenida_' . $bienvenida['estado'], 'detalle' => $bienvenida['detalle']];
+                }
+            }
+
+            $contexto->registrar_omision($client, $lead, $guarda);
+
+            return ['estado' => $guarda['estado'], 'detalle' => $guarda['detalle']];
+        }
+
         $datos = $datos !== null ? $datos : $this->pruebas->datos($client);
 
         /* E2: pausada por la implementación. No se empuja ningún hito: sólo el recordatorio de los archivos (días 1, 3 y 6). */
@@ -566,6 +649,12 @@ class PruebaWhatsappService
         $bienvenida = $this->enviar_bienvenida_a($client, $lead);
         if ($bienvenida['estado'] !== 'ya_enviada') {
             return ['estado' => 'bienvenida_' . $bienvenida['estado'], 'detalle' => $bienvenida['detalle']];
+        }
+
+        /* Compromiso de contacto vigente (misión leads-referidos-compromisos, E2; decisión P2 de Lucas): el empujón de la prueba se
+           suspende, salvo la bienvenida (que ya salió arriba). Con el motor apagado no mira nada. */
+        if ($lead !== null && LeadCompromisoService::suspende_los_seguimientos($lead)) {
+            return ['estado' => 'compromiso_vigente', 'detalle' => 'El lead tiene un contacto acordado: no se empuja hasta esa fecha.'];
         }
 
         /* Desde el día 5, el mensaje del día es el aviso de que la prueba está por terminar (una sola vez). */
@@ -601,6 +690,11 @@ class PruebaWhatsappService
         $eleccion = $this->elegir_paso($client, $hitos);
 
         if ($eleccion['paso'] === null) {
+            /* Si el empujón se calló por el contexto (acompañamiento activo, paso superado, tope de repetición), queda el motivo asentado. */
+            if (isset($eleccion['omision']) && is_array($eleccion['omision'])) {
+                $contexto->registrar_omision($client, $lead, $eleccion['omision'], isset($eleccion['omision']['paso']) ? $eleccion['omision']['paso'] : null, $eleccion['plantilla']);
+            }
+
             /* Si ningún paso tiene la plantilla aprobada, el primero que tocaba le llega igual por correo (una vez). */
             if ($eleccion['sin_plantilla'] !== null) {
                 $this->correo_del_paso($client, $lead, $eleccion['sin_plantilla']);
@@ -616,6 +710,45 @@ class PruebaWhatsappService
         }
 
         return ['estado' => $envio['estado'] === 'enviado' ? 'enviado' : $envio['estado'], 'detalle' => $envio['detalle'] !== null ? $envio['detalle'] : $eleccion['plantilla']];
+    }
+
+    /**
+     * Si la bienvenida de la prueba todavía no salió (ninguna fila `enviado` de las plantillas de bienvenida).
+     *
+     * @param Client $client El cliente en prueba.
+     *
+     * @return bool
+     */
+    protected function la_bienvenida_esta_pendiente(Client $client): bool
+    {
+        return ! PruebaWhatsappEnvio::query()
+            ->where('client_id', (int) $client->id)
+            ->whereIn('plantilla', PruebaPlantillasService::BIENVENIDAS)
+            ->where('estado', PruebaWhatsappEnvio::ESTADO_ENVIADO)
+            ->exists();
+    }
+
+    /** Días hábiles sin contacto del equipo ni del cliente por la implementación a partir de los cuales el empujón genérico vuelve a salir. */
+    const DIAS_HABILES_DE_CONTACTO_RECIENTE = 2;
+
+    /**
+     * La guarda del empujón genérico frente a lo que ya está pasando con el cliente (misión `seguimiento-implementacion-contextual`,
+     * 1/12/2026, alcance 2): el empujón de la prueba NO sale si
+     *  - el cliente tiene un seguimiento contextual (`ImplementationFollowup` activo, pausado o frenado: lo lleva Martín), o
+     *  - tiene una implementación en curso (o pausada) y, en los últimos 2 días hábiles, el equipo le escribió (soporte o implementación,
+     *    sin contar los mensajes del propio empujón) o el cliente escribió.
+     * No escribe nada: ni envía, ni deja filas. Desde la guarda de contexto (1/12/2026) la regla vive en
+     * {@see Prueba\GuardaDeContextoDelEmpujeService::seguimiento_o_contacto_reciente()}; acá queda para la bienvenida y el aviso del día 5.
+     *
+     * @param Client $client El cliente en prueba.
+     *
+     * @return array{estado: string, detalle: string}|null El resultado del empujón si hay que frenarlo; null si sigue como siempre.
+     */
+    protected function guarda_del_seguimiento_contextual(Client $client): ?array
+    {
+        $guarda = app(Prueba\GuardaDeContextoDelEmpujeService::class)->seguimiento_o_contacto_reciente($client);
+
+        return $guarda === null ? null : ['estado' => $guarda['estado'], 'detalle' => $guarda['detalle']];
     }
 
     /** Días calendario desde el pago de la mitad en los que se recuerdan los archivos de la implementación (E2). */
@@ -729,7 +862,12 @@ class PruebaWhatsappService
      * @param Client               $client
      * @param array<string, mixed> $hitos  Lo que devuelve `PruebaDelClienteService::hitos()` para este cliente.
      *
-     * @return array{paso: string|null, plantilla: string|null, estado: string, detalle: string|null, sin_plantilla: string|null}
+     * Misión seguimiento-implementacion-contextual (1/12/2026): cada candidato pasa por la guarda de contexto
+     * ({@see Prueba\GuardaDeContextoDelEmpujeService::paso_permitido()}): con una implementación en curso no sale ninguno, un paso que el
+     * estado real ya superó se saltea (se avanza al siguiente, o se calla) y el mismo paso con dos intentos sin respuesta no sale una
+     * tercera vez. Cuando termina en silencio por eso, el resultado trae `omision` para que el empujón la asiente.
+     *
+     * @return array{paso: string|null, plantilla: string|null, estado: string, detalle: string|null, sin_plantilla: string|null, omision?: array}
      *   `sin_plantilla` = dentro del alcance, el primer paso pendiente que se salteó por no tener plantilla aprobada,
      *   cuando al final no quedó ninguno para mandar.
      */
@@ -738,14 +876,67 @@ class PruebaWhatsappService
         $orden  = $this->pruebas->orden_del_recorrido($client);
         $omitir = isset($hitos['sin_soporte']) ? $hitos['sin_soporte'] : [];
 
+        /* La guarda de contexto de cada paso (acompañamiento activo, hito superado, tope de repetición). */
+        $contexto = app(Prueba\GuardaDeContextoDelEmpujeService::class);
+
+        /* Misión entrega-real-compromisos (etapa B): un hito que la API aceptó pero Meta no entregó queda en `revisar`. Mientras
+           siga ahí no sale ESE hito ni ningún otro: con la cuenta caída cada empujón nuevo fallaría igual (cadena de mensajes) y
+           repetir el mismo en cada corrida sería un bucle. Se destraba sólo con una persona (carril de corrección). */
+        /* Misión seguimiento-implementacion-contextual: un hito en `revisar` que YA llegó al tope de repetición (dos intentos sin respuesta del
+           dueño, contando la fila en revisión) deja de trabar a los demás: queda topeado y el empujón sigue con el próximo paso. */
+        $en_revision = null;
+        foreach (PruebaWhatsappEnvio::query()
+            ->where('client_id', (int) $client->id)
+            ->where('plantilla', 'like', PruebaPlantillasService::PASO_PREFIJO . '%')
+            ->where('estado', PruebaWhatsappEnvio::ESTADO_REVISAR)
+            ->orderByDesc('id')
+            ->get() as $fila_en_revision) {
+            if (count($contexto->intentos_sin_respuesta($client, (string) $fila_en_revision->hito)) < Prueba\GuardaDeContextoDelEmpujeService::INTENTOS_QUE_TOPEAN_UN_PASO) {
+                $en_revision = $fila_en_revision;
+                break;
+            }
+        }
+        if ($en_revision !== null) {
+            return ['paso' => null, 'plantilla' => null, 'estado' => 'hito_en_revision',
+                'detalle' => 'El empujón del hito ' . (string) $en_revision->hito . ' no llegó (' . (trim((string) $en_revision->detalle) !== '' ? trim((string) $en_revision->detalle) : 'Meta no lo entregó') . '): se revisa a mano.',
+                'sin_plantilla' => null];
+        }
+
         if (! Prueba\PruebaSettings::novedades_para($client)) {
-            $proximo = PruebaDelClienteService::proximo_hito_faltante($hitos['hitos'], $omitir, $orden);
-            if ($proximo === null) {
-                return ['paso' => null, 'plantilla' => null, 'estado' => 'sin_hito_faltante', 'detalle' => 'Pasó por todos los hitos.', 'sin_plantilla' => null];
+            /* El primer hito que falta y que el contexto deja salir. Los que el contexto saltea (superados por el estado real, topeados por
+               repetición) se anotan para decir por qué se calla si no queda ninguno. */
+            $saltados = [];
+            $proximo  = null;
+            foreach ($orden as $candidato) {
+                if (in_array($candidato, $omitir, true) || in_array($candidato, PruebaDelClienteService::HITOS_SIN_PASO, true)
+                    || (isset($hitos['hitos'][$candidato]) && $hitos['hitos'][$candidato] !== null)) {
+                    continue;
+                }
+
+                $guarda = $contexto->paso_permitido($client, $hitos, $candidato);
+                if ($guarda === null) {
+                    $proximo = $candidato;
+                    break;
+                }
+
+                /* Con un acompañamiento activo no sale ningún paso: se calla en el primero que tocaba. Y si no entró nunca (`ingreso` con dos
+                   intentos sin respuesta) tampoco se le pide nada más: seguir con otro paso no tendría sentido (misma regla que `tope_de_ingreso`). */
+                if ($guarda['motivo'] === \App\Models\PruebaEmpujeOmitido::MOTIVO_ACOMPANAMIENTO_ACTIVO
+                    || ($candidato === 'ingreso' && $guarda['motivo'] === \App\Models\PruebaEmpujeOmitido::MOTIVO_TOPE_DE_REPETICION)) {
+                    return $this->silencio_por_contexto($guarda, $candidato);
+                }
+
+                $saltados[] = ['paso' => $candidato, 'guarda' => $guarda];
             }
 
-            /* E3: «importó» va siempre con la v2 (la vieja prometía cargar sin costo y está retirada). */
-            $plantilla = $proximo === 'importo' ? PruebaPlantillasService::PASO_IMPORTO_V2 : PruebaPlantillasService::plantilla_del_paso($proximo);
+            if ($proximo === null) {
+                return $saltados === []
+                    ? ['paso' => null, 'plantilla' => null, 'estado' => 'sin_hito_faltante', 'detalle' => 'Pasó por todos los hitos.', 'sin_plantilla' => null]
+                    : $this->silencio_por_pasos_saltados($saltados);
+            }
+
+            /* E3: «importó» va siempre con la v3 aprobada o la v2 (la vieja prometía cargar sin costo y está retirada). */
+            $plantilla = $proximo === 'importo' ? $this->plantillas->plantilla_del_paso_vigente('importo') : PruebaPlantillasService::plantilla_del_paso($proximo);
             $estado    = $this->plantillas->estado_para_enviar($plantilla);
             if ($estado['motivo'] !== null) {
                 return ['paso' => null, 'plantilla' => $plantilla, 'estado' => 'plantilla_no_disponible', 'detalle' => $plantilla . ': ' . $estado['motivo'], 'sin_plantilla' => $proximo];
@@ -768,10 +959,30 @@ class PruebaWhatsappService
 
         $sin_plantilla = null;
         $plantilla_que_falta = null;
+        $saltados = [];
 
         foreach ($orden as $hito) {
+            /* Los hitos de seguimiento (`agente_trabajo`) no tienen plantilla ni correo: el empujón nunca los pide. */
+            if (in_array($hito, PruebaDelClienteService::HITOS_SIN_PASO, true)) {
+                continue;
+            }
+
             if (in_array($hito, $omitir, true) || (isset($hitos['hitos'][$hito]) && $hitos['hitos'][$hito] !== null)) {
                 continue;
+            }
+
+            /* El contexto (misión seguimiento-implementacion-contextual): acompañamiento activo, paso superado por el estado real o tope. */
+            $guarda = $contexto->paso_permitido($client, $hitos, $hito);
+            if ($guarda !== null) {
+                if ($guarda['motivo'] === \App\Models\PruebaEmpujeOmitido::MOTIVO_ACOMPANAMIENTO_ACTIVO) {
+                    return $this->silencio_por_contexto($guarda, $hito);
+                }
+
+                /* `ingreso` topeado lo resuelve más abajo su propia regla (`tope_de_ingreso`, que frena TODO el recorrido). */
+                if (! ($hito === 'ingreso' && $guarda['motivo'] === \App\Models\PruebaEmpujeOmitido::MOTIVO_TOPE_DE_REPETICION)) {
+                    $saltados[] = ['paso' => $hito, 'guarda' => $guarda];
+                    continue;
+                }
             }
 
             if ((isset($veces[$hito]) ? (int) $veces[$hito] : 0) >= ($hito === 'ingreso' ? self::TOPE_DE_INGRESO : self::TOPE_POR_PASO)) {
@@ -800,7 +1011,84 @@ class PruebaWhatsappService
                 'detalle' => 'Ningún paso pendiente tiene su plantilla aprobada (falta ' . $plantilla_que_falta . ').', 'sin_plantilla' => $sin_plantilla];
         }
 
+        if ($saltados !== []) {
+            return $this->silencio_por_pasos_saltados($saltados);
+        }
+
         return ['paso' => null, 'plantilla' => null, 'estado' => 'sin_hito_faltante', 'detalle' => 'No queda ningún paso sin mandar: ya cumplió o ya se le nombró todo.', 'sin_plantilla' => null];
+    }
+
+    /**
+     * El resultado de `elegir_paso()` cuando el contexto lo calla en seco (acompañamiento activo): sin paso, con la omisión para asentar.
+     *
+     * @param array<string, mixed> $guarda La guarda que aplicó (`paso_permitido()`).
+     * @param string               $paso   El paso candidato que tocaba.
+     *
+     * @return array<string, mixed>
+     */
+    protected function silencio_por_contexto(array $guarda, string $paso): array
+    {
+        $guarda['paso'] = $paso;
+
+        return ['paso' => null, 'plantilla' => null, 'estado' => $guarda['estado'], 'detalle' => $guarda['detalle'], 'sin_plantilla' => null, 'omision' => $guarda];
+    }
+
+    /**
+     * El resultado de `elegir_paso()` cuando todos los pasos que faltaban quedaron saltados por el contexto: si alguno quedó topeado por
+     * repetición el estado es `tope_de_repeticion`; si sólo estaban superados por el estado real, `sin_hito_faltante` («se calla»).
+     * Se asienta una sola omisión: la del tope si la hay, si no la del primer paso superado.
+     *
+     * @param array<int, array{paso: string, guarda: array<string, mixed>}> $saltados Los pasos saltados, en el orden del recorrido.
+     *
+     * @return array<string, mixed>
+     */
+    protected function silencio_por_pasos_saltados(array $saltados): array
+    {
+        $elegido = $saltados[0];
+        foreach ($saltados as $saltado) {
+            if ($saltado['guarda']['motivo'] === \App\Models\PruebaEmpujeOmitido::MOTIVO_TOPE_DE_REPETICION) {
+                $elegido = $saltado;
+                break;
+            }
+        }
+
+        $omision         = $elegido['guarda'];
+        $omision['paso'] = $elegido['paso'];
+        $topeado         = $omision['motivo'] === \App\Models\PruebaEmpujeOmitido::MOTIVO_TOPE_DE_REPETICION;
+
+        return [
+            'paso'          => null,
+            'plantilla'     => null,
+            'estado'        => $topeado ? 'tope_de_repeticion' : 'sin_hito_faltante',
+            'detalle'       => $omision['detalle'],
+            'sin_plantilla' => null,
+            'omision'       => $omision,
+        ];
+    }
+
+    /**
+     * Cuando Meta informa que el mensaje de un hito falló, la fila del hito pasa de `enviado` a `revisar` (etapa B).
+     *
+     * Sólo toca filas de hitos (`cc_prueba_paso_*`) que siguen en `enviado` y apuntan a ese mensaje de soporte: la bienvenida, la
+     * encuesta, los archivos y el video conservan su estado (su mensaje sí registra el fallo y suma a la alerta). Es idempotente:
+     * un `failed` repetido no encuentra ninguna fila en `enviado`.
+     *
+     * @param int    $support_message_id Id del `support_message` que falló.
+     * @param string $motivo            Motivo de Meta ya extraído («Código 131042 — …»); queda en `detalle`.
+     *
+     * @return int Cuántas filas pasaron a `revisar`.
+     */
+    public function marcar_hito_para_revisar(int $support_message_id, string $motivo): int
+    {
+        return PruebaWhatsappEnvio::query()
+            ->where('support_message_id', $support_message_id)
+            ->where('plantilla', 'like', PruebaPlantillasService::PASO_PREFIJO . '%')
+            ->where('estado', PruebaWhatsappEnvio::ESTADO_ENVIADO)
+            ->update([
+                'estado'     => PruebaWhatsappEnvio::ESTADO_REVISAR,
+                'detalle'    => $motivo !== '' ? mb_substr($motivo, 0, 500) : 'Meta informó que no entregó el mensaje.',
+                'updated_at' => AppTime::now(),
+            ]);
     }
 
     /**
@@ -934,13 +1222,16 @@ class PruebaWhatsappService
             return $hoy;
         }
 
+        $primer_recorrido = Prueba\PrimerRecorridoWhatsappService::habilitado_para($client);
         $con_bienvenida = PruebaWhatsappEnvio::query()
             ->where('client_id', (int) $client->id)
             ->whereIn('plantilla', array_merge(PruebaPlantillasService::BIENVENIDAS, [PruebaPlantillasService::ASISTENTE_LISTO]))
             ->where('estado', PruebaWhatsappEnvio::ESTADO_ENVIADO)
             ->exists();
         if (! $con_bienvenida) {
-            $hoy['plantilla']       = $this->plantillas->bienvenida_vigente(false, $client);
+            $hoy['plantilla']       = $primer_recorrido
+                ? PruebaPlantillasService::BIENVENIDA_PRIMER_RECORRIDO
+                : $this->plantillas->bienvenida_vigente(false, $client);
             $hoy['motivo_sin_paso'] = 'Primero sale la bienvenida.';
 
             return $hoy;
@@ -955,7 +1246,7 @@ class PruebaWhatsappService
             $correos = app(Prueba\PruebaCorreoService::class);
             if (filter_var(trim((string) $client->email), FILTER_VALIDATE_EMAIL) && ! $correos->ya_salio($client, Prueba\PruebaCorreoService::CORREO_DIA_5)) {
                 $hoy['paso_en_el_correo'] = $this->paso_que_tocaba($client, null, $datos, $hitos);
-                if ($hoy['paso_en_el_correo'] !== null && isset(Prueba\PruebaCorreoService::VIDEO_DEL_PASO[$hoy['paso_en_el_correo']])) {
+                if (! $primer_recorrido && $hoy['paso_en_el_correo'] !== null && isset(Prueba\PruebaCorreoService::VIDEO_DEL_PASO[$hoy['paso_en_el_correo']])) {
                     $hoy['video_codigo'] = Prueba\PruebaCorreoService::VIDEO_DEL_PASO[$hoy['paso_en_el_correo']];
                 }
             }
@@ -986,7 +1277,7 @@ class PruebaWhatsappService
         $hoy['plantilla'] = $eleccion['plantilla'];
         if ($eleccion['paso'] === null) {
             $hoy['motivo_sin_paso'] = $eleccion['detalle'];
-        } elseif ($alcance && isset(Prueba\PruebaCorreoService::VIDEO_DEL_PASO[$eleccion['paso']])) {
+        } elseif (! $primer_recorrido && $alcance && isset(Prueba\PruebaCorreoService::VIDEO_DEL_PASO[$eleccion['paso']])) {
             $hoy['video_codigo'] = Prueba\PruebaCorreoService::VIDEO_DEL_PASO[$eleccion['paso']];
         }
 
@@ -1174,7 +1465,7 @@ class PruebaWhatsappService
         $telefono = trim((string) $client->telefono_personal());
         $contacto = $telefono === '' ? null : $this->directorio->resolve_for_client($client, $telefono);
 
-        if ($contacto === null) {
+        if ($contacto === null || ($plantilla === PruebaPlantillasService::BIENVENIDA_PRIMER_RECORRIDO && $contacto['client_employee_id'] !== null)) {
             $this->registrar($client, $lead, $plantilla, $hito, PruebaWhatsappEnvio::ESTADO_FALLIDO, null, null, null, 'El cliente no tiene un teléfono válido en la ficha.');
 
             return ['estado' => 'sin_contacto', 'detalle' => 'El cliente no tiene un teléfono válido en la ficha.'];
@@ -1201,18 +1492,41 @@ class PruebaWhatsappService
             }
         }
 
-        $mensaje = DB::transaction(function () use ($ticket, $client, $contacto, $plantilla, $variables, $idioma, $admin, $primer_nombre, $numero_asistente) {
+        // En el saludo nuevo se reserva antes del HTTP para no repetir un envío con estado incierto.
+        $reserva = null;
+        if ($plantilla === PruebaPlantillasService::BIENVENIDA_PRIMER_RECORRIDO) {
+            $principal = WhatsappConfig::canalListo(WhatsappConfig::PROPOSITO_PRINCIPAL);
+            if ($principal === null) {
+                return ['estado' => 'en_cola', 'detalle' => 'Falta el número de WhatsApp de Soporte.'];
+            }
+            $this->sender->para($principal);
+            $reserva = $this->registrar(
+                $client, $lead, $plantilla, $hito, PruebaWhatsappEnvio::ESTADO_ENVIANDO,
+                (int) $ticket->id, null, null, 'Esperando confirmación del proveedor.'
+            );
+        }
+
+        $mensaje = DB::transaction(function () use ($ticket, $client, $contacto, $plantilla, $variables, $idioma, $admin, $primer_nombre, $numero_asistente, $reserva) {
             $actual = SupportTicket::lockForUpdate()->find($ticket->id);
             if ($actual === null || $actual->source !== 'whatsapp') {
                 return null;
             }
-            $wamid = $this->sender->send_template(
-                (string) $contacto['phone'],
-                $plantilla,
-                $variables,
-                $idioma,
-                'Prueba gratuita - ' . $plantilla . ' - cliente #' . $client->id
-            );
+            if ($reserva !== null) {
+                $this->sender->sin_reintentos();
+            }
+            try {
+                $wamid = $this->sender->send_template(
+                    (string) $contacto['phone'],
+                    $plantilla,
+                    $variables,
+                    $idioma,
+                    'Prueba gratuita - ' . $plantilla . ' - cliente #' . $client->id
+                );
+            } finally {
+                if ($reserva !== null) {
+                    $this->sender->sin_reintentos(false);
+                }
+            }
 
             return SupportMessage::create([
                 'support_ticket_id'      => $ticket->id,
@@ -1226,9 +1540,13 @@ class PruebaWhatsappService
                 'delivered_at'           => now(),
                 'whatsapp_message_id'    => $wamid,
                 'remote_delivery_status' => $wamid === null ? 'not_received' : null,
+                'erp_auto_reply'         => $reserva !== null ? [self::MARCA_PRIMER_RECORRIDO => true] : null,
             ]);
         });
         if ($mensaje === null) {
+            if ($reserva !== null) {
+                $reserva->update(['estado' => PruebaWhatsappEnvio::ESTADO_FALLIDO, 'detalle' => 'La conversación continúa en el sistema.']);
+            }
             return ['estado' => 'fallido', 'detalle' => 'La conversación continúa en el sistema.'];
         }
         $wamid = $mensaje->whatsapp_message_id;
@@ -1241,12 +1559,23 @@ class PruebaWhatsappService
 
         if ($wamid === null) {
             $detalle = (string) $this->sender->last_send_error;
-            $this->registrar($client, $lead, $plantilla, $hito, PruebaWhatsappEnvio::ESTADO_FALLIDO, (int) $ticket->id, (int) $mensaje->id, null, $detalle);
+            if ($reserva === null) {
+                $this->registrar($client, $lead, $plantilla, $hito, PruebaWhatsappEnvio::ESTADO_FALLIDO, (int) $ticket->id, (int) $mensaje->id, null, $detalle);
+            } else {
+                $reserva->update(['estado' => PruebaWhatsappEnvio::ESTADO_REVISAR, 'support_message_id' => $mensaje->id, 'detalle' => mb_substr($detalle, 0, 1000)]);
+            }
 
             return ['estado' => 'fallido', 'detalle' => $detalle, 'whatsapp_message_id' => null, 'support_ticket_id' => (int) $ticket->id];
         }
 
-        $this->registrar($client, $lead, $plantilla, $hito, PruebaWhatsappEnvio::ESTADO_ENVIADO, (int) $ticket->id, (int) $mensaje->id, $wamid, null);
+        if ($reserva === null) {
+            $this->registrar($client, $lead, $plantilla, $hito, PruebaWhatsappEnvio::ESTADO_ENVIADO, (int) $ticket->id, (int) $mensaje->id, $wamid, null);
+        } else {
+            $reserva->update([
+                'estado' => PruebaWhatsappEnvio::ESTADO_ENVIADO, 'support_message_id' => $mensaje->id,
+                'whatsapp_message_id' => $wamid, 'enviado_at' => now(), 'detalle' => null,
+            ]);
+        }
 
         /* Si salió la bienvenida completa, también se descarta la bienvenida anterior en cola. */
         PruebaWhatsappEnvio::query()
@@ -1471,7 +1800,10 @@ class PruebaWhatsappService
 
         /* P4 (E3): el aviso va primero a Juan (perfil «Sólo Leads» con teléfono), después a un vendedor que no sea closer y, si no hay, al
            closer como hasta ahora. Los identificadores (`aviso_tomas`, `TOMAS_*`) no cambian: son contrato con el SPA. */
-        $closer = AdminTaskAssignmentResolver::vendedor_de_juan(true);
+        /* Modo «prueba y reunión» (misión embudo-prueba-y-reunion-lucas): ya no hay llamada de Juan; el aviso va a quien hace la reunión (Lucas, el admin de
+           `lead_reunion_admin_id`), si tiene teléfono cargado. Sin el modo, todo como hoy. */
+        $modo_reunion = LeadPruebaYReunionService::activo();
+        $closer       = $modo_reunion ? $this->admin_de_la_reunion_con_telefono() : AdminTaskAssignmentResolver::vendedor_de_juan(true);
         if ($closer === null) {
             /* Un solo `fallido` por motivo: el job diario pasa por acá cada mañana y no tiene que dejar una fila por día. */
             $ya_fallido = PruebaWhatsappEnvio::query()
@@ -1494,10 +1826,15 @@ class PruebaWhatsappService
         }
 
         $datos  = $this->pruebas->datos($client);
-        $texto  = $this->texto_para_tomas($client, $lead, $motivo, $datos);
+        $texto  = $modo_reunion ? $this->texto_para_la_reunion($client, $lead, $motivo, $datos) : $this->texto_para_tomas($client, $lead, $motivo, $datos);
         $titulo = 'Prueba gratuita: ' . $client->resolve_display_name();
 
-        $wamid = $this->sender->send_text(trim((string) $closer->phone_number), $texto, 'Aviso a Juan - prueba gratuita - cliente #' . $client->id, true);
+        $wamid = $this->sender->send_text(
+            trim((string) $closer->phone_number),
+            $texto,
+            ($modo_reunion ? 'Aviso de la reunión - prueba gratuita - cliente #' : 'Aviso a Juan - prueba gratuita - cliente #') . $client->id,
+            true
+        );
 
         try {
             AdminPushNotificationService::send_to_admin((int) $closer->id, $titulo, $texto, ['url' => $this->link_al_lead($lead)]);
@@ -1536,6 +1873,51 @@ class PruebaWhatsappService
         } else {
             $cuerpo = 'Pedido desde el admin: llamá a ' . $quien . ', que está en su prueba gratuita'
                 . ($datos['dias_restantes'] !== null ? ' (le quedan ' . (int) $datos['dias_restantes'] . ' días)' : '') . '.';
+        }
+
+        $link = $this->link_al_lead($lead);
+
+        return $link !== '' ? $cuerpo . "\n" . $link : $cuerpo;
+    }
+
+    /**
+     * El admin que hace la reunión con Lucas ({@see ReunionConLucasService::admin()}), sólo si tiene teléfono cargado (el aviso sale por WhatsApp).
+     *
+     * @return Admin|null
+     */
+    private function admin_de_la_reunion_con_telefono(): ?Admin
+    {
+        $admin = ReunionConLucasService::admin();
+
+        return $admin !== null && trim((string) $admin->phone_number) !== '' ? $admin : null;
+    }
+
+    /**
+     * El texto del aviso interno en el modo «prueba y reunión»: a quien hace la reunión se le dice que es el momento de ofrecerle la reunión al
+     * dueño del negocio (en lugar de «llamarlo para cerrar»). No nombra a Juan.
+     *
+     * @param Client               $client
+     * @param Lead|null            $lead
+     * @param string               $motivo Uno de los TOMAS_*.
+     * @param array<string, mixed> $datos  Datos de la prueba del cliente.
+     *
+     * @return string
+     */
+    protected function texto_para_la_reunion(Client $client, ?Lead $lead, string $motivo, array $datos): string
+    {
+        $negocio  = $client->resolve_display_name();
+        $contacto = $lead !== null ? trim((string) $lead->contact_name) : '';
+        $quien    = $contacto !== '' ? $negocio . ' (' . $contacto . ')' : $negocio;
+
+        if ($motivo === self::TOMAS_VENCIDA) {
+            $cuerpo = $quien . ' terminó su prueba gratuita. Ofrecele la reunión con vos para contarle cómo sería la implementación en su negocio.';
+        } elseif ($motivo === self::TOMAS_DIA_5) {
+            $restan = $datos['dias_restantes'] !== null ? (int) $datos['dias_restantes'] : 2;
+            $cuerpo = $quien . ' está en el día ' . (int) $datos['dia_actual'] . ' de su prueba gratuita (' . ($restan === 1 ? 'queda 1 día' : 'quedan ' . $restan . ' días')
+                . '): si le está gustando, es el momento de la reunión con vos.';
+        } else {
+            $cuerpo = 'Pedido desde el admin: ' . $quien . ' está en su prueba gratuita'
+                . ($datos['dias_restantes'] !== null ? ' (le quedan ' . (int) $datos['dias_restantes'] . ' días)' : '') . '; si le está gustando, ofrecele la reunión con vos.';
         }
 
         $link = $this->link_al_lead($lead);
@@ -1583,7 +1965,9 @@ class PruebaWhatsappService
     {
         $texto = $this->plantillas->cuerpo_renderizado($plantilla, $this->primer_nombre($client, $lead, ''), $numero_asistente);
         if ($hito !== null && strpos($plantilla, PruebaPlantillasService::PASO_PREFIJO) === 0) {
-            $texto = self::paso_con_su_video($texto, $hito);
+            $texto = Prueba\PrimerRecorridoWhatsappService::habilitado_para($client)
+                ? PruebaPlantillasService::sin_promesa_de_video($texto)
+                : self::paso_con_su_video($texto, $hito);
         }
         $envio = app(Prueba\PruebaEnsayoSinWhatsappService::class)->dejar($client, $texto);
 

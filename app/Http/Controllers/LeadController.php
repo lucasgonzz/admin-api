@@ -36,6 +36,7 @@ use App\Services\LeadAiSuggestionScheduler;
 use App\Services\LeadBroadcastService;
 use App\Services\LeadConversationAiState;
 use App\Services\LeadStatusCardsService;
+use App\Services\LeadWhatsappBlockService;
 use App\Services\LeadSuggestionSendService;
 use App\Services\LeadWhatsappOnboardingService;
 use App\Services\LeadWhatsAppPasteCleaner;
@@ -3345,14 +3346,16 @@ class LeadController extends Controller
         LeadBroadcastService::emit_conversation_updated((int) $lead->id, (int) $message->id);
 
         // Bienvenida inmediata + job de presentación (igual que webhook real).
+        // Se le pasa el texto simulado, igual que el webhook real (WhatsappWebhookController): sin él el onboarding no ve el
+        // primer mensaje, no entra al flujo de entrada nuevo y cae en la bienvenida vieja (ensayo del lead 711).
         if ($run_onboarding) {
-            $onboarding_service->send_welcome_and_schedule_presentation($lead, $display_name);
+            $onboarding_service->send_welcome_and_schedule_presentation($lead, $display_name, $content);
         } elseif (
             (string) $lead->status === 'nuevo'
             && ! $onboarding_service->has_auto_message_been_sent($lead)
         ) {
-            // Recuperación: inbound previo sin auto (p. ej. simulación anterior sin onboarding).
-            $onboarding_service->send_welcome_and_schedule_presentation($lead, $display_name);
+            // Recuperación: inbound previo sin auto (p. ej. simulación anterior sin onboarding). También lleva el texto.
+            $onboarding_service->send_welcome_and_schedule_presentation($lead, $display_name, $content);
         }
 
         // Disparar el mismo flujo de sugerencia IA con debounce que usa el webhook real.
@@ -3741,6 +3744,13 @@ class LeadController extends Controller
         $lead = Lead::query()->with('messages')->findOrFail($id);
 
         $lead->requiere_intervencion_humana = ! (bool) $lead->requiere_intervencion_humana;
+        /* Al quitar la marca se limpia el motivo (deja de salir en rojo y primero en la bandeja). */
+        if (! (bool) $lead->requiere_intervencion_humana) {
+            $lead->intervencion_motivo = null;
+        } else {
+            /* Marcada a mano: lleva motivo (si no, la bandeja la toma por una marca vieja y no la pone en rojo y primero). */
+            $lead->intervencion_motivo = 'Marcado a mano para revisión humana';
+        }
         $lead->save();
 
         return response()->json(['model' => $this->fullModel('lead', $lead->id)], 200);
@@ -5960,6 +5970,57 @@ class LeadController extends Controller
             'followups_retried' => $followups_result['retried'],
             'followups_skipped' => $followups_result['skipped_followups'],
         ]);
+    }
+
+    /**
+     * Estado del bloqueo de WhatsApp del número de la ficha (misión `bloquear-numero-lead`).
+     *
+     * @param int|string $id Id del lead.
+     *
+     * @return \Illuminate\Http\JsonResponse Cuerpo `phone` (E.164 con `+` o null) y `blocked`.
+     */
+    public function whatsapp_block_show_json($id)
+    {
+        /* Ficha abierta: 404 si no existe. */
+        $lead = Lead::findOrFail($id);
+
+        return response()->json(app(LeadWhatsappBlockService::class)->state($lead));
+    }
+
+    /**
+     * Bloquea o desbloquea el número de la ficha, idempotente. El teléfono que manda la pantalla debe ser el
+     * que la ficha tiene ahora (409 si cambió) y tiene que haber un teléfono utilizable (422).
+     *
+     * @param Request    $request Body: `phone` (string) y `blocked` (bool).
+     * @param int|string $id      Id del lead.
+     *
+     * @return \Illuminate\Http\JsonResponse Misma forma que el GET.
+     */
+    public function whatsapp_block_update_json(Request $request, $id)
+    {
+        /* El estado se exige para que un pedido incompleto nunca desbloquee un número. */
+        $blocked = $request->input('blocked');
+        $phone = $request->input('phone');
+        if (! is_bool($blocked)) {
+            return response()->json(['message' => 'El estado pedido no es válido.'], 422);
+        }
+        if (! is_string($phone)) {
+            return response()->json(['message' => 'Ingresá un teléfono válido.'], 422);
+        }
+
+        /* Resultado de operar bajo lock sobre la ficha. */
+        $outcome = app(LeadWhatsappBlockService::class)->set_blocked((int) $id, $phone, $blocked);
+
+        switch ($outcome['result']) {
+            case LeadWhatsappBlockService::RESULT_NOT_FOUND:
+                return response()->json(['message' => 'Lead no encontrado.'], 404);
+            case LeadWhatsappBlockService::RESULT_NO_PHONE:
+                return response()->json(['message' => 'La ficha no tiene un teléfono utilizable.'], 422);
+            case LeadWhatsappBlockService::RESULT_STALE:
+                return response()->json(['message' => 'El teléfono de la ficha cambió. Recargá la conversación.'], 409);
+        }
+
+        return response()->json($outcome['state']);
     }
 }
 

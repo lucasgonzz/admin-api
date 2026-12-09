@@ -57,6 +57,8 @@ class CompuertaDeImportacionTest extends BaseDeLaImplementacion
         $respuesta = $this->importar_del_ticket($this->ticket, ['attachment_id' => $this->adjunto->id]);
 
         $respuesta->assertStatus(200);
+        /* 02/12/2026 (retirar-implementacion-gratis): ya no hay Excel gratis; el primer Excel de artículos de una prueba sin implementación
+           vuelve a quedar cortado por la compuerta, como en CA20 original. Lo detalla `ExcelGratisEnLaPruebaTest`. */
         $this->assertSame('sin_implementacion', $respuesta->json('estado'));
         $this->assertNotEmpty($respuesta->json('mensaje'));
         $this->assertSame(0, $this->pedidos_al_importador(), 'No sale nada hacia la instancia.');

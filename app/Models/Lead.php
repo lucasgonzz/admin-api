@@ -267,6 +267,14 @@ class Lead extends Model
             // un borrado extra por llamada acá.
             $lead->calls()->delete();
 
+            /* Los compromisos de contacto del lead (misión leads-referidos-compromisos, E2), también en cascada Eloquent. */
+            LeadCompromiso::query()->where('lead_id', $lead->id)->delete();
+
+            /* Las grabaciones de las llamadas del lead (misión leads-referidos-compromisos, E3): las filas y, sobre todo, los AUDIOS y
+               sus transcripciones (datos personales) del disco privado: un lead borrado no deja su voz en el servidor. */
+            LeadLlamadaGrabacion::query()->where('lead_id', $lead->id)->delete();
+            \Illuminate\Support\Facades\Storage::disk('local')->deleteDirectory('lead_llamadas/' . (int) $lead->id);
+
             /* 🔴 NO se usa la relación scheduled_messages(): está filtrada a los estados visibles, así
                que borraría solo una parte y dejaría huérfanas las filas enviadas y canceladas. Acá
                se borran TODAS las del lead.
@@ -358,6 +366,8 @@ class Lead extends Model
 
         // Flag persistido: Claude (o el admin) marcó que este lead requiere intervención humana.
         'requiere_intervencion_humana' => 'boolean',
+        // Ficha de Martín para Juan (dolor, horario pedido, cotizado, prometido, motivo de interés): misión simulacion-embudo-perfiles, U5.
+        'ficha_vendedor'               => 'array',
         // Toggle por lead: si true, todo mensaje de Claude se retiene para verificación humana antes
         // de salir (en cualquier estado). Si false, envío inmediato. Se auto-enciende (latch) al entrar
         // a la ventana solicita_disponibilidad → closer_activo. Default false. Consumido por LeadAiService (407).
@@ -555,6 +565,8 @@ class Lead extends Model
             'promoted_client.implementation',
             'promoted_client.client_ecommerce',
             'created_by_admin',
+            // Quien lo recomendó (leads de otros medios): la conversación y la ficha lo muestran en «Cómo llegó».
+            'referido_por_client',
             'demo',
             'personalized_demo_videos',
             'messages.attachments',
@@ -1133,6 +1145,27 @@ class Lead extends Model
     public function created_by_admin()
     {
         return $this->belongsTo(Admin::class, 'created_by_admin_id');
+    }
+
+    /**
+     * Los compromisos de contacto del lead (misión leads-referidos-compromisos, E2), del más nuevo al más viejo.
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\HasMany
+     */
+    public function compromisos()
+    {
+        return $this->hasMany(LeadCompromiso::class, 'lead_id')->orderByDesc('id');
+    }
+
+    /**
+     * Cliente de ComercioCity que recomendó a este lead (alta de un lead de otro medio, misión
+     * leads-referidos-compromisos). Null si no vino por un cliente o si el lead no es externo.
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\BelongsTo
+     */
+    public function referido_por_client()
+    {
+        return $this->belongsTo(Client::class, 'referido_por_client_id');
     }
 
     /**

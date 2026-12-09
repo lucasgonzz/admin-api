@@ -54,6 +54,8 @@ class Client extends Model
 
     protected $casts = [
         'is_active'                => 'boolean',
+        /* Tiene marcas abiertas en client_upgrade_marks (la mantiene sólo ClientUpgradeMarkService). */
+        'requires_upgrade'         => 'boolean',
         'user_id'                  => 'integer',
         'shared_database_group_id' => 'integer',
         // Datos de configuración recolectados en la Etapa 1 de implementación (para UserSetup).
@@ -78,6 +80,9 @@ class Client extends Model
         // Casteado a bool y no leído crudo porque el ruteo del webhook decide con un `if` sobre
         // esta columna, y un "0" string es verdadero en PHP.
         'asistente_whatsapp_activo' => 'boolean',
+        /* Casilla «Sus empleados también hablan con el asistente» (misión asistente-empleados, 3/12/2026):
+         * booleana por el mismo motivo (un "0" string es verdadero en PHP). Nace encendida: sirve para apagar. */
+        'asistente_empleados_activo' => 'boolean',
         /* Candado de sesión por pestaña (misión candado-sesion-por-pestana, 19/9/2026): booleana
          * por el mismo motivo que is_active/asistente_whatsapp_activo (un "0" string es verdadero
          * en PHP). `pestanas_synced_at` NO lleva cast a propósito, igual que `schedule_synced_at`:
@@ -123,6 +128,14 @@ class Client extends Model
         'mensualidad_inicio'                 => 'date',
         // true = no usa el sistema y no se le cobra: queda fuera de lo que hay que cobrar en Cobranzas.
         'no_paga_mensualidad'                => 'boolean',
+        /* Bloqueo administrativo del sistema del cliente (misión cobranza-sincronia-y-bloqueo, 30/11/2026):
+         * decisión del admin, se aplica al enviar la mensualidad al sistema del cliente. */
+        'bloquear_sistema'                   => 'boolean',
+        // Cuándo se trajo por última vez la cantidad de empleados del sistema del cliente.
+        'cantidad_empleados_traida_at'       => 'datetime',
+        // Último intento de envío de la mensualidad y último envío aplicado (JSON como array).
+        'mensualidad_ultimo_envio'           => 'array',
+        'mensualidad_enviado'                => 'array',
         /* Cliente de dudoso cobro futuro (misión cobro-dudoso-y-pagos-ventas, 30/10/2026): su deuda de
          * ventas (cuotas pendientes) no cuenta como «a cobrar» ni se da por perdida: va a «En stand-by».
          * `desde` es la fecha en que se encendió la marca; `motivo`, la nota libre (sin cast: es texto). */
@@ -135,6 +148,9 @@ class Client extends Model
         'implementacion_articulos_ok_at'     => 'datetime',
         'prueba_pausada_at'                  => 'datetime',
         'prueba_reanudada_at'                => 'datetime',
+        /* Histórico: cuándo la prueba gastó su Excel de artículos gratis (misión simulacion-embudo-perfiles, U8b). Desde el 02/12/2026 el
+           Excel gratis no existe: la columna se conserva con sus fechas viejas y NINGÚN código la usa para otorgar nada. */
+        'prueba_excel_gratis_at'             => 'datetime',
     ];
 
     /**
@@ -564,6 +580,15 @@ class Client extends Model
      */
     public function client_ecommerce() {
         return $this->hasOne(ClientEcommerce::class);
+    }
+
+    /**
+     * Marcas «requiere actualización» del cliente (misión martin-descripcion-y-actualizaciones), la más nueva primero.
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\HasMany
+     */
+    public function upgrade_marks() {
+        return $this->hasMany(ClientUpgradeMark::class)->orderByDesc('id');
     }
 
     /**

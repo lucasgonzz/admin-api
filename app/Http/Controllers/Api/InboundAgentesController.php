@@ -9,6 +9,7 @@ use App\Models\SupportMessageAttachment;
 use App\Models\SupportTicket;
 use App\Models\WhatsappConfig;
 use App\Services\AsistenteWhatsappSettings;
+use App\Services\PruebaWhatsappService;
 use App\Services\SupportAgentesIdentity;
 use App\Services\SupportCodexSettings;
 use Illuminate\Http\Request;
@@ -89,6 +90,10 @@ class InboundAgentesController extends Controller
     private function tickets(Client $client)
     {
         return SupportTicket::where('client_id', $client->id)->with('client_employee')
+            ->withCount(['messages as mensajes_primer_recorrido_count' => function ($messages) {
+                $this->filtrar_mensajes_visibles($messages);
+                $messages->where('erp_auto_reply->' . PruebaWhatsappService::MARCA_PRIMER_RECORRIDO, true);
+            }])
             ->withMax(['messages as last_message_at' => function ($messages) {
                 $this->filtrar_mensajes_visibles($messages);
             }], 'created_at')->withCasts(['last_message_at' => 'datetime'])
@@ -119,6 +124,7 @@ class InboundAgentesController extends Controller
             'updated_at' => optional($ticket->updated_at)->toIso8601String(),
             'last_message_at' => optional($ticket->last_message_at)->toIso8601String(),
             'origen' => 'whatsapp',
+            'primer_recorrido' => (bool) $ticket->mensajes_primer_recorrido_count,
             'sistema_exclusivo_at' => optional($ticket->sistema_exclusivo_at)->toIso8601String(),
         ];
     }

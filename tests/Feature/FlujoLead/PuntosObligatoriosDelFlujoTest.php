@@ -51,6 +51,9 @@ class PuntosObligatoriosDelFlujoTest extends TestCase
     {
         parent::setUp();
 
+        /* Misión simulacion-embudo-perfiles (U2, regla 3a/3f del plan): este test prueba el modo CON aprobación de Lucas; el default nuevo es sin aprobación. */
+        \App\Models\AdminSetting::set('lead_mensajes_sin_aprobacion', '0');
+
         $this->preparar_flujo_de_entrada(true);
         AdminSetting::set('lead_whatsapp_flujo_textos_precargados', self::PRECARGADO_CON_SIGNO . "\nHola, vi el video");
         $this->sembrar_protocolo_de_leads();
@@ -139,7 +142,7 @@ class PuntosObligatoriosDelFlujoTest extends TestCase
         $this->assertStringContainsString('prueba_y_rubro', $contexto);
         $this->assertStringContainsString($this->texto_llegada_1(), $contexto, 'Trae el texto literal de referencia de `presentacion`.');
         $this->assertStringContainsString($this->texto_llegada_2(), $contexto, 'Trae el texto literal de referencia de `prueba_y_rubro`.');
-        $this->assertStringNotContainsString('Tenés dos formas de arrancar', $contexto, 'Todavía no se deben las dos formas.');
+        $this->assertStringNotContainsString('Podés arrancar así', $contexto, 'Todavía no se deben las dos formas.');
     }
 
     // ------------------------------------------------------------------------------------------
@@ -284,7 +287,7 @@ class PuntosObligatoriosDelFlujoTest extends TestCase
         $this->assertTrue((bool) $mensaje->requiere_verificacion);
         /* La derivación vive en el paquete retenido del mensaje (pending_actions); la marca del lead se escribe recién al aprobar. */
         $this->assertTrue((bool) ($mensaje->pending_actions['requiere_intervencion_humana'] ?? false));
-        $this->assertStringNotContainsString('Tenés dos formas de arrancar', (string) $mensaje->content);
+        $this->assertStringNotContainsString('Podés arrancar así', (string) $mensaje->content);
         $this->assertStringNotContainsString('comerciocity.com', (string) $mensaje->content);
 
         $this->assertSame(

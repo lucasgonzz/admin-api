@@ -286,6 +286,26 @@ class CloserGoogleCalendarBusyService
     }
 
     /**
+     * Rangos ocupados de UNA conexión de calendario (no la suma de todos los closers). Envoltorio público de
+     * {@see fetch_busy_ranges_from_google()} (misión embudo-prueba-y-reunion-lucas): lo usa la reunión con Lucas, que mira SÓLO el calendario
+     * del dueño. No usa la caché del closer: quien llama decide si cachea.
+     *
+     * @param AdminCalendarConnection $connection   Conexión activa del calendario a consultar.
+     * @param string[]                $date_strings Fechas Y-m-d a consultar.
+     *
+     * @return array{ok: bool, estado?: string, ranges?: array<string, array<int, array{0: int, 1: int}>>} `ok=false` si Google falló o el token
+     *         se revocó: en ese caso no hay rangos y quien llama NO tiene que inventar horarios libres.
+     */
+    public function busy_de_una_conexion(AdminCalendarConnection $connection, array $date_strings): array
+    {
+        if (empty($date_strings)) {
+            return ['ok' => true, 'ranges' => []];
+        }
+
+        return $this->fetch_busy_ranges_from_google($connection, $date_strings);
+    }
+
+    /**
      * Consulta la API freeBusy de Google para obtener los rangos ocupados del closer.
      *
      * Convierte los rangos ISO 8601 de Google a minutos del día en zona

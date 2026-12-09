@@ -117,6 +117,9 @@ class PruebaImportacionService
         }
 
         $puerta = $soporte_activo ? $this->puerta_activo($ticket) : $this->puerta($ticket);
+
+        /* Desde el 02/12/2026 la implementación sólo se contrata: la compuerta (`sin_implementacion`) aplica SIEMPRE a una prueba sin
+           implementación contratada ni contrato anterior, también al primer Excel de artículos (ya no hay Excel gratis). */
         if ($puerta !== null) {
             return $puerta;
         }
@@ -774,8 +777,8 @@ class PruebaImportacionService
 
     /**
      * La compuerta de la implementación contratada (misión embudo-juan-pipeline, E2): Soporte importa sólo si el negocio contrató la
-     * implementación (`mitad`, `completa`) o es de los de antes (`incluida`). Con `no`, no se importa: se le pasa el video para que
-     * lo haga por su cuenta y se le ofrece la implementación. Todas las importaciones (artículos, clientes y proveedores de la
+     * implementación (`mitad`, `completa`) o es de los de antes (`incluida`). Con `no`, no se importa: se le explica
+     * que cargar sus datos es la implementación (pago único, la hacemos nosotros). Todas las importaciones (artículos, clientes y proveedores de la
      * prueba, y las de soporte) pasan por `puerta()` o `puerta_activo()`, así que esto las cierra a todas.
      *
      * @param Client|null $client
@@ -790,7 +793,7 @@ class PruebaImportacionService
 
         return [
             'estado'  => 'sin_implementacion',
-            'mensaje' => 'Este negocio no contrató la implementación: no se importa desde Soporte. Pasale el video para hacerlo por su cuenta y ofrecé la implementación.',
+            'mensaje' => 'Este negocio no contrató la implementación: no se importa desde Soporte. Explicale que cargar sus datos es la implementación (pago único, la hacemos nosotros) y ofrecésela.',
         ];
     }
 
@@ -850,8 +853,12 @@ class PruebaImportacionService
             return ['prueba_import' => true, 'prueba_import_resolver' => true];
         }
 
+        /* Desde el 02/12/2026 no hay Excel gratis: con la compuerta `sin_implementacion` (prueba sin implementación) la capacidad va
+           en false, igual que el endpoint. Un ticket cerrado también. */
+        $puerta = $this->puerta($ticket);
+
         return [
-            'prueba_import'          => $this->puerta($ticket) === null,
+            'prueba_import'          => $puerta === null,
             'prueba_import_resolver' => $this->automatizacion_disponible($ticket),
         ];
     }

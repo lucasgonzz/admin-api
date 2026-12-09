@@ -97,7 +97,7 @@ class RespaldoSegunImplementacionTest extends BaseDeLaImplementacion
      *
      * @return void
      */
-    public function test_sin_implementacion_pasa_el_video_y_ofrece_la_implementacion(): void
+    public function test_sin_implementacion_no_pasa_el_video_y_ofrece_la_implementacion(): void
     {
         list($ticket, $entrante) = $this->ticket_con('no', 'te paso el excel para que me lo cargues');
 
@@ -105,7 +105,8 @@ class RespaldoSegunImplementacionTest extends BaseDeLaImplementacion
 
         $this->assertSame('enviado', $resultado['estado']);
         $texto = $this->respuesta_del_respaldo($ticket);
-        $this->assertStringContainsString(PruebaVideoCatalogoService::URLS_APROBADAS['05'], $texto, 'El video de importar.');
+        $this->assertStringNotContainsString(PruebaVideoCatalogoService::URLS_APROBADAS['05'], $texto, 'Sin implementación no se enseña a importar: sólo se ofrece la implementación.');
+        $this->assertStringNotContainsStringIgnoringCase('se importa', $texto);
         $this->assertStringContainsString('implementación', $texto);
         $this->assertStringNotContainsStringIgnoringCase('sin costo', $texto);
         $this->assertStringNotContainsStringIgnoringCase('te lo cargamos', $texto);

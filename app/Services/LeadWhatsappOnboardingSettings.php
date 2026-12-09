@@ -171,10 +171,23 @@ class LeadWhatsappOnboardingSettings
             'verificacion_agendamiento_auto_send_delay_minutes' => self::get_verificacion_agendamiento_auto_send_delay_minutes(),
             'auto_activar_verificacion_al_solicitar_disponibilidad' => self::get_auto_activar_verificacion_al_solicitar_disponibilidad(),
             'placeholder_nombre'                  => self::PLACEHOLDER_NOMBRE,
+            /* Ningún mensaje a un lead espera aprobación (misión simulacion-embudo-perfiles, U2): prendido por defecto. El SPA viejo lo ignora. */
+            'mensajes_sin_aprobacion'             => LeadEnvioSinAprobacion::activo(),
             /* Flujo de entrada nuevo (misión embudo-whatsapp-precios, E2): el interruptor (apagado por defecto) y los
              * textos precargados de los anuncios (uno por línea; no cuentan como pregunta). El SPA de hoy los ignora. */
             'flujo_entrada_activo'                => LeadFlujoEntradaService::activo(),
             'flujo_textos_precargados'            => (string) AdminSetting::get(LeadFlujoEntradaService::KEY_TEXTOS_PRECARGADOS, ''),
+            /* Charla antes de la demo (misión leads-charla-antes-de-la-demo): el interruptor, PRENDIDO por defecto. El SPA de hoy lo ignora. */
+            'charla_antes_de_la_demo_activa'      => LeadFlujoEntradaService::charla_activa(),
+            /* Modo «prueba y reunión» (misión embudo-prueba-y-reunion-lucas): el interruptor, APAGADO por defecto. El SPA de hoy lo ignora. */
+            'prueba_y_reunion_activa'             => LeadPruebaYReunionService::activo(),
+            /* Motor de compromisos y leads de otros medios (misión leads-referidos-compromisos, E2): los tres interruptores nacen
+             * APAGADOS y los dos nombres de plantilla de Meta. El SPA de hoy los ignora. */
+            'compromisos_activo'                  => LeadCompromisoService::activo(),
+            'compromisos_deteccion_ia'            => (string) AdminSetting::get(LeadCompromisoService::SETTING_DETECCION_IA, '0') === '1',
+            'compromisos_envio_automatico'        => LeadCompromisoService::envio_automatico_activo(),
+            'compromiso_plantilla'                => LeadCompromisoService::nombre_de_la_plantilla(),
+            'referido_plantilla'                  => trim((string) AdminSetting::get(LeadAltaExternaService::SETTING_PLANTILLA, '')),
         ];
     }
 
@@ -215,9 +228,42 @@ class LeadWhatsappOnboardingSettings
                 LeadFlujoEntradaService::sellar_encendido();
             }
         }
+        /* El interruptor «mensajes a leads sin aprobación» es OPCIONAL en el PUT: un SPA viejo que no lo manda no lo cambia. */
+        if (array_key_exists('mensajes_sin_aprobacion', $data) && $data['mensajes_sin_aprobacion'] !== null) {
+            LeadEnvioSinAprobacion::guardar((bool) $data['mensajes_sin_aprobacion']);
+        }
+        /* El interruptor de la charla antes de la demo es OPCIONAL en el PUT, por la misma razón: un SPA que no lo manda no puede prenderla
+         * ni apagarla. Se escribe sólo si vino. */
+        if (array_key_exists('charla_antes_de_la_demo_activa', $data) && $data['charla_antes_de_la_demo_activa'] !== null) {
+            AdminSetting::set(LeadFlujoEntradaService::KEY_CHARLA, $data['charla_antes_de_la_demo_activa'] ? '1' : '0');
+        }
+        /* El interruptor del modo «prueba y reunión» también es OPCIONAL en el PUT (un SPA que no lo manda no lo cambia). Se escribe sólo si vino. */
+        if (array_key_exists('prueba_y_reunion_activa', $data) && $data['prueba_y_reunion_activa'] !== null) {
+            AdminSetting::set(LeadPruebaYReunionService::KEY_ACTIVO, $data['prueba_y_reunion_activa'] ? '1' : '0');
+        }
         /* La textarea vacía llega como null (el middleware convierte '' en null): con la clave presente es «borrar los textos». */
         if (array_key_exists('flujo_textos_precargados', $data)) {
             AdminSetting::set(LeadFlujoEntradaService::KEY_TEXTOS_PRECARGADOS, trim((string) $data['flujo_textos_precargados']));
+        }
+        /* Los cinco campos del motor de compromisos y de los leads de otros medios (misión leads-referidos-compromisos, E2) son
+         * OPCIONALES en el PUT, por la misma razón que el flujo de entrada: el SPA que ya está en producción no los manda, y un
+         * PUT sin ellos no puede apagar el motor ni borrar los nombres de plantilla. Se escriben sólo si vinieron. */
+        $interruptores_del_motor = [
+            'compromisos_activo'           => LeadCompromisoService::SETTING_ACTIVO,
+            'compromisos_deteccion_ia'     => LeadCompromisoService::SETTING_DETECCION_IA,
+            'compromisos_envio_automatico' => LeadCompromisoService::SETTING_ENVIO_AUTOMATICO,
+        ];
+        foreach ($interruptores_del_motor as $campo => $clave) {
+            if (array_key_exists($campo, $data) && $data[$campo] !== null) {
+                AdminSetting::set($clave, $data[$campo] ? '1' : '0');
+            }
+        }
+        /* Un nombre vacío llega como null (el middleware convierte '' en null): con la clave presente es «volver al default». */
+        if (array_key_exists('compromiso_plantilla', $data)) {
+            AdminSetting::set(LeadCompromisoService::SETTING_PLANTILLA, trim((string) $data['compromiso_plantilla']));
+        }
+        if (array_key_exists('referido_plantilla', $data)) {
+            AdminSetting::set(LeadAltaExternaService::SETTING_PLANTILLA, trim((string) $data['referido_plantilla']));
         }
         AdminSetting::set(self::KEY_AI_SUGGESTION_DELAY_SECONDS, (string) (int) $data['ai_suggestion_delay_seconds']);
         AdminSetting::set(
@@ -277,6 +323,11 @@ class LeadWhatsappOnboardingSettings
            aplicar el conocimiento nuevo. Sólo se siembra la clave si falta, para que el GET la muestre. */
         if (AdminSetting::get(LeadFlujoEntradaService::KEY_ACTIVO) === null) {
             AdminSetting::set(LeadFlujoEntradaService::KEY_ACTIVO, '0');
+        }
+        /* La charla antes de la demo nace PRENDIDA (decisión de producto, 27/11/2026): sólo se siembra la clave si falta, para que el GET la
+           muestre. Sin fila ya regía el '1' por defecto. */
+        if (AdminSetting::get(LeadFlujoEntradaService::KEY_CHARLA) === null) {
+            AdminSetting::set(LeadFlujoEntradaService::KEY_CHARLA, '1');
         }
     }
 

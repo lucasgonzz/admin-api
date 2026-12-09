@@ -43,14 +43,21 @@ class AdminTaskAssignmentResolver
      * instalación sin ese perfil sigue como estaba. Con los datos de hoy (nadie vendedor) y Juan dado de alta con
      * «Sólo Leads», la tarea le llega sólo a él.
      *
+     * Orden (ensayo del 26/11/2026): primero los `solo_leads` y después los `es_vendedor`, cada grupo por id. Los
+     * consumidores toman `$ids[0]` como responsable principal de la tarea, y con el orden sólo por id Thomas (vendedor,
+     * id 3) quedaba antes que Juan (Sólo Leads, id 7). Un admin con las dos marcas cuenta como `solo_leads`. El
+     * conjunto devuelto no cambia, sólo el orden.
+     *
      * @return array<int> Ids de admins; vacío si no hay ninguno de ninguna de las tres clases (la tarea queda sin
      *                    asignar, que significa "la puede tomar cualquiera").
      */
     public static function for_embudo_task(): array
     {
+        /* `solo_leads` desc: los de Sólo Leads (1) antes que los que sólo son vendedores (0); dentro de cada grupo, por id. */
         $ids = Admin::where(function ($query) {
             $query->where('solo_leads', true)->orWhere('es_vendedor', true);
         })
+            ->orderBy('solo_leads', 'desc')
             ->orderBy('id')
             ->pluck('id')
             ->map(function ($id) {
@@ -80,6 +87,28 @@ class AdminTaskAssignmentResolver
 
         if ($admin_id > 0 && Admin::query()->whereKey($admin_id)->exists()) {
             return [$admin_id];
+        }
+
+        return self::for_lead_task();
+    }
+
+    /**
+     * Ids de los admins que reciben las tareas de la reunión con Lucas (misión embudo-prueba-y-reunion-lucas): coordinar o preparar
+     * la videollamada con un lead al que le gustó la prueba.
+     *
+     * Orden: el admin de `lead_reunion_admin_id` (Lucas, el dueño); si falta o no existe, el de `implementation_assigned_admin_id`; si
+     * falta, los setters ({@see for_lead_task()}), igual que el resto de las tareas de leads.
+     *
+     * @return array<int> Ids de admins; vacío si no hay ninguno (la tarea queda sin asignar: la puede tomar cualquiera).
+     */
+    public static function for_reunion_task(): array
+    {
+        foreach (['lead_reunion_admin_id', 'implementation_assigned_admin_id'] as $clave) {
+            $admin_id = (int) \App\Models\AdminSetting::get($clave, 0);
+
+            if ($admin_id > 0 && Admin::query()->whereKey($admin_id)->exists()) {
+                return [$admin_id];
+            }
         }
 
         return self::for_lead_task();

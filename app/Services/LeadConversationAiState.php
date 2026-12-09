@@ -25,9 +25,16 @@ class LeadConversationAiState
      */
     public static function requiere_aprobacion_humana(Lead $lead): bool
     {
+        /* 29/11/2026 (Lucas): con el envío sin aprobación prendido el escudo del lead no retiene ningún mensaje. 🔴 Ronda 5 (30/11):
+         * tampoco la política de agenda condicional (producción la tiene prendida): va ANTES de consultarla. La acción de agenda
+         * que la política no permite la descarta {@see LeadEnvioSinAprobacion::politica_de_agenda_retiene()}, no este método. */
+        if (LeadEnvioSinAprobacion::activo()) {
+            return false;
+        }
         if (AgendaDemoAutomaticaPolicy::activa()) {
             return ! app(AgendaDemoAutomaticaPolicy::class)->evaluar($lead)['permitido'];
         }
+
         return (bool) $lead->requiere_verificacion_mensajes;
     }
 

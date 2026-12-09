@@ -82,7 +82,9 @@ class GenerateLeadAiSuggestionJob implements ShouldQueue
             return;
         }
 
-        if (! LeadConversationAiState::has_unanswered_lead_messages($lead)) {
+        /* Mismo criterio que el scheduler: en el modo «prueba y reunión» el primer mensaje con pregunta sigue pendiente de la IA aunque las 4
+           burbujas automáticas ya salieron. Con el modo apagado no cambia nada. */
+        if (! LeadConversationAiState::has_unanswered_lead_messages($lead) && ! \App\Services\LeadPruebaYReunionService::la_ia_debe_contestar_el_primer_mensaje($lead)) {
             Log::channel('daily')->debug('GenerateLeadAiSuggestionJob: omitido (sin mensajes del lead sin responder).', [
                 'lead_id' => $this->lead_id,
             ]);

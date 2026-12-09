@@ -29,7 +29,7 @@ use Tests\Feature\PreciosVigentes\PreciosVigentesSettingsTest;
  *  - CA24: un contrato SIN foto sigue exactamente como hoy (constantes de la política del 3/11/2026 y los
  *    planes históricos por ventas), y guardarlo sin tocarle el plan no da 422 ni le inventa una foto.
  *  - CA25: la foto de `empresa` no tiene tope (`hasta = null`): el PDF dice «operaciones ilimitadas» y la
- *    cuota de 5.000 operaciones es sólo el abono, $263.000.
+ *    cuota de 5.000 operaciones es sólo el abono, $182.700.
  *
  * Además fija las reglas de la foto: cambiar de plan la reemplaza, volver a guardar con el mismo plan no la
  * pisa aunque la fuente cambie, se copia al cliente al promoverlo y la cobranza (`cuota_sugerida`) la usa.
@@ -359,14 +359,14 @@ class ContratoConFotoDelPlanTest extends BaseDeCobranzas
 
     /**
      * CA25. La foto de `empresa` no tiene tope (`hasta = null`): el PDF dice «operaciones ilimitadas» y la
-     * cuota de 5.000 operaciones es sólo el abono lista, $263.000, sin excedente.
+     * cuota de 5.000 operaciones es sólo el abono lista, $182.700, sin excedente.
      *
      * @return void
      */
     public function test_empresa_ilimitado(): void
     {
         $lead = $this->lead();
-        $this->putJson('/api/admin/lead/'.$lead->id, $this->condiciones('empresa', 263000))->assertOk();
+        $this->putJson('/api/admin/lead/'.$lead->id, $this->condiciones('empresa', 182700))->assertOk();
         $lead->refresh();
         $this->assertSame('empresa', $lead->contract_plan_gestion);
         $this->assertStringContainsString('Plan Empresa (', $this->html($lead));
@@ -376,33 +376,33 @@ class ContratoConFotoDelPlanTest extends BaseDeCobranzas
         $this->assertSame('empresa', $foto['clave']);
         $this->assertNull($foto['hasta'], 'Empresa no tiene tope de operaciones.');
         $this->assertNull($foto['excedente'], 'Empresa no cobra excedente.');
-        $this->assertSame(263000, $foto['abono_lista']);
+        $this->assertSame(182700, $foto['abono_lista']);
         $this->assertStringContainsString('operaciones ilimitadas', $this->html($lead));
 
-        $cuota = ContractPreciosService::cuota_mensual('empresa', 5000, 0, 263000.0, $foto);
+        $cuota = ContractPreciosService::cuota_mensual('empresa', 5000, 0, 182700.0, $foto);
         $this->assertSame(0, $cuota['excedentes']);
         $this->assertNull($cuota['limite']);
-        $this->assertEqualsWithDelta(263000.0, $cuota['total'], 0.001);
+        $this->assertEqualsWithDelta(182700.0, $cuota['total'], 0.001);
     }
 
     /**
      * CA25. La misma cuenta con la foto armada a mano (sin pasar por el PUT): el parámetro `$foto` de
      * `cuota_mensual` manda sobre la constante de hoy, donde Empresa cobra $76 por cada operación sobre 3.000
-     * (5.000 operaciones = $263.000 + 2.000 × $76 = $415.000).
+     * (5.000 operaciones = $182.700 + 2.000 × $76 = $334.700).
      *
      * @return void
      */
     public function test_cuota_de_empresa_con_foto_sin_excedente(): void
     {
         /* Control: sin foto, la política del 3/11 cobra excedente por encima de 3.000. */
-        $this->assertEqualsWithDelta(415000.0, ContractPreciosService::cuota_mensual('empresa', 5000, 0, 263000.0)['total'], 0.001);
+        $this->assertEqualsWithDelta(334700.0, ContractPreciosService::cuota_mensual('empresa', 5000, 0, 182700.0)['total'], 0.001);
 
-        $foto = ['clave' => 'empresa', 'nombre' => 'Empresa', 'desde' => 601, 'hasta' => null, 'usuarios' => 3, 'excedente' => null, 'abono_lista' => 263000, 'politica' => self::POLITICA_DE_LA_FOTO];
-        $cuota = ContractPreciosService::cuota_mensual('empresa', 5000, 0, 263000.0, $foto);
+        $foto = ['clave' => 'empresa', 'nombre' => 'Empresa', 'desde' => 601, 'hasta' => null, 'usuarios' => 3, 'excedente' => null, 'abono_lista' => 182700, 'politica' => self::POLITICA_DE_LA_FOTO];
+        $cuota = ContractPreciosService::cuota_mensual('empresa', 5000, 0, 182700.0, $foto);
         $this->assertSame(0, $cuota['excedentes']);
-        $this->assertEqualsWithDelta(263000.0, $cuota['total'], 0.001);
+        $this->assertEqualsWithDelta(182700.0, $cuota['total'], 0.001);
 
-        $plan = ContractPreciosService::plan_gestion('empresa', 263000, $foto);
+        $plan = ContractPreciosService::plan_gestion('empresa', 182700, $foto);
         $this->assertStringContainsString('operaciones ilimitadas', $plan['limite']);
     }
 
@@ -445,7 +445,7 @@ class ContratoConFotoDelPlanTest extends BaseDeCobranzas
         );
 
         /* Empresa: sin tope. */
-        $this->putJson($url, $this->condiciones('empresa', 263000))->assertOk();
+        $this->putJson($url, $this->condiciones('empresa', 182700))->assertOk();
         $foto = $lead->fresh()->contract_plan_gestion_foto;
         $this->assertIsArray($foto);
         $this->assertSame('empresa', $foto['clave']);

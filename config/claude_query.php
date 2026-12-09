@@ -1813,13 +1813,15 @@ return [
          --------------------------------------------------------------- */
         'support_message' => [
             'tabla'           => 'support_messages',
-            'descripcion'     => 'Mensajes de un ticket de soporte: quién lo mandó, de qué tipo es y en qué estado de entrega quedó. El cuerpo viaja sólo con include=cuerpo.',
+            'descripcion'     => 'Mensajes de un ticket de soporte: quién lo mandó, de qué tipo es y en qué estado de entrega quedó. El cuerpo viaja sólo con include=cuerpo. 🔴 ACEPTADO NO ES ENTREGADO: `delivered_at` es la hora en que la API aceptó/sincronizó el mensaje, NO una entrega de WhatsApp. La entrega REAL es `whatsapp_delivery_status` (entregado | leido | fallido) con `whatsapp_delivered_at` y `whatsapp_seen_at`; sin eso (nulo) sólo se sabe que Meta lo aceptó. Un mensaje puede tener `delivered_at` y estar `fallido`.',
             'columnas'        => [
                 'id', 'uuid', 'support_ticket_id',
                 'sender_type', 'sender_admin_id', 'sender_admin_uuid', 'kind',
                 'is_ai_suggestion_draft', 'ai_auto_send_at', 'ai_generated_at',
                 'delivered_at', 'read_at', 'synced_to_client_at',
-                'remote_delivery_status', 'whatsapp_message_id',
+                'remote_delivery_status', 'whatsapp_message_id', 'whatsapp_send_error',
+                /* Entrega REAL de WhatsApp (webhook de Kapso). `delivered_at` NO es esto: es «aceptado/sincronizado». */
+                'whatsapp_delivery_status', 'whatsapp_delivered_at', 'whatsapp_seen_at',
                 'created_at', 'updated_at',
             ],
             'columnas_opt_in' => [
@@ -1855,8 +1857,12 @@ return [
                 'kind'                   => ['columna' => 'kind',                   'tipo' => 'texto_exacto'],
                 'is_ai_suggestion_draft' => ['columna' => 'is_ai_suggestion_draft', 'tipo' => 'booleano'],
                 'sin_leer'               => ['columna' => 'read_at',                'tipo' => 'nulo'],
+                /* ⚠️ `sin_entregar` mira `delivered_at` = «sin ACEPTAR/sincronizar», no «sin entrega de WhatsApp». Para la entrega real, `sin_entrega_real`. */
                 'sin_entregar'           => ['columna' => 'delivered_at',           'tipo' => 'nulo'],
                 'sin_sincronizar'        => ['columna' => 'synced_to_client_at',    'tipo' => 'nulo'],
+                /* Entrega real (aceptado no es entregado): el estado que informó Meta por el webhook y «sin entrega real» = nunca llegó un `delivered`. */
+                'whatsapp_delivery_status' => ['columna' => 'whatsapp_delivery_status', 'tipo' => 'en', 'valores' => ['entregado', 'leido', 'fallido']],
+                'sin_entrega_real'       => ['columna' => 'whatsapp_delivered_at',  'tipo' => 'nulo'],
                 'sin_escribir_el_agente' => ['columna' => 'ai_generated_at',        'tipo' => 'nulo'],
                 /* 🔴 Enumeración de UN solo valor, y no es un error: 'not_received' es la ÚNICA marca
                    que el código escribe en esta columna (verificado el 3/9/2026 sobre los diez puntos
@@ -3319,7 +3325,7 @@ return [
                 'hito'          => ['columna' => 'hito',       'tipo' => 'texto_exacto'],
                 /* PruebaWhatsappEnvio::CANAL_* y ESTADO_*. */
                 'canal'         => ['columna' => 'canal',      'tipo' => 'en', 'valores' => ['whatsapp', 'correo', 'sistema']],
-                'estado'        => ['columna' => 'estado',     'tipo' => 'en', 'valores' => ['enviado', 'en_cola', 'fallido', 'enviando']],
+                'estado'        => ['columna' => 'estado',     'tipo' => 'en', 'valores' => ['enviado', 'en_cola', 'fallido', 'enviando', 'revisar']],
                 'ids'           => ['columna' => 'id',         'tipo' => 'lista_de_enteros'],
                 'enviado_desde' => ['columna' => 'enviado_at', 'tipo' => 'fecha_desde'],
                 'enviado_hasta' => ['columna' => 'enviado_at', 'tipo' => 'fecha_hasta'],
@@ -3333,7 +3339,7 @@ return [
                     'columnas'    => ['id', 'uuid', 'name', 'company_name', 'is_active'],
                 ],
             ],
-            'nota' => 'plantilla: cc_prueba_bienvenida* (bienvenida), cc_prueba_paso_<hito> (empujón), cc_prueba_dia_5, cc_prueba_fin_encuesta, video_04, aviso_tomas (al closer, con el motivo en hito), correo_paso_<hito>, correo_dia_5, correo_fin_encuesta. Un `enviando` es un envío reservado que no se confirmó: puede haber salido y no se reintenta.',
+            'nota' => 'plantilla: cc_prueba_bienvenida* (bienvenida), cc_prueba_paso_<hito> (empujón), cc_prueba_dia_5, cc_prueba_fin_encuesta, video_04, aviso_tomas (al closer, con el motivo en hito), correo_paso_<hito>, correo_dia_5, correo_fin_encuesta. Un `enviando` es un envío reservado que no se confirmó: puede haber salido y no se reintenta. Un `revisar` es un hito que la API aceptó pero Meta no entregó: no cuenta como avisado ni se reintenta solo (se corrige por POST claude/prueba-envios/{id}/corregir).',
         ],
     ],
 
