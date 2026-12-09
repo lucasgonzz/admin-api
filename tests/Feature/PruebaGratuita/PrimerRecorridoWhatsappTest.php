@@ -4,6 +4,7 @@ namespace Tests\Feature\PruebaGratuita;
 
 use App\Mail\ComercioCityMail;
 use App\Models\AdminSetting;
+use App\Models\FollowupTemplate;
 use App\Models\PruebaWhatsappEnvio;
 use App\Models\SupportMessage;
 use App\Models\TrialInstance;
@@ -22,7 +23,7 @@ class PrimerRecorridoWhatsappTest extends BaseDeLaPrueba
 {
     private const URL = 'https://videos.comerciocity.store/landing-prueba/comerciocity-primer-recorrido-v1.mp4';
 
-    private const SOPORTE = 'cc_prueba_primer_recorrido_soporte';
+    private const SOPORTE = 'cc_prueba_primer_recorrido_soporte_v2';
 
     private const ASISTENTE = 'cc_prueba_primer_recorrido_asistente';
 
@@ -67,6 +68,56 @@ class PrimerRecorridoWhatsappTest extends BaseDeLaPrueba
         ], self::SECRETO_DEL_ASISTENTE)->assertOk();
         $this->assertDatabaseHas('prueba_whatsapp_envios', ['client_id' => $client->id, 'plantilla' => self::ASISTENTE, 'estado' => 'leido']);
         $this->assertSame('reemplazado', app(PruebaVideoSoporteService::class)->entregar_bienvenida($client, $ticket->id)['estado']);
+    }
+
+    /**
+     * Meta rechazó la v1 como UTILITY sin motivo (9/12/2026): el mismo texto con «contraseña» se aprobó como MARKETING.
+     * Las dos plantillas del primer recorrido se crean como MARKETING, la de Soporte con el nombre v2.
+     */
+    public function test_las_dos_plantillas_del_primer_recorrido_se_crean_como_marketing(): void
+    {
+        WhatsappConfig::query()->where('proposito', WhatsappConfig::PROPOSITO_PRINCIPAL)->update(['is_active' => false]);
+        $this->crear_config_whatsapp()->forceFill(['waba_id' => '7654321'])->save();
+        $this->crear_config_asistente(['waba_id' => '1234567']);
+        FollowupTemplate::query()->where('template_name', 'like', 'cc_prueba_primer_recorrido%')->delete();
+        $this->fakear_http([
+            '*/message_templates*' => function ($request) {
+                if ($request->method() === 'GET') {
+                    return Http::response(['data' => []], 200);
+                }
+
+                return Http::response(['id' => 'meta-' . $request['name'], 'status' => 'PENDING'], 200);
+            },
+        ]);
+
+        $codigo = \Illuminate\Support\Facades\Artisan::call('prueba:crear-plantillas', ['--primer-recorrido' => true, '--crear' => true]);
+        $this->assertSame(0, $codigo, \Illuminate\Support\Facades\Artisan::output());
+
+        $creadas = [];
+        Http::assertSent(function ($request) use (&$creadas) {
+            if ($request->method() === 'POST' && strpos($request->url(), '/message_templates') !== false) {
+                $creadas[$request['name']] = ['category' => $request['category'], 'url' => $request->url()];
+            }
+
+            return true;
+        });
+        $this->assertSame([self::ASISTENTE, self::SOPORTE], $this->ordenadas(array_keys($creadas)));
+        $this->assertSame('MARKETING', $creadas[self::SOPORTE]['category']);
+        $this->assertStringContainsString('/7654321/', $creadas[self::SOPORTE]['url']);
+        $this->assertSame('MARKETING', $creadas[self::ASISTENTE]['category']);
+        $this->assertStringContainsString('/1234567/', $creadas[self::ASISTENTE]['url']);
+
+        $fila = FollowupTemplate::query()->where('template_name', self::SOPORTE)->sole();
+        $this->assertSame('MARKETING', $fila->meta_category);
+        $this->assertFalse((bool) $fila->activa);
+    }
+
+    /** @param array<int, string> $nombres */
+    private function ordenadas(array $nombres): array
+    {
+        sort($nombres);
+
+        return $nombres;
     }
 
     /** Persiste un alta nueva con el mismo dato que llega a la instancia por demo-setup. */
