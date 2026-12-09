@@ -463,4 +463,31 @@ class SerperCobradoEnElConsumoDeIaTest extends BaseDelCanal
         $this->assertNotNull($response->json('cost_usd'));
         $this->assertEqualsWithDelta(0.0, $response->json('cost_usd'), 0.000001);
     }
+
+    /**
+     * Un precio guardado fuera de rango por un camino lateral (edición directa de admin_settings,
+     * propuesta de cambiar_setting) no viaja: empresa lo rechazaría con 422 y se perdería el plan
+     * entero. Se usa el precio por defecto, en la lectura y en el push.
+     *
+     * @return void
+     */
+    public function test_un_precio_guardado_fuera_de_rango_cae_al_defecto(): void
+    {
+        $this->admin_logueado();
+
+        foreach (['5', '-1', 'abc'] as $guardado) {
+            AdminSetting::set('serper_usd_por_consulta', $guardado);
+
+            $leido = $this->getJson('/api/admin/settings/serper-precio');
+            $leido->assertStatus(200);
+            $this->assertEqualsWithDelta(0.001, $leido->json('usd_por_consulta'), 0.0000001);
+            $this->assertTrue($leido->json('es_por_defecto'));
+
+            $this->fakear_http(['*admin-sync/plan-ia*' => Http::response(['ok' => true], 200)]);
+            $client = $this->crear_cliente('+54934111' . random_int(10000, 99999));
+            $this->postJson('/api/admin/client/' . $client->id . '/ai-plan', ['ai_plan_id' => null])->assertStatus(200);
+
+            $this->assertEqualsWithDelta(0.001, $this->cuerpo_del_put()['serper_usd_por_consulta'], 0.0000001);
+        }
+    }
 }
