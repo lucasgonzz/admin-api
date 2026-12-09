@@ -36,7 +36,7 @@ Respondé ÚNICAMENTE con un objeto JSON válido, sin texto adicional, sin expli
 
 Estructura exacta a devolver:
 {
-  "fecha_llamada": "YYYY-MM-DD",
+  "fecha_llamada": "YYYY-MM-DD o null",
   "duracion_minutos": número entero o null,
   "resumen_general": "Texto libre con lo más relevante de la llamada.",
   "lo_que_planteo_el_lead": "Qué dijo el lead, sus dudas y preguntas.",
@@ -76,6 +76,7 @@ Valores válidos de escenario_cierre:
 - "D": no quiere avanzar (descartado)
 - null: si no queda claro el resultado
 
+Para fecha_llamada: usá EXACTAMENTE la fecha que figura en el mensaje del usuario bajo "Fecha de la llamada". La transcripción no trae fecha: nunca la inventes ni la deduzcas. Si el mensaje dice que la fecha no está disponible, devolvé null.
 Para duracion_minutos: estimá la duración en base al contenido si no está disponible explícitamente.
 Para precio_acordado: si no se mencionaron precios, devolvé null en licencia_usd y mensualidad_usd.
 Para arrays vacíos: devolvé [] si no hay información para ese campo.
@@ -115,7 +116,7 @@ PROMPT;
         ]);
 
         /* Llamar a DeepSeek Pro para extraer el resumen estructurado. */
-        $summary = $this->extract_summary_from_transcript($lead, $transcript_text);
+        $summary = $this->extract_summary_from_transcript($lead, $transcript_text, $call);
 
         if (!$summary) {
             Log::channel('daily')->warning('[CALL_SUMMARY] No se pudo extraer el resumen de la transcripción.', [
@@ -198,13 +199,21 @@ PROMPT;
      *
      * Devuelve null si falta la clave, si la API falla o si la respuesta no es JSON válido.
      *
-     * @param Lead   $lead            Lead al que pertenece la transcripción.
-     * @param string $transcript_text Transcripción en texto plano.
+     * `fecha_llamada` NO se le confía al modelo (la transcripción no la trae y la inventó): la fecha real de la
+     * llamada viaja como dato explícito en el mensaje del usuario y el valor final sale siempre de `LeadCall`
+     * (`started_at`, o `scheduled_at` si no hay inicio), o null si no hay ninguna.
+     *
+     * @param Lead          $lead            Lead al que pertenece la transcripción.
+     * @param string        $transcript_text Transcripción en texto plano.
+     * @param LeadCall|null $call            Llamada de la que sale la fecha real (opcional).
      *
      * @return array|null Array PHP con el resumen estructurado, o null si falla.
      */
-    protected function extract_summary_from_transcript(Lead $lead, string $transcript_text): ?array
+    protected function extract_summary_from_transcript(Lead $lead, string $transcript_text, ?LeadCall $call = null): ?array
     {
+        /* Fecha real de la llamada (YYYY-MM-DD, hora de la app) o null si la llamada no tiene ninguna. */
+        $fecha_real = $this->fecha_real_de_la_llamada($call);
+
         /* Validar que la clave de DeepSeek esté configurada (no hay otro proveedor al que caer). */
         if (! DeepSeekClient::disponible()) {
             Log::channel('daily')->error('[CALL_SUMMARY] DEEPSEEK_API_KEY no está configurada.', [
@@ -223,7 +232,7 @@ PROMPT;
                 'max_tokens' => 3000,
                 'system'     => self::SYSTEM_PROMPT,
                 'messages'   => [
-                    ['role' => 'user', 'content' => $transcript_text],
+                    ['role' => 'user', 'content' => $this->contenido_para_el_modelo($fecha_real, $transcript_text)],
                 ],
             ], 90, 'resumen_de_llamada');
 
@@ -273,6 +282,9 @@ PROMPT;
              */
             $decoded['transcripcion_completa'] = $transcript_text;
 
+            /* La fecha del modelo se descarta: manda la real de la llamada (o null). El contrato conserva la clave. */
+            $decoded['fecha_llamada'] = $fecha_real;
+
             return $decoded;
         } catch (\Throwable $e) {
             Log::channel('daily')->error('[CALL_SUMMARY] Excepción al llamar a DeepSeek.', [
@@ -281,6 +293,41 @@ PROMPT;
             ]);
             return null;
         }
+    }
+
+    /**
+     * Fecha real de la llamada en formato YYYY-MM-DD: la de inicio y, si no hay, la agendada.
+     *
+     * @param LeadCall|null $call Llamada (puede faltar).
+     *
+     * @return string|null Fecha, o null si no hay ninguna.
+     */
+    private function fecha_real_de_la_llamada(?LeadCall $call): ?string
+    {
+        if ($call === null) {
+            return null;
+        }
+
+        $fecha = $call->started_at ?: $call->scheduled_at;
+
+        return $fecha ? $fecha->format('Y-m-d') : null;
+    }
+
+    /**
+     * Arma el contenido del usuario: la fecha real como dato explícito y después la transcripción.
+     *
+     * @param string|null $fecha_real      Fecha real de la llamada, o null.
+     * @param string      $transcript_text Transcripción en texto plano.
+     *
+     * @return string Contenido del mensaje del usuario.
+     */
+    private function contenido_para_el_modelo(?string $fecha_real, string $transcript_text): string
+    {
+        $encabezado = $fecha_real !== null
+            ? "Fecha de la llamada: {$fecha_real}"
+            : 'Fecha de la llamada: no disponible (devolvé null en fecha_llamada, no la inventes)';
+
+        return $encabezado . "\n\nTranscripción:\n" . $transcript_text;
     }
 
     /**
