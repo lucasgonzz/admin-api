@@ -33,8 +33,9 @@ class PruebaPlantillasService
 
     const ASISTENTE_LISTO = 'cc_prueba_asistente_listo';
 
-    /* v2: Meta rechazó la v1 como UTILITY sin dar motivo (9/12/2026) y no deja reenviar un nombre rechazado. */
-    const BIENVENIDA_PRIMER_RECORRIDO = 'cc_prueba_primer_recorrido_soporte_v2';
+    /* v1 (UTILITY) y v2 (MARKETING) fueron rechazadas con INCORRECT_CATEGORY el 9/12/2026 por mencionar la contraseña
+       (Meta la toma como plantilla de autenticación); Meta no deja reenviar un nombre rechazado. v3 no la menciona. */
+    const BIENVENIDA_PRIMER_RECORRIDO = 'cc_prueba_primer_recorrido_soporte_v3';
 
     /**
      * La bienvenida que además explica los agentes (misión prueba-e2e-campana-imperio, 11/11/2026). Son plantillas
@@ -149,10 +150,10 @@ class PruebaPlantillasService
      */
     const PLANTILLAS = [
         self::BIENVENIDA_PRIMER_RECORRIDO => [
-            'body' => '¡Hola, {{1}}! Soy Martín, de Soporte de ComercioCity. ' . self::COMO_ENTRAR . ' Si necesitás ayuda para usar el sistema, escribime a este número. Dentro del sistema también tenés el Centro de recursos, con guías y tutoriales. Para empezar, cuando ingreses abrí «Ver el primer recorrido».',
+            'body' => '¡Hola, {{1}}! Soy Martín, de Soporte de ComercioCity. Tu sistema de prueba ya está listo en {{2}}. Si necesitás ayuda para usar el sistema, escribime a este número. Dentro del sistema también tenés el Centro de recursos, con guías y tutoriales. Para empezar, cuando ingreses abrí «Ver el primer recorrido».',
             'uso'  => 'Prueba gratuita: bienvenida de Martín al recorrido en video.',
             'ejemplo_2' => 'https://ferreteria-lopez.comerciocity.com',
-            /* MARKETING: el mismo texto con «contraseña» se aprobó así en bienvenida_v5/v9 y se rechazó como UTILITY. */
+            /* MARKETING; el texto no menciona la contraseña (causa del INCORRECT_CATEGORY de v1 y v2). */
             'categoria' => 'MARKETING',
         ],
         self::BIENVENIDA => [
