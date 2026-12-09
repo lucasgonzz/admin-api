@@ -735,7 +735,7 @@ class EcommerceImplementationConversationService
     }
 
     /**
-     * Realiza una llamada a la API de mensajes de Claude y devuelve el texto generado.
+     * Realiza una llamada a DeepSeek Flash y devuelve el texto generado.
      *
      * @param array<int, array<string, mixed>> $content Bloques de contenido del mensaje del usuario.
      *
@@ -743,34 +743,15 @@ class EcommerceImplementationConversationService
      */
     private function claude_messages_request(array $content): ?string
     {
-        $api_key = (string) config('services.anthropic.api_key');
-
-        if ($api_key === '') {
-            Log::channel('daily')->warning('EcommerceImplementationConversationService: api_key de Anthropic no configurada.');
+        /* Sin clave de DeepSeek no hay IA (y no hay otro proveedor): el flujo sigue con la paleta por defecto. */
+        if (! DeepSeekClient::disponible()) {
+            Log::channel('daily')->warning('EcommerceImplementationConversationService: DEEPSEEK_API_KEY no configurada.');
             return null;
         }
 
-        $model = (string) config('services.anthropic.model', 'claude-sonnet-4-20250514');
-
         try {
-            $http = Http::withHeaders([
-                'x-api-key'         => $api_key,
-                'anthropic-version' => '2023-06-01',
-                'content-type'      => 'application/json',
-            ])->timeout(20);
-
-            // Manejo de SSL configurable (igual que ImplementationAiInterpreter).
-            $verify_ssl = (bool) config('services.anthropic.verify_ssl', true);
-            $ca_bundle  = config('services.anthropic.ca_bundle');
-
-            if (! $verify_ssl) {
-                $http = $http->withoutVerifying();
-            } elseif (is_string($ca_bundle) && $ca_bundle !== '' && is_file($ca_bundle)) {
-                $http = $http->withOptions(['verify' => $ca_bundle]);
-            }
-
-            $response = $http->post('https://api.anthropic.com/v1/messages', [
-                'model'      => $model,
+            /* DeepSeek Flash: ve la imagen (también por URL) y devuelve la paleta. */
+            $response = DeepSeekClient::enviar(DeepSeekClient::FLASH, [
                 'max_tokens' => 256,
                 'messages'   => [
                     [
@@ -778,30 +759,19 @@ class EcommerceImplementationConversationService
                         'content' => $content,
                     ],
                 ],
-            ]);
+            ], 20, 'paleta_del_logo_de_la_tienda');
 
             if (! $response->successful()) {
-                Log::channel('daily')->warning('EcommerceImplementationConversationService: error HTTP de Anthropic.', [
+                Log::channel('daily')->warning('EcommerceImplementationConversationService: error HTTP de DeepSeek.', [
                     'status' => $response->status(),
                 ]);
                 return null;
             }
 
-            // Concatenar el texto de los bloques de contenido devueltos.
-            $raw_text       = '';
-            $content_blocks = $response->json('content', []);
-
-            if (is_array($content_blocks)) {
-                foreach ($content_blocks as $block) {
-                    if (is_array($block) && isset($block['text'])) {
-                        $raw_text .= (string) $block['text'];
-                    }
-                }
-            }
-
-            return trim($raw_text);
+            /* Concatenar el texto de los bloques de contenido devueltos (sin el razonamiento). */
+            return trim(DeepSeekClient::texto_de($response->json()));
         } catch (\Throwable $exception) {
-            Log::channel('daily')->warning('EcommerceImplementationConversationService: excepción al llamar a Anthropic.', [
+            Log::channel('daily')->warning('EcommerceImplementationConversationService: excepción al llamar a DeepSeek.', [
                 'message' => $exception->getMessage(),
             ]);
             return null;

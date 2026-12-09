@@ -220,24 +220,24 @@ class EnvBulkDesdePlantillaTest extends TestCase
         $this->previsualizar($admin, [$client->id], ['plantilla' => ['keys' => ['FOO; rm -rf /']]])->assertStatus(422);
     }
 
-    public function test_una_clave_valida_para_anthropic_sigue_y_informa_la_verificacion(): void
+    public function test_una_clave_valida_para_deepseek_sigue_y_informa_la_verificacion(): void
     {
         $admin  = $this->crear_admin('bulk-plantilla-valida@test.local');
-        $client = $this->crear_cliente("ANTHROPIC_API_KEY=sk-ant-test-VIEJA-clave-0000\n");
-        $this->crear_plantilla('ANTHROPIC_API_KEY', self::CLAVE);
+        $client = $this->crear_cliente("DEEPSEEK_API_KEY=sk-ant-test-VIEJA-clave-0000\n");
+        $this->crear_plantilla('DEEPSEEK_API_KEY', self::CLAVE);
 
-        $preview = $this->previsualizar($admin, [$client->id], ['plantilla' => ['keys' => ['ANTHROPIC_API_KEY']]]);
+        $preview = $this->previsualizar($admin, [$client->id], ['plantilla' => ['keys' => ['DEEPSEEK_API_KEY']]]);
 
         $preview->assertStatus(200);
-        $this->assertSame('valida', $preview->json('verificaciones.ANTHROPIC_API_KEY.estado'));
+        $this->assertSame('valida', $preview->json('verificaciones.DEEPSEEK_API_KEY.estado'));
         Http::assertSentCount(1);
     }
 
-    public function test_una_clave_rechazada_por_anthropic_da_422_y_no_crea_ningun_lote(): void
+    public function test_una_clave_rechazada_por_deepseek_da_422_y_no_crea_ningun_lote(): void
     {
         $admin  = $this->crear_admin('bulk-plantilla-rechazada@test.local');
-        $client = $this->crear_cliente("ANTHROPIC_API_KEY=sk-ant-test-VIEJA-clave-0000\n");
-        $this->crear_plantilla('ANTHROPIC_API_KEY', self::CLAVE);
+        $client = $this->crear_cliente("DEEPSEEK_API_KEY=sk-ant-test-VIEJA-clave-0000\n");
+        $this->crear_plantilla('DEEPSEEK_API_KEY', self::CLAVE);
 
         $this->anthropic = function () {
             return Http::response(['error' => ['message' => 'invalid x-api-key']], 401);
@@ -246,11 +246,11 @@ class EnvBulkDesdePlantillaTest extends TestCase
         $lotes_antes = EnvChangeBatch::count();
         $items_antes = EnvChangeItem::count();
 
-        $response = $this->previsualizar($admin, [$client->id], ['plantilla' => ['keys' => ['ANTHROPIC_API_KEY']]]);
+        $response = $this->previsualizar($admin, [$client->id], ['plantilla' => ['keys' => ['DEEPSEEK_API_KEY']]]);
 
         $response->assertStatus(422);
-        $this->assertStringContainsString('ANTHROPIC_API_KEY', $response->json('message'));
-        $this->assertSame('rechazada', $response->json('verificaciones.ANTHROPIC_API_KEY.estado'));
+        $this->assertStringContainsString('DEEPSEEK_API_KEY', $response->json('message'));
+        $this->assertSame('rechazada', $response->json('verificaciones.DEEPSEEK_API_KEY.estado'));
         $this->assertStringNotContainsString('0123456789ABCDEF', $response->getContent());
 
         /* No se creó nada y no se tocó ningún .env. */
@@ -262,32 +262,32 @@ class EnvBulkDesdePlantillaTest extends TestCase
     public function test_si_la_prueba_no_es_concluyente_el_lote_se_crea_y_se_informa(): void
     {
         $admin  = $this->crear_admin('bulk-plantilla-noconcluyente@test.local');
-        $client = $this->crear_cliente("ANTHROPIC_API_KEY=sk-ant-test-VIEJA-clave-0000\n");
-        $this->crear_plantilla('ANTHROPIC_API_KEY', self::CLAVE);
+        $client = $this->crear_cliente("DEEPSEEK_API_KEY=sk-ant-test-VIEJA-clave-0000\n");
+        $this->crear_plantilla('DEEPSEEK_API_KEY', self::CLAVE);
 
         /* Red caída. */
         $this->anthropic = function () {
             throw new ConnectionException('no hay red');
         };
-        $preview = $this->previsualizar($admin, [$client->id], ['plantilla' => ['keys' => ['ANTHROPIC_API_KEY']]]);
+        $preview = $this->previsualizar($admin, [$client->id], ['plantilla' => ['keys' => ['DEEPSEEK_API_KEY']]]);
         $preview->assertStatus(200);
-        $this->assertSame('no_concluyente', $preview->json('verificaciones.ANTHROPIC_API_KEY.estado'));
+        $this->assertSame('no_concluyente', $preview->json('verificaciones.DEEPSEEK_API_KEY.estado'));
         $this->assertNotEmpty($preview->json('token'));
 
         /* Anthropic caído (503): igual. */
         $this->anthropic = function () {
             return Http::response('', 503);
         };
-        $preview = $this->previsualizar($admin, [$client->id], ['plantilla' => ['keys' => ['ANTHROPIC_API_KEY']]]);
+        $preview = $this->previsualizar($admin, [$client->id], ['plantilla' => ['keys' => ['DEEPSEEK_API_KEY']]]);
         $preview->assertStatus(200);
-        $this->assertSame('no_concluyente', $preview->json('verificaciones.ANTHROPIC_API_KEY.estado'));
+        $this->assertSame('no_concluyente', $preview->json('verificaciones.DEEPSEEK_API_KEY.estado'));
     }
 
     public function test_omitir_verificacion_saltea_la_prueba(): void
     {
         $admin  = $this->crear_admin('bulk-plantilla-omitir@test.local');
-        $client = $this->crear_cliente("ANTHROPIC_API_KEY=sk-ant-test-VIEJA-clave-0000\n");
-        $this->crear_plantilla('ANTHROPIC_API_KEY', self::CLAVE);
+        $client = $this->crear_cliente("DEEPSEEK_API_KEY=sk-ant-test-VIEJA-clave-0000\n");
+        $this->crear_plantilla('DEEPSEEK_API_KEY', self::CLAVE);
 
         /* Aunque Anthropic la rechazara, sin verificación el lote se crea. */
         $this->anthropic = function () {
@@ -295,7 +295,7 @@ class EnvBulkDesdePlantillaTest extends TestCase
         };
 
         $preview = $this->previsualizar($admin, [$client->id], [
-            'plantilla'           => ['keys' => ['ANTHROPIC_API_KEY']],
+            'plantilla'           => ['keys' => ['DEEPSEEK_API_KEY']],
             'omitir_verificacion' => true,
         ]);
 
@@ -307,17 +307,17 @@ class EnvBulkDesdePlantillaTest extends TestCase
     public function test_una_variable_sin_prueba_disponible_no_sale_a_la_red(): void
     {
         $admin  = $this->crear_admin('bulk-plantilla-sinprueba@test.local');
-        $client = $this->crear_cliente("DEEPSEEK_API_KEY=sk-ds-test-VIEJA-0000000000\n");
-        $this->crear_plantilla('DEEPSEEK_API_KEY', 'sk-ds-test-0123456789ABCDEF');
+        $client = $this->crear_cliente("ANTHROPIC_API_KEY=sk-ds-test-VIEJA-0000000000\n");
+        $this->crear_plantilla('ANTHROPIC_API_KEY', 'sk-ds-test-0123456789ABCDEF');
 
-        $preview = $this->previsualizar($admin, [$client->id], ['plantilla' => ['keys' => ['DEEPSEEK_API_KEY']]]);
+        $preview = $this->previsualizar($admin, [$client->id], ['plantilla' => ['keys' => ['ANTHROPIC_API_KEY']]]);
 
         $preview->assertStatus(200);
         Http::assertNothingSent();
         $this->assertStringNotContainsString('0123456789ABCDEF', $preview->getContent());
 
         $this->aplicar($admin, $preview->json('token'))->assertStatus(200);
-        $this->assertSame('sk-ds-test-0123456789ABCDEF', $this->ssh_fake->escrituras[$client->active_client_api->id]['DEEPSEEK_API_KEY']);
+        $this->assertSame('sk-ds-test-0123456789ABCDEF', $this->ssh_fake->escrituras[$client->active_client_api->id]['ANTHROPIC_API_KEY']);
     }
 
     public function test_una_clave_ilegible_da_422_nombrandola_y_no_crea_ningun_lote(): void

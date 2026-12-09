@@ -465,10 +465,10 @@ class SegundoIntentoConRespaldoServidoTest extends TestCase
         $this->sembrar_protocolo_de_leads();
         $this->sembrar_recursos(['posicionamiento']);
 
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         Http::fake([
-            'api.anthropic.com/*' => Http::sequence()
+            'api.deepseek.com/*' => Http::sequence()
                 ->push($this->respuesta_final($this->paquete('Sí, tiene ecommerce.', ['posicionamiento'])), 200)
                 ->push(['error' => 'overloaded'], 529),
             '*' => Http::response(['ok' => true], 200),
@@ -627,7 +627,7 @@ class SegundoIntentoConRespaldoServidoTest extends TestCase
      */
     private function fakear_secuencia(array $respuestas): void
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         $secuencia = Http::sequence();
 
@@ -636,7 +636,7 @@ class SegundoIntentoConRespaldoServidoTest extends TestCase
         }
 
         Http::fake([
-            'api.anthropic.com/*' => $secuencia,
+            'api.deepseek.com/*' => $secuencia,
             '*'                   => Http::response(['ok' => true], 200),
         ]);
     }
@@ -667,7 +667,7 @@ class SegundoIntentoConRespaldoServidoTest extends TestCase
         $cuerpos = [];
 
         Http::recorded(function ($request) use (&$cuerpos) {
-            if (strpos($request->url(), 'api.anthropic.com') !== false) {
+            if (strpos($request->url(), 'api.deepseek.com') !== false) {
                 $cuerpos[] = $this->con_acentos_legibles((string) $request->body());
             }
 

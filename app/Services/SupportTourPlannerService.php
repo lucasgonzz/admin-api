@@ -172,7 +172,6 @@ class SupportTourPlannerService
             unset($pasos['listado.revertir_importacion']);
         }
 
-        $base = rtrim(trim((string) config('services.deepseek.base_url')), '/') ?: 'https://api.deepseek.com/anthropic';
         $modelo = trim((string) config('services.support_tour.model', 'deepseek-flash')) ?: 'deepseek-flash';
         $verify = (bool) config('services.deepseek.verify_ssl', true);
         $bundle = config('services.deepseek.ca_bundle');
@@ -181,9 +180,11 @@ class SupportTourPlannerService
         }
 
         try {
-            $http = Http::withHeaders(['x-api-key' => $clave, 'anthropic-version' => '2023-06-01'])
+            /* URL validada en DeepSeekClient: con la base hacia Anthropic lanza antes de armar el pedido y cae al camino sin IA. */
+            $url_mensajes = DeepSeekClient::url_messages();
+            $http = Http::withHeaders(DeepSeekClient::cabeceras())
                 ->withOptions(['verify' => $verify, 'allow_redirects' => false, 'connect_timeout' => 4]);
-            $respuesta = (new RespaldoDeepSeek('robotito_soporte'))->enviar($http, $base . '/v1/messages', [
+            $respuesta = (new RespaldoDeepSeek('robotito_soporte'))->enviar($http, $url_mensajes, [
                 'model' => $modelo, 'max_tokens' => 1200, 'thinking' => ['type' => 'disabled'],
                 'system' => $this->instrucciones(),
                 'messages' => [[

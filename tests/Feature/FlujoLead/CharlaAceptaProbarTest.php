@@ -227,7 +227,7 @@ class CharlaAceptaProbarTest extends BaseDelTableroDeJuan
            tablero y `preparar_flujo_de_entrada`) y `$this->pedidos_a_la_ia` cuenta el doble por pedido. */
         $pedidos_reales = 0;
         foreach (\Illuminate\Support\Facades\Http::recorded() as $par) {
-            if (strpos((string) $par[0]->url(), 'api.anthropic.com') !== false) {
+            if (strpos((string) $par[0]->url(), 'api.deepseek.com') !== false) {
                 $pedidos_reales++;
             }
         }
@@ -250,7 +250,7 @@ class CharlaAceptaProbarTest extends BaseDelTableroDeJuan
     {
         $total = 0;
         foreach (\Illuminate\Support\Facades\Http::recorded() as $par) {
-            if (strpos((string) $par[0]->url(), 'api.anthropic.com') !== false) {
+            if (strpos((string) $par[0]->url(), 'api.deepseek.com') !== false) {
                 $total++;
             }
         }

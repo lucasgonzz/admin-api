@@ -31,7 +31,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 /**
- * Integración con Anthropic (Claude) para sugerir respuestas de WhatsApp al setter.
+ * Integración con DeepSeek (único proveedor de IA, ver LeadAiProveedor) para sugerir respuestas de WhatsApp al setter.
  *
  * El flujo principal es:
  *   1. Primera llamada a Claude → puede devolver solicita_disponibilidad: true
@@ -817,17 +817,12 @@ TXT;
      */
     public function generate_suggestion(Lead $lead, bool $is_followup, ?string $intencion_forzada = null): LeadMessage
     {
-        /* Validar que la API key esté configurada antes de cualquier llamada. La clave es la del
-         * proveedor que corre (DeepSeek si hay clave suya cargada, Claude si no): con DeepSeek nunca
-         * llega vacía, así que este mensaje solo sale cuando el que falta es Claude. */
-        $api_key = LeadAiProveedor::api_key();
-        if ($api_key === '') {
-            throw new \RuntimeException('ANTHROPIC_API_KEY no está configurada.');
-        }
+        /* Validar que la API key esté configurada antes de cualquier llamada. El agente corre SÓLO con DeepSeek (misión
+         * producto-sin-anthropic): sin `DEEPSEEK_API_KEY` no hay otro proveedor al que caer y falla claro, con un
+         * texto que nombra la variable que falta (DeepSeekNoConfigurado) y sin ningún pedido de red. */
+        LeadAiProveedor::exigir_clave();
 
-        /* Qué proveedor y modelo atienden a este lead. Sin esta línea, "¿estuvo contestando DeepSeek
-         * o Claude?" solo se sabe mirando la factura: el modo de falla conocido de esta familia es
-         * quedarse en Claude en silencio por una clave que no llegó al .env. */
+        /* Qué proveedor y modelo atienden a este lead: queda en el log para saber con qué modelo se contestó. */
         Log::info('LeadAiService: proveedor de IA del agente de leads.', [
             'lead_id'   => $lead->id,
             'proveedor' => LeadAiProveedor::nombre(),
@@ -6087,39 +6082,18 @@ TXT;
     }
 
     /**
-     * Construye el cliente HTTP configurado para el proveedor de IA que corre (Claude o DeepSeek).
+     * Construye el cliente HTTP hacia DeepSeek (el único proveedor del agente de leads).
      *
-     * Centraliza el setup de headers, timeout y opciones TLS (necesario en WAMP/Windows)
-     * para reutilizarlo en la primera y segunda llamada al modelo.
-     *
-     * Los headers `anthropic-version` y `anthropic-beta` viajan también a DeepSeek: su endpoint
-     * compatible con Anthropic los ignora sin romper (medido en empresa-api el 22/9/2026), y así hay
-     * un solo juego de headers para los dos proveedores. Ver LeadAiProveedor.
+     * Centraliza el setup de la clave (Authorization: Bearer), el timeout y las opciones TLS (necesario en
+     * WAMP/Windows) en `DeepSeekClient::http()`, para reutilizarlo en la primera y segunda llamada al modelo.
      *
      * @return PendingRequest
+     *
+     * @throws \App\Exceptions\DeepSeekNoConfigurado Si falta `DEEPSEEK_API_KEY`.
      */
     protected function build_http_client(): PendingRequest
     {
-        $api_key = LeadAiProveedor::api_key();
-
-        $http = Http::withHeaders([
-            'x-api-key'         => $api_key,
-            'anthropic-version' => '2023-06-01',
-            'anthropic-beta'    => 'prompt-caching-2024-07-31',
-            'content-type'      => 'application/json',
-        ])->timeout(self::TIMEOUT_HTTP_SEGUNDOS);
-
-        /* Configuración TLS según entorno (cacert para WAMP en Windows). */
-        $verify_ssl = LeadAiProveedor::verify_ssl();
-        $ca_bundle  = LeadAiProveedor::ca_bundle();
-
-        if (! $verify_ssl) {
-            $http = $http->withoutVerifying();
-        } elseif (is_string($ca_bundle) && $ca_bundle !== '' && is_file($ca_bundle)) {
-            $http = $http->withOptions(['verify' => $ca_bundle]);
-        }
-
-        return $http;
+        return DeepSeekClient::http(self::TIMEOUT_HTTP_SEGUNDOS);
     }
 
     /**

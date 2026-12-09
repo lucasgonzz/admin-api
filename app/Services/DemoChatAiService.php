@@ -139,18 +139,18 @@ class DemoChatAiService
      */
     private function conversar(?Lead $lead, string $system, array $mensajes, array $tools, array $permitidos, array $fuentes, ?string $solicitud_guia, $catalogo, $manual, string $uso, string $clave): array
     {
-        $base = rtrim(trim((string) config('services.deepseek.base_url', 'https://api.deepseek.com/anthropic')), '/');
-        if ($base === '') { $base = 'https://api.deepseek.com/anthropic'; }
+        /* URL validada en DeepSeekClient: una base hacia Anthropic corta acá, antes de armar ningún pedido. */
+        $url_mensajes = DeepSeekClient::url_messages();
         $modelo = trim((string) config('services.demo_chat.model', 'deepseek-flash')) ?: 'deepseek-flash';
         $verify = (bool) config('services.deepseek.verify_ssl', true);
         $bundle = config('services.deepseek.ca_bundle');
         if ($verify && is_string($bundle) && $bundle !== '') { $verify = $bundle; }
-        $http = Http::withHeaders(['x-api-key' => $clave, 'anthropic-version' => '2023-06-01'])
-            ->withOptions(['verify' => $verify]);
+        $http = Http::withHeaders(DeepSeekClient::cabeceras())
+            ->withOptions(['verify' => $verify, 'allow_redirects' => false]);
         $respaldo = new RespaldoDeepSeek($uso);
         $corrigio_formato = false;
         for ($vuelta = 0; $vuelta < 4; $vuelta++) {
-            $respuesta = $respaldo->enviar($http, $base . '/v1/messages', [
+            $respuesta = $respaldo->enviar($http, $url_mensajes, [
                 'model' => $modelo, 'max_tokens' => 1400, 'thinking' => ['type' => 'disabled'],
                 'system' => $system, 'messages' => $mensajes, 'tools' => $tools,
             ], 25);

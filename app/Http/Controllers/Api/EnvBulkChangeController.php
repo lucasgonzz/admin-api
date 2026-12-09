@@ -41,7 +41,7 @@ class EnvBulkChangeController extends Controller
      *    (scope 'empresa', el único que este endpoint toca). Es el camino para las claves guardadas
      *    cifradas: quien opera el endpoint nunca tiene que conocer ni dictar el secreto.
      *
-     * Para las variables que vienen de la plantilla y tienen prueba disponible (hoy ANTHROPIC_API_KEY)
+     * Para las variables que vienen de la plantilla y tienen prueba disponible (hoy DEEPSEEK_API_KEY)
      * se prueba la clave contra su proveedor ANTES de crear el lote: si el proveedor la rechaza, 422 y
      * no se crea nada; si la prueba no es concluyente (red, timeout, 5xx) sigue y se informa. Se saltea
      * con `omitir_verificacion: true`.
@@ -87,7 +87,7 @@ class EnvBulkChangeController extends Controller
             /* Valida los nombres de variable antes de que lleguen a un comando remoto. */
             if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', (string) $key) !== 1) {
                 return response()->json([
-                    'message' => "El nombre de variable '{$key}' no es válido. Se esperan nombres tipo ANTHROPIC_API_KEY.",
+                    'message' => "El nombre de variable '{$key}' no es válido. Se esperan nombres tipo DEEPSEEK_API_KEY.",
                 ], 422);
             }
 
@@ -179,7 +179,7 @@ class EnvBulkChangeController extends Controller
 
             /* Mismo criterio de nombres que `vars`: llegan a un comando remoto. */
             if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $key) !== 1) {
-                return ['error' => "El nombre de variable '{$key}' no es válido. Se esperan nombres tipo ANTHROPIC_API_KEY."];
+                return ['error' => "El nombre de variable '{$key}' no es válido. Se esperan nombres tipo DEEPSEEK_API_KEY."];
             }
 
             $plantilla = EnvTemplate::where('scope', 'empresa')->where('key', $key)->first();

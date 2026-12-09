@@ -393,7 +393,7 @@ class TranscripcionDeGrabacionDeLlamadaTest extends BaseDeGrabacionDeLlamada
         foreach (Http::recorded() as $par) {
             $this->assertContains(
                 parse_url($par[0]->url(), PHP_URL_HOST),
-                ['api.openai.com', 'api.anthropic.com'],
+                ['api.openai.com', 'api.deepseek.com'],
                 'Sólo se habló con OpenAI y con la IA, no con WhatsApp/Meta: ' . $par[0]->url()
             );
         }

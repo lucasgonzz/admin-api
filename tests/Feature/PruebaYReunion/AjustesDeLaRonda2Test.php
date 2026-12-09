@@ -61,7 +61,7 @@ class AjustesDeLaRonda2Test extends TestCase
 
         /* La del trait (no se puede llamar con `parent::` en un trait): se replica lo mínimo que usan estos tests. */
         $url = $request->url();
-        if (strpos($url, 'api.anthropic.com') !== false) {
+        if (strpos($url, 'api.deepseek.com') !== false) {
             $this->pedidos_a_la_ia[] = (string) $request->body();
 
             return empty($this->cola_ia) ? Http::response(['error' => 'Sin respuestas en la cola.'], 500) : Http::response(array_shift($this->cola_ia), 200);

@@ -216,7 +216,7 @@ class ToursDeSoporteTest extends TestCase
         Http::assertSentCount(3);
         Http::assertSent(function ($request) {
             return $request->url() === 'https://api.deepseek.com/anthropic/v1/messages'
-                && $request->hasHeader('x-api-key', 'deepseek-prueba')
+                && $request->hasHeader('Authorization', 'Bearer deepseek-prueba')
                 && strpos($request['system'], 'vender.recargos señala el grupo de interruptores reales') !== false
                 && strpos($request['messages'][0]['content'], 'Cómo aplico un recargo') !== false;
         });
@@ -1261,7 +1261,7 @@ class ToursDeSoporteTest extends TestCase
     /** @dataProvider clasificaciones_del_agente_documental */
     public function test_el_agente_web_agrega_solo_el_video_verificado_por_la_herramienta(array $clasificacion): void
     {
-        config(['services.anthropic.api_key' => 'clave-falsa']);
+        config(['services.deepseek.api_key' => 'clave-falsa']);
         SupportCodexSettings::set_enabled(false);
         $ticket = SupportTicket::create(['client_id' => $this->cliente()->id, 'client_user_id' => 17, 'source' => 'erp', 'status' => 'open']);
         $ticket->messages()->create([
@@ -1275,7 +1275,7 @@ class ToursDeSoporteTest extends TestCase
             'suggested_message' => 'Abrí Soporte y tocá Nuevo ticket.', 'tipo_respuesta' => 'afirmacion_del_sistema',
             'fuentes_kb' => ['manual_sistema/general/soporte-tecnico.md'], 'tour' => self::GUION,
         ];
-        Http::fakeSequence('api.anthropic.com/*')->push([
+        Http::fakeSequence('api.deepseek.com/*')->push([
             'stop_reason' => 'tool_use', 'content' => [
                 ['type' => 'tool_use', 'id' => 'manual', 'name' => 'get_manual_file', 'input' => ['path' => 'manual_sistema/general/soporte-tecnico.md']],
                 ['type' => 'tool_use', 'id' => 'video', 'name' => 'buscar_video_de_ayuda', 'input' => ['consulta' => 'crear ticket de soporte']],

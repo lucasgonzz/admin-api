@@ -132,7 +132,7 @@ class RecordatoriosConConversacionTest extends TestCase
         $this->assertCount(1, $pedidos);
         $pedido = $pedidos[0];
         $this->assertSame('https://api.deepseek.com/anthropic/v1/messages', $pedido->url());
-        $this->assertTrue($pedido->hasHeader('x-api-key', 'sk-deepseek-test'));
+        $this->assertTrue($pedido->hasHeader('Authorization', 'Bearer sk-deepseek-test'));
         $this->assertSame('deepseek-flash', $pedido['model']);
         $this->assertSame(['type' => 'disabled'], $pedido['thinking'], 'DeepSeek trae el razonamiento prendido: hay que apagarlo.');
         $this->assertArrayNotHasKey('tools', $pedido->data(), 'Un recordatorio no puede tener herramientas: no puede hacer nada más que escribir.');
@@ -704,18 +704,17 @@ class RecordatoriosConConversacionTest extends TestCase
     // ---------------------------------------------------------------------------------------------
 
     /**
-     * (9) El proveedor sale de LeadAiProveedor: si el activo es Claude, el pedido va a Anthropic, con
-     *     su clave y su modelo y SIN la clave `thinking` (que es solo de DeepSeek).
+     * (9) El proveedor sale de LeadAiProveedor: con el interruptor viejo `LEAD_AI_PROVEEDOR=anthropic` el pedido va
+     *     IGUAL a DeepSeek (ComercioCity ya no le habla a Anthropic), con su clave, su modelo y el `thinking` apagado.
      *
      * @return void
      */
-    public function test_con_claude_como_proveedor_el_pedido_va_a_anthropic_sin_thinking(): void
+    public function test_con_el_interruptor_viejo_a_anthropic_el_pedido_va_a_deepseek_con_thinking_apagado(): void
     {
         config([
-            'services.lead_ai.proveedor'  => 'anthropic',
-            'services.deepseek.api_key'   => '',
-            'services.anthropic.api_key'  => 'sk-ant-test',
-            'services.anthropic.model'    => 'claude-modelo-de-prueba',
+            'services.lead_ai.proveedor'    => 'anthropic',
+            'services.deepseek.api_key'     => 'sk-ds-test',
+            'services.deepseek.model_leads' => 'deepseek-modelo-de-prueba',
         ]);
         $espia = $this->espiar_whatsapp();
         $this->simular_http([
@@ -735,10 +734,10 @@ class RecordatoriosConConversacionTest extends TestCase
 
         $pedidos = $this->pedidos_a_la_ia();
         $this->assertCount(2, $pedidos);
-        $this->assertSame('https://api.anthropic.com/v1/messages', $pedidos[0]->url());
-        $this->assertTrue($pedidos[0]->hasHeader('x-api-key', 'sk-ant-test'));
-        $this->assertSame('claude-modelo-de-prueba', $pedidos[0]['model']);
-        $this->assertArrayNotHasKey('thinking', $pedidos[0]->data());
+        $this->assertSame('https://api.deepseek.com/anthropic/v1/messages', $pedidos[0]->url());
+        $this->assertTrue($pedidos[0]->hasHeader('Authorization', 'Bearer sk-ds-test'));
+        $this->assertSame('deepseek-modelo-de-prueba', $pedidos[0]['model']);
+        $this->assertSame(['type' => 'disabled'], $pedidos[0]['thinking']);
         $this->assertCount(2, $espia->textos);
 
         $por_nombre = [];
