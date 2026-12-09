@@ -86,7 +86,7 @@ class PrimerRecorridoWhatsappTest extends BaseDeLaPrueba
                     return Http::response(['data' => []], 200);
                 }
 
-                return Http::response(['id' => 'meta-' . $request['name'], 'status' => 'PENDING'], 200);
+                return Http::response(['id' => '1' . strlen($request['name']), 'status' => 'PENDING'], 200);
             },
         ]);
 
