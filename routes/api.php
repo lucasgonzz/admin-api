@@ -1377,6 +1377,8 @@ Route::prefix('admin')->group(function () {
         Route::get('client/{clientId}/tokens', [ClientTokensController::class, 'show_json']);
         Route::post('client/{clientId}/tokens/sync', [ClientTokensController::class, 'sync_json']);
         Route::get('tokens/resumen', [TokensResumenController::class, 'index_json']);
+        Route::get('settings/serper-precio', [\App\Http\Controllers\SerperPrecioController::class, 'show_json']);
+        Route::put('settings/serper-precio', [\App\Http\Controllers\SerperPrecioController::class, 'update_json']);
         Route::get('serper/resumen', [\App\Http\Controllers\SerperUsageController::class, 'index']);
         Route::get('client/{clientId}/serper', [\App\Http\Controllers\SerperUsageController::class, 'client']);
 
