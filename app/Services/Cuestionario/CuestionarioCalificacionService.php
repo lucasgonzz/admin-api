@@ -22,6 +22,8 @@ use App\Services\Pipelines\PipelineOpportunityService;
 use App\Services\Pipelines\TableroDeJuanService;
 use App\Services\Prueba\PruebaSettings;
 use App\Services\ReunionConLucasService;
+use Illuminate\Contracts\Cache\Lock;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
@@ -40,8 +42,9 @@ use Illuminate\Support\Str;
  *    repregunta—, un evento de sistema en el hilo y su atribución. SIN cambio de estado, SIN tarjeta en el pipeline, SIN evento de Meta y SIN
  *    ningún mensaje saliente (decisión D1 del plan: el embudo actual sólo nutre a quien escribe por WhatsApp).
  *  - CALIFICADO: lo del tibio y además pasa a `calificado` (sin retroceder a un lead más avanzado), registra el evento `Lead` de Meta con el
- *    contexto del navegador, completa la ficha del vendedor, entra a «Calificados» del pipeline Leads con dueño Lucas y apaga la
- *    auto-respuesta de Martín (Lucas atiende personalmente).
+ *    contexto del navegador, completa la ficha del vendedor, entra a «Calificados» del pipeline Leads con dueño Lucas y, si el lead es
+ *    NUEVO, apaga la auto-respuesta de Martín (Lucas atiende personalmente). A un lead que YA existía no se le toca la auto-respuesta y su ficha
+ *    sólo se completa en las claves vacías: el endpoint es público y el teléfono de un lead lo conoce cualquiera (ronda 2, decisión del Coordinador).
  *
  * 🔴 EL ORDEN IMPORTA en el calificado (R4 del plan): el estado se escribe por query builder (`UPDATE`), NO con `save()`. Un `save()` que
  * cambia `status` dispara `Lead::saved` (nota genérica «Pasó a calificado.» y, con el modo «prueba y reunión» prendido, otra entrada
@@ -53,6 +56,9 @@ use Illuminate\Support\Str;
  */
 class CuestionarioCalificacionService
 {
+    /** Prefijo del lock que serializa buscar-o-crear el lead de un mismo teléfono (se le suma el teléfono normalizado). */
+    const LOCK_DE_ALTA = 'cuestionario_alta:';
+
     /** Clave del contador global de cuestionarios escritos por hora. */
     const CLAVE_TOPE_HORA = 'cuestionario-envios-global-hora';
 
@@ -94,12 +100,100 @@ class CuestionarioCalificacionService
         $email         = isset($datos['email']) ? trim((string) $datos['email']) : '';
         $atribucion    = isset($datos['atribucion']) && is_array($datos['atribucion']) ? $datos['atribucion'] : [];
 
-        /* SOLO el número exacto (como la agenda): el teléfono lo tipea cualquiera y una coincidencia por sufijo le escribiría a la ficha de otro. */
-        $existente = BuscadorDeLeadPorTelefono::buscar_exacto($telefono);
-        $ensayo    = PruebaSettings::es_correo_de_ensayo($email) || ($existente !== null && MetaConversionesService::es_de_ensayo($existente));
+        /* Buscar y crear el lead van bajo un lock por teléfono (como `LandingAgendaService`): dos envíos simultáneos con el mismo número no pueden
+           buscar los dos «nada» y crear dos leads (y dos tarjetas). El segundo espera a que el primero termine y reusa su lead. */
+        $lock = Cache::lock(self::LOCK_DE_ALTA . $telefono, 15);
 
-        /* Lo que se escribe de entrada: la fila y, salvo en un descalificado, el lead. Una sola transacción. */
-        $escrito = DB::transaction(function () use ($datos, $telefono, $respuestas, $clasificacion, $resultado, $email, $atribucion, $existente, $ensayo) {
+        if (! $this->esperar_el_lock($lock, (int) config('cuestionario.espera_alta_segundos', 5))) {
+            return [
+                'http'   => 503,
+                'cuerpo' => ['codigo' => 'reintentar', 'mensaje' => 'Estamos registrando otro envío con este mismo WhatsApp. Probá de nuevo en unos segundos.'],
+            ];
+        }
+
+        try {
+            /* SOLO el número exacto (como la agenda): el teléfono lo tipea cualquiera y una coincidencia por sufijo le escribiría a la ficha de otro. */
+            $existente = BuscadorDeLeadPorTelefono::buscar_exacto($telefono);
+            $ensayo    = PruebaSettings::es_correo_de_ensayo($email) || ($existente !== null && MetaConversionesService::es_de_ensayo($existente));
+
+            $escrito = $this->escribir_lead_y_fila($datos, $telefono, $respuestas, $clasificacion, $resultado, $email, $atribucion, $existente, $ensayo);
+        } finally {
+            $lock->release();
+        }
+
+        /** @var Lead|null $lead */
+        $lead = $escrito['lead'];
+        /** @var LeadCuestionario $fila */
+        $fila = $escrito['fila'];
+
+        $this->contar_envio();
+
+        $meta_eventos = [];
+        if ($lead !== null && $resultado !== LeadCuestionario::RESULTADO_DESCALIFICADO) {
+            $meta_eventos = $this->despues_de_escribir($lead, $fila, $datos, $contexto_web, (bool) $escrito['lead_nuevo']);
+        }
+
+        Log::info('Cuestionario: diagnóstico web registrado.', [
+            'cuestionario_id' => $fila->id,
+            'lead_id'         => $lead !== null ? $lead->id : null,
+            'resultado'       => $resultado,
+            'motivo'          => $clasificacion['motivo'],
+            'ensayo'          => $ensayo,
+        ]);
+
+        return [
+            'http'   => 201,
+            'cuerpo' => [
+                'uuid'         => (string) $fila->uuid,
+                'resultado'    => $resultado,
+                'meta_eventos' => $meta_eventos,
+                'ensayo'       => $ensayo,
+            ],
+        ];
+    }
+
+    /**
+     * Toma el lock esperando hasta `$segundos`. No usa `Lock::block()`: ese mide la espera con el reloj de Carbon, que un test con la hora fija
+     * (como los de esta misión) congela y la espera no terminaría nunca; acá se mide con `microtime()`.
+     *
+     * @param Lock $lock
+     * @param int  $segundos Cuánto esperar como máximo (0 = un solo intento).
+     *
+     * @return bool true si quedó tomado.
+     */
+    private function esperar_el_lock(Lock $lock, int $segundos): bool
+    {
+        $limite = microtime(true) + max(0, $segundos);
+
+        do {
+            if ($lock->get()) {
+                return true;
+            }
+            usleep(100000);
+        } while (microtime(true) < $limite);
+
+        return false;
+    }
+
+    /**
+     * Lo que se escribe de entrada: la fila y, salvo en un descalificado, el lead (nuevo o el que ya existía). Una sola transacción. Lo llama
+     * {@see registrar()} con el lock del teléfono tomado.
+     *
+     * @param array<string, mixed>   $datos
+     * @param string                 $telefono
+     * @param array<string, string>  $respuestas
+     * @param array<string, mixed>   $clasificacion
+     * @param string                 $resultado
+     * @param string                 $email
+     * @param array<string, string>  $atribucion
+     * @param Lead|null              $existente
+     * @param bool                   $ensayo
+     *
+     * @return array{lead: Lead|null, lead_nuevo: bool, fila: LeadCuestionario}
+     */
+    private function escribir_lead_y_fila(array $datos, string $telefono, array $respuestas, array $clasificacion, string $resultado, string $email, array $atribucion, ?Lead $existente, bool $ensayo): array
+    {
+        return DB::transaction(function () use ($datos, $telefono, $respuestas, $clasificacion, $resultado, $email, $atribucion, $existente, $ensayo) {
             $lead       = $existente;
             $lead_nuevo = false;
 
@@ -129,36 +223,6 @@ class CuestionarioCalificacionService
 
             return ['lead' => $lead, 'lead_nuevo' => $lead_nuevo, 'fila' => $fila];
         });
-
-        /** @var Lead|null $lead */
-        $lead = $escrito['lead'];
-        /** @var LeadCuestionario $fila */
-        $fila = $escrito['fila'];
-
-        $this->contar_envio();
-
-        $meta_eventos = [];
-        if ($lead !== null && $resultado !== LeadCuestionario::RESULTADO_DESCALIFICADO) {
-            $meta_eventos = $this->despues_de_escribir($lead, $fila, $datos, $contexto_web);
-        }
-
-        Log::info('Cuestionario: diagnóstico web registrado.', [
-            'cuestionario_id' => $fila->id,
-            'lead_id'         => $lead !== null ? $lead->id : null,
-            'resultado'       => $resultado,
-            'motivo'          => $clasificacion['motivo'],
-            'ensayo'          => $ensayo,
-        ]);
-
-        return [
-            'http'   => 201,
-            'cuerpo' => [
-                'uuid'         => (string) $fila->uuid,
-                'resultado'    => $resultado,
-                'meta_eventos' => $meta_eventos,
-                'ensayo'       => $ensayo,
-            ],
-        ];
     }
 
     /**
@@ -290,10 +354,11 @@ class CuestionarioCalificacionService
      * @param LeadCuestionario           $fila
      * @param array<string, mixed>       $datos
      * @param array<string, string>|null $contexto_web
+     * @param bool                       $lead_nuevo   true si el lead nació con este envío (a uno que ya existía no se le apaga la auto-respuesta de Martín).
      *
      * @return array<int, array{nombre: string, event_id: string}> Sólo el `Lead` del canal web de un calificado, y sólo si no es un ensayo.
      */
-    private function despues_de_escribir(Lead $lead, LeadCuestionario $fila, array $datos, ?array $contexto_web): array
+    private function despues_de_escribir(Lead $lead, LeadCuestionario $fila, array $datos, ?array $contexto_web, bool $lead_nuevo): array
     {
         $calificado   = $fila->resultado === LeadCuestionario::RESULTADO_CALIFICADO;
         $respuestas   = $fila->respuestas;
@@ -313,7 +378,11 @@ class CuestionarioCalificacionService
         /* d. La tarjeta en «Calificados» con dueño Lucas, y la auto-respuesta apagada (e). */
         if ($calificado) {
             $this->entrar_al_tablero_de_lucas($lead, $respuestas, (string) $datos['negocio']);
-            $this->apagar_la_auto_respuesta($lead);
+            /* Sólo en un lead NUEVO (decisión del Coordinador, ronda 2): el endpoint es público y con el teléfono de un lead existente cualquiera
+               podría apagarle a Martín. Un lead que ya existía sigue con la auto-respuesta que tenía. */
+            if ($lead_nuevo) {
+                $this->apagar_la_auto_respuesta($lead);
+            }
         }
 
         /* f. El evento del hilo, la atribución y el contexto para Martín: los tres, con los datos del lead ya al día. */
@@ -432,7 +501,7 @@ class CuestionarioCalificacionService
     }
 
     /**
-     * Mezcla en la ficha del vendedor lo que contó el lead (problema, plazo, personas) y de dónde salió; `calificado_at` sólo la primera vez.
+     * Mezcla en la ficha del vendedor lo que contó el lead (problema, plazo, personas) y de dónde salió; sólo en las claves que estaban vacías (nunca pisa un valor existente).
      *
      * @param Lead                  $lead
      * @param array<string, string> $respuestas
@@ -444,12 +513,19 @@ class CuestionarioCalificacionService
         try {
             $ficha = is_array($lead->ficha_vendedor) ? $lead->ficha_vendedor : [];
 
-            $ficha['dolor']           = CuestionarioCatalogo::etiqueta('problema', (string) $respuestas['problema']);
-            $ficha['plazo']           = CuestionarioCatalogo::etiqueta('plazo', (string) $respuestas['plazo']);
-            $ficha['personas']        = CuestionarioCatalogo::etiqueta('personas', (string) $respuestas['personas']);
-            $ficha['calificado_por']  = 'diagnostico_web';
-            if (empty($ficha['calificado_at'])) {
-                $ficha['calificado_at'] = AppTime::now()->toIso8601String();
+            /* SÓLO claves vacías (ronda 2): el endpoint es público y con el teléfono de un lead existente no se puede pisar lo que cargó Martín o
+               Lucas. En un lead nuevo la ficha está vacía, así que se completa entera. */
+            $propuesta = [
+                'dolor'          => CuestionarioCatalogo::etiqueta('problema', (string) $respuestas['problema']),
+                'plazo'          => CuestionarioCatalogo::etiqueta('plazo', (string) $respuestas['plazo']),
+                'personas'       => CuestionarioCatalogo::etiqueta('personas', (string) $respuestas['personas']),
+                'calificado_por' => 'diagnostico_web',
+                'calificado_at'  => AppTime::now()->toIso8601String(),
+            ];
+            foreach ($propuesta as $clave => $valor) {
+                if (! isset($ficha[$clave]) || (is_string($ficha[$clave]) && trim($ficha[$clave]) === '') || $ficha[$clave] === []) {
+                    $ficha[$clave] = $valor;
+                }
             }
 
             DB::table('leads')->where('id', (int) $lead->id)->update(['ficha_vendedor' => json_encode($ficha, JSON_UNESCAPED_UNICODE)]);

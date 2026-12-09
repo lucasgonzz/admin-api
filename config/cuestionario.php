@@ -30,6 +30,9 @@ return [
     /* Admin dueño de la tarjeta del calificado cuando no hay `lead_reunion_admin_id` guardado: Lucas, el admin 1. */
     'dueno_admin_id' => 1,
 
+    /* Segundos que espera un envío si otro con el MISMO teléfono está escribiendo el lead (lock por teléfono). Pasado eso, 503 `reintentar`. */
+    'espera_alta_segundos' => 5,
+
     /* Plantilla de WhatsApp (UTILITY, es_AR) con la que se le confirma al lead la videollamada. La crea `cuestionario:crear-plantilla --crear`. */
     'plantilla_confirmacion' => 'cc_videollamada_lucas_web',
 
