@@ -586,7 +586,8 @@ class ReunionConLucasService
                 'estado'   => 'ya_reservada',
                 'inicio'   => null,
                 'meet_url' => self::meet_de_la_tarea($existente),
-                'texto'    => (string) $existente->title,
+                /* El título de la tarea es interno («Coordinar reunión con …»): al lead se le cuenta con la forma pública del 201. */
+                'texto'    => self::texto_publico_de_la_tarea($existente),
             ];
         }
 
@@ -636,6 +637,52 @@ class ReunionConLucasService
         self::dejar_constancia_en_el_hilo($lead, 'Reunión con ' . self::nombre() . ' pedida desde la web (' . ($texto !== '' ? $texto : 'sin horario') . '): ' . self::nombre() . ' la confirma.');
 
         return ['estado' => 'a_coordinar', 'inicio' => null, 'meet_url' => '', 'texto' => $texto];
+    }
+
+    /** Texto para el lead cuando de la tarea no se puede reconstruir el turno. */
+    const TEXTO_NEUTRO_DE_RESERVA_PREVIA = 'Ya tenés una reunión pedida con Lucas; te escribe para confirmarla';
+
+    /**
+     * Cuenta la reunión de una tarea ya abierta con la MISMA forma pública que `turno.texto` del 201: «jueves 10/12 a las 10:00» o, a
+     * coordinar, día + franja en palabras («jueves 10/12 a la tarde»). El título de la tarea es interno (lleva el nombre del lead y la clave
+     * cruda de la franja) y nunca sale al visitante. Si no se puede reconstruir el turno, un texto neutro.
+     *
+     * Se reconstruye de lo que escriben `crear_la_tarea()` y sus llamadores: el contenido «Videollamada agendada: dd/mm/aaaa a las HH:MM» (agendada), o
+     * el final del título de coordinar («… jueves 3/12 manana», «… jueves tarde» o «… 2026-12-03 11:00»).
+     *
+     * @param AdminTask $tarea Tarea `reunion_lucas` abierta.
+     *
+     * @return string
+     */
+    private static function texto_publico_de_la_tarea(AdminTask $tarea): string
+    {
+        /* Agendada: la fecha y la hora están en la primera línea del contenido. */
+        if (preg_match('#^Videollamada agendada: (\d{2})/(\d{2})/(\d{4}) a las (\d{2}:\d{2})#u', (string) $tarea->content, $m) === 1) {
+            return self::texto_del_dia(Carbon::create((int) $m[3], (int) $m[2], (int) $m[1], 0, 0, 0, self::ZONA)) . ' a las ' . $m[4];
+        }
+
+        /* A coordinar: lo que pidió es lo que sigue al último «: » del título. */
+        $titulo = (string) $tarea->title;
+        $corte  = strrpos($titulo, ': ');
+        if (strpos($titulo, 'Coordinar reunión') === 0 && $corte !== false) {
+            $pedido = trim(substr($titulo, $corte + 2));
+
+            /* Un horario pedido que no se pudo agendar: «2026-12-03 11:00». */
+            if (preg_match('/^(\d{4})-(\d{2})-(\d{2}) (\d{2}:\d{2})$/', $pedido, $m) === 1) {
+                return self::texto_del_dia(Carbon::create((int) $m[1], (int) $m[2], (int) $m[3], 0, 0, 0, self::ZONA)) . ' a las ' . $m[4];
+            }
+
+            /* Día y franja: «jueves 3/12 manana» o «jueves tarde». La franja se dice en palabras. */
+            if (preg_match('/^(\p{L}+(?: \d{1,2}\/\d{1,2})?) (\p{L}+)$/u', $pedido, $m) === 1) {
+                $clave = strtr(mb_strtolower($m[2]), ['ñ' => 'n']);
+                $franjas = (array) config('cuestionario.franjas', []);
+                if (isset($franjas[$clave]['en_palabras'])) {
+                    return $m[1] . ' ' . (string) $franjas[$clave]['en_palabras'];
+                }
+            }
+        }
+
+        return self::TEXTO_NEUTRO_DE_RESERVA_PREVIA;
     }
 
     /**
