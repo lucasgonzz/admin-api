@@ -90,7 +90,7 @@ class OfertaSimpleDePreciosTest extends TestCase
 
         $this->assertArrayNotHasKey('lite', $c['agentes']);
         $this->assertArrayNotHasKey('full', $c['agentes']);
-        $this->assertEquals(PreciosVigentesSettingsTest::contrato_por_defecto(), $this->sin_sellos($c));
+        $this->assertEquals(PreciosVigentesSettingsTest::contrato_esperado(), $this->sin_sellos($c));
     }
 
     /**

@@ -201,6 +201,25 @@ class AdminSoloLeadsPolicy
     ];
 
     /**
+     * Ruta de las respuestas del diagnóstico web del lead (misión formulario-calificacion-leads, C5): Juan lee en la ficha lo que el lead
+     * contestó en comerciocity.com/diagnostico, su contacto y su reunión. Sólo lectura. Se suma a `RUTAS_PERMITIDAS` SIN tocarla. Mismo
+     * formato: «<MÉTODO> <uri>» como `Route::uri()`; la entrada existe y lleva `admin.solo_leads`.
+     *
+     * @var array<int, string>
+     */
+    const RUTAS_DE_CUESTIONARIOS = [
+        'GET api/admin/lead/{id}/cuestionarios',
+    ];
+
+    /**
+     * Claves anidadas que el perfil ve SÓLO en la respuesta de `RUTAS_DE_CUESTIONARIOS` (todo texto escalar): la lista `cuestionarios`, el
+     * `contacto` que dejó el lead, su `atribucion` (UTM) y la `reunion` reservada. `respuestas` ya está permitida.
+     *
+     * @var array<int, string>
+     */
+    const CLAVES_DE_CUESTIONARIOS = ['cuestionarios', 'contacto', 'atribucion', 'reunion'];
+
+    /**
      * Regla de recurso de cada ruta de `RUTAS_DE_CONVERSACIONES`: la oportunidad tiene que ser del pipeline de Leads y tener un
      * lead como sujeto, igual que la ficha.
      *
@@ -418,7 +437,8 @@ class AdminSoloLeadsPolicy
             && ! in_array($clave, self::RUTAS_DE_COMPROMISOS, true)
             && ! in_array($clave, self::RUTAS_DE_GRABACION, true)
             && ! in_array($clave, self::RUTAS_DE_CONVERSACIONES, true)
-            && ! in_array($clave, self::RUTAS_DE_PRUEBA, true)) {
+            && ! in_array($clave, self::RUTAS_DE_PRUEBA, true)
+            && ! in_array($clave, self::RUTAS_DE_CUESTIONARIOS, true)) {
             return false;
         }
 
@@ -547,6 +567,11 @@ class AdminSoloLeadsPolicy
         /* Las conversaciones de WhatsApp de la oportunidad suman `sujeto`, `canales`, `mensajes` y `media` (sólo escalares). */
         if ($clave_de_ruta !== null && in_array($clave_de_ruta, self::RUTAS_DE_CONVERSACIONES, true)) {
             $extra = array_merge($extra, self::CLAVES_DE_CONVERSACIONES);
+        }
+
+        /* Las respuestas del diagnóstico web suman `cuestionarios`, `contacto`, `atribucion` y `reunion` (sólo escalares). */
+        if ($clave_de_ruta !== null && in_array($clave_de_ruta, self::RUTAS_DE_CUESTIONARIOS, true)) {
+            $extra = array_merge($extra, self::CLAVES_DE_CUESTIONARIOS);
         }
 
         return $this->filtrar_nodo($valor, $extra);

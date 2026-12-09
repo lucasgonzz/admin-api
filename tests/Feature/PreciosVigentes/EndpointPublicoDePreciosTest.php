@@ -61,7 +61,7 @@ class EndpointPublicoDePreciosTest extends TestCase
         $this->assertArrayHasKey('actualizado_en', $contrato, 'El contrato público conserva `actualizado_en`.');
 
         unset($contrato['actualizado_en']);
-        $this->assertEquals(PreciosVigentesSettingsTest::contrato_por_defecto(), $contrato);
+        $this->assertEquals(PreciosVigentesSettingsTest::contrato_esperado(), $contrato);
 
         /* Un admin edita y deja su nombre sellado: el público no lo tiene que mostrar. */
         $admin = Admin::create([

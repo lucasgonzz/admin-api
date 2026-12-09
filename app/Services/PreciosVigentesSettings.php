@@ -100,6 +100,10 @@ class PreciosVigentesSettings
             ],
             'tres_juntos'         => ['descuento_porcentaje' => 30, 'precio_lista' => 1885200, 'precio' => 1319640],
             'para_arrancar'       => null,
+            /* Misión formulario-calificacion-leads (9/12/2026): el mismo «para arrancar» pero en DÓLARES, que es lo que lee la pregunta 5
+               del cuestionario de comerciocity.com/diagnostico («La puesta en marcha arranca en USD 400…»). Campo aditivo y opcional: el
+               de pesos no cambia y los consumidores actuales lo ignoran. Un contrato guardado sin la clave toma este 400. */
+            'para_arrancar_usd'   => 400,
         ],
         'costos_meta' => [
             'vigente_desde'                  => '2026-10-01',
@@ -1054,6 +1058,10 @@ class PreciosVigentesSettings
         $para_arrancar = $numero($contrato['implementaciones']['para_arrancar']);
         $contrato['implementaciones']['para_arrancar'] = $para_arrancar !== null && (float) $para_arrancar > 0 ? $para_arrancar : null;
 
+        /* «Para arrancar» en dólares: mismo criterio (vacío o 0 = sin monto, null; con monto, un número natural). */
+        $para_arrancar_usd = $numero($contrato['implementaciones']['para_arrancar_usd']);
+        $contrato['implementaciones']['para_arrancar_usd'] = $para_arrancar_usd !== null && (float) $para_arrancar_usd > 0 ? $para_arrancar_usd : null;
+
         foreach (['descuento_porcentaje', 'precio_lista', 'precio'] as $campo) {
             $contrato['implementaciones']['tres_juntos'][$campo] = $numero($contrato['implementaciones']['tres_juntos'][$campo]);
         }
@@ -1251,6 +1259,9 @@ class PreciosVigentesSettings
 
         /* «Para arrancar»: monto fijo en pesos (0 a MAX_MONTO) o vacío (null = rige el porcentaje de anticipo). */
         self::validar_monto($errores, 'implementaciones.para_arrancar', $impl['para_arrancar'], 'El monto para arrancar', true);
+
+        /* «Para arrancar» en dólares: mismo rango y mismo criterio (negativo o no numérico = 422 en este campo; vacío = null). */
+        self::validar_monto($errores, 'implementaciones.para_arrancar_usd', $impl['para_arrancar_usd'], 'El monto para arrancar en dólares', true);
 
         self::validar_numero($errores, 'implementaciones.tres_juntos.descuento_porcentaje', $impl['tres_juntos']['descuento_porcentaje'], 0, 100, 2, 'El descuento de los tres juntos');
 

@@ -117,6 +117,30 @@ class RouteServiceProvider extends ServiceProvider
         RateLimiter::for('landing-precios', function (Request $request) {
             return Limit::perMinute(60)->by('landing-precios:' . $request->ip());
         });
+        /* Diagnóstico de la landing (misión formulario-calificacion-leads, 9/12/2026). Cuenta TODOS los pedidos de la IP, también los rechazados por
+           validación: un bot que prueba cuerpos gasta su cupo. Los topes se leen de `config/cuestionario.php` en cada pedido (los tests los pisan).
+           Al pasarse, 429 con `mensaje` (la landing lo muestra), no el `message` genérico de Laravel. */
+        RateLimiter::for('landing-diagnostico', function (Request $request) {
+            return Limit::perHour(max(1, (int) config('cuestionario.envios_por_hora', 10)))
+                ->by('landing-diagnostico:' . $request->ip())
+                ->response(function (Request $request, array $headers) {
+                    return response()->json(['mensaje' => 'Hiciste muchos intentos seguidos. Esperá un rato y probá de nuevo, o escribinos por WhatsApp.'], 429, $headers);
+                });
+        });
+        RateLimiter::for('landing-diagnostico-turnos', function (Request $request) {
+            return Limit::perMinute(max(1, (int) config('cuestionario.turnos_por_minuto', 30)))
+                ->by('landing-diagnostico-turnos:' . $request->ip())
+                ->response(function (Request $request, array $headers) {
+                    return response()->json(['mensaje' => 'Pediste los horarios muchas veces seguidas. Esperá un minuto y probá de nuevo.'], 429, $headers);
+                });
+        });
+        RateLimiter::for('landing-diagnostico-reservas', function (Request $request) {
+            return Limit::perHour(max(1, (int) config('cuestionario.reservas_por_hora', 10)))
+                ->by('landing-diagnostico-reservas:' . $request->ip())
+                ->response(function (Request $request, array $headers) {
+                    return response()->json(['mensaje' => 'Hiciste muchos intentos seguidos. Esperá un rato y probá de nuevo, o escribinos por WhatsApp.'], 429, $headers);
+                });
+        });
         RateLimiter::for('demo-chat', function (Request $request) {
             // Todas las demos del VPS comparten IP: cada conversación necesita su propia cuota.
             // Throttle puede ejecutarse antes del middleware de identidad. El hash no revela la clave;

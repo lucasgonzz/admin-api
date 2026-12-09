@@ -106,6 +106,24 @@ class PreciosVigentesSettingsTest extends TestCase
     }
 
     /**
+     * El contrato de lo que DEVUELVE el GET hoy: {@see contrato_por_defecto()} más `implementaciones.para_arrancar_usd` = 400 (misión
+     * formulario-calificacion-leads, 9/12/2026: el «para arrancar» en dólares que lee la pregunta 5 del diagnóstico de la landing).
+     *
+     * `contrato_por_defecto()` NO lleva esa clave a propósito: también es el cuerpo de un PUT de un admin-spa viejo (que no la manda) y el
+     * de un contrato guardado ANTES de la misión, y `ParaArrancarUsdTest` exige que ese cuerpo no la tenga. Lo que se compara contra una
+     * LECTURA (con la base vacía o con contenido roto, que cae a los defaults) usa este.
+     *
+     * @return array<string, mixed>
+     */
+    public static function contrato_esperado(): array
+    {
+        $contrato = self::contrato_por_defecto();
+        $contrato['implementaciones']['para_arrancar_usd'] = 400;
+
+        return $contrato;
+    }
+
+    /**
      * Admin autenticado por Sanctum, como en el resto de los tests del admin.
      *
      * @return Admin
@@ -155,7 +173,7 @@ class PreciosVigentesSettingsTest extends TestCase
 
         $contrato = $respuesta->json();
 
-        $this->assertEquals(self::contrato_por_defecto(), $this->sin_sellos($contrato));
+        $this->assertEquals(self::contrato_esperado(), $this->sin_sellos($contrato));
 
         /* Los valores que el pedido nombra uno por uno (CA1), con tipo estricto donde importa. */
         $planes = $contrato['gestion']['planes'];
@@ -270,7 +288,7 @@ class PreciosVigentesSettingsTest extends TestCase
         /* Después de los tres intentos la fuente sigue con los valores del pedido. */
         $leido = $this->getJson(self::RUTA);
         $leido->assertStatus(200);
-        $this->assertEquals(self::contrato_por_defecto(), $this->sin_sellos($leido->json()));
+        $this->assertEquals(self::contrato_esperado(), $this->sin_sellos($leido->json()));
     }
 
     /**
@@ -288,6 +306,6 @@ class PreciosVigentesSettingsTest extends TestCase
         $respuesta = $this->getJson(self::RUTA);
 
         $respuesta->assertStatus(200);
-        $this->assertEquals(self::contrato_por_defecto(), $this->sin_sellos($respuesta->json()));
+        $this->assertEquals(self::contrato_esperado(), $this->sin_sellos($respuesta->json()));
     }
 }
