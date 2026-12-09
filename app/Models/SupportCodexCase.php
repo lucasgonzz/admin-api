@@ -37,6 +37,9 @@ class SupportCodexCase extends Model
         'follow_up_sent' => 'boolean',
         // Carril «no necesita respuesta» (contrato C1): el último entrante atendido sin responder.
         'no_reply_message_id' => 'integer',
+        // Silencio de un turno vacío sobre un motivo no entrante (misión martin-vacios-verificacion): quiet_reason
+        // (motivo callado), quiet_note (por qué, 300), quiet_key (huella del estado, sha256) y quiet_until (tope).
+        'quiet_until' => 'datetime',
     ];
 
     /** El inicio es un hecho registrado, no se deduce de que exista un diagnóstico. */
