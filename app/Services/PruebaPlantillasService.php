@@ -33,7 +33,9 @@ class PruebaPlantillasService
 
     const ASISTENTE_LISTO = 'cc_prueba_asistente_listo';
 
-    const BIENVENIDA_PRIMER_RECORRIDO = 'cc_prueba_primer_recorrido_soporte';
+    /* v1 (UTILITY) y v2 (MARKETING) fueron rechazadas con INCORRECT_CATEGORY el 9/12/2026 por mencionar la contraseña
+       (Meta la toma como plantilla de autenticación); Meta no deja reenviar un nombre rechazado. v3 no la menciona. */
+    const BIENVENIDA_PRIMER_RECORRIDO = 'cc_prueba_primer_recorrido_soporte_v3';
 
     /**
      * La bienvenida que además explica los agentes (misión prueba-e2e-campana-imperio, 11/11/2026). Son plantillas
@@ -148,9 +150,11 @@ class PruebaPlantillasService
      */
     const PLANTILLAS = [
         self::BIENVENIDA_PRIMER_RECORRIDO => [
-            'body' => '¡Hola, {{1}}! Soy Martín, de Soporte de ComercioCity. ' . self::COMO_ENTRAR . ' Si necesitás ayuda para usar el sistema, escribime a este número. Dentro del sistema también tenés el Centro de recursos, con guías y tutoriales. Para empezar, cuando ingreses abrí «Ver el primer recorrido».',
+            'body' => '¡Hola, {{1}}! Soy Martín, de Soporte de ComercioCity. Tu sistema de prueba ya está listo en {{2}}. Si necesitás ayuda para usar el sistema, escribime a este número. Dentro del sistema también tenés el Centro de recursos, con guías y tutoriales. Para empezar, cuando ingreses abrí «Ver el primer recorrido».',
             'uso'  => 'Prueba gratuita: bienvenida de Martín al recorrido en video.',
             'ejemplo_2' => 'https://ferreteria-lopez.comerciocity.com',
+            /* MARKETING; el texto no menciona la contraseña (causa del INCORRECT_CATEGORY de v1 y v2). */
+            'categoria' => 'MARKETING',
         ],
         self::BIENVENIDA => [
             'body' => 'Hola {{1}}, soy Martín, del equipo de ComercioCity. Ya tenés tu sistema armado con datos de ejemplo para que lo pruebes tranquilo. Si querés, te cargamos tu información sin costo: mandame por acá el Excel de tus artículos o el catálogo de tu proveedor en PDF y lo dejamos listo en tu sistema. Cualquier duda, escribime por acá.',
@@ -727,7 +731,8 @@ class PruebaPlantillasService
         return [
             'name' => \App\Services\Prueba\PrimerRecorridoWhatsappService::PLANTILLA,
             'language' => self::IDIOMA,
-            'category' => self::CATEGORIA,
+            /* MARKETING por la misma razón que la de Soporte: Meta rechaza este tipo de bienvenida como UTILITY. */
+            'category' => 'MARKETING',
             'components' => $this->componentes(
                 \App\Services\Prueba\PrimerRecorridoWhatsappService::CUERPO,
                 'https://videos.comerciocity.store/landing-prueba/comerciocity-primer-recorrido-v1.mp4'

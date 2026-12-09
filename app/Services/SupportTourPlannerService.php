@@ -44,6 +44,30 @@ class SupportTourPlannerService
     private $catalogo = [];
 
     /**
+     * Texto que recibe el modelo como pedido: si el pedido llegó en una ráfaga de varios mensajes, todos unidos
+     * por saltos de línea (ticket 168); si no, el cuerpo del entrante como siempre.
+     *
+     * @param SupportTicket  $ticket   Ticket evaluado.
+     * @param SupportMessage $entrante Mensaje que hace de consentimiento.
+     *
+     * @return string
+     */
+    private function texto_del_pedido(SupportTicket $ticket, SupportMessage $entrante): string
+    {
+        $rafaga = app(SupportTourService::class)->pedido_en_rafaga($ticket, $entrante);
+        if ($rafaga === null || count($rafaga) < 2) {
+            return (string) $entrante->body;
+        }
+
+        $cuerpos = [];
+        foreach ($rafaga as $mensaje) {
+            $cuerpos[] = (string) $mensaje->body;
+        }
+
+        return implode("\n", $cuerpos);
+    }
+
+    /**
      * @param string|null $camino_dado El camino que escribe quien pide preparar el recorrido («ABM → Precios → …»),
      *                                 para cuando la persona lo pidió sin que Soporte le hubiera escrito uno antes.
      */
@@ -62,7 +86,7 @@ class SupportTourPlannerService
         // recorrido hecho con palabras propias («mostrámelo con el robotito»), que no tiene guía anterior.
         $pregunta_en_guia = $recalculo
             && ($entrante->erp_auto_reply[SupportMessage::MARCA_PREGUNTA_ROBOTITO] ?? null) === true;
-        $pregunta = $recalculo ? ($entrante->erp_auto_reply['robotito_question'] ?? (string) $entrante->body) : null;
+        $pregunta = $recalculo ? ($entrante->erp_auto_reply['robotito_question'] ?? $this->texto_del_pedido($ticket, $entrante)) : null;
         $ajuste = $pregunta === null ? null : $this->ajuste_de_porcentaje($pregunta);
 
         $historial = $this->historial($ticket, $invitacion);

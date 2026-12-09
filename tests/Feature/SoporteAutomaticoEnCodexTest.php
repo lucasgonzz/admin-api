@@ -33,6 +33,9 @@ use Tests\TestCase;
 /** HTTP real, base del slot y envío sustituido: prueba reservas, duplicados y cierre seguro. */
 class SoporteAutomaticoEnCodexTest extends TestCase
 {
+    /** Rechazo estable de un `cerrar` sin confirmación explícita del cliente (ticket 168, ronda 3). */
+    private const MENSAJE_CIERRE_SIN_CONFIRMACION = 'confirmation_required: El cliente no confirmó que esté resuelto: no se cierra. Respondé con acción `responder` con tu mensaje (sin cerrar) y dejá el ticket abierto.';
+
     use DatabaseTransactions;
 
     private $headers = ['X-Claude-Task-Key' => 'soporte-codex-test', 'Accept' => 'application/json'];
@@ -1679,18 +1682,20 @@ class SoporteAutomaticoEnCodexTest extends TestCase
         $claim = $this->claim($ticket);
         $this->reply($ticket, $claim, ['action' => 'cerrar', 'confirmation_message_id' => $message->id])->assertStatus(422);
         $this->assertSame('open', $ticket->fresh()->status);
-        // El rechazo de fondo frena el mismo mensaje sin crear una operación ni cerrar.
+        // Ticket 168 (ronda 3): el rechazo por falta de confirmación ya NO pausa el caso ni suelta la reserva:
+        // Martín reintenta `responder` en el mismo turno. Sigue sin crear una operación ni cerrar.
         $case = SupportCodexCase::where('support_ticket_id', $ticket->id)->firstOrFail();
-        $this->assertSame('manual_review', $case->state);
+        $this->assertNotSame('manual_review', $case->state);
         $this->assertSame($message->id, (int) $case->expected_message_id);
-        $this->assertNull($case->lease_expires_at);
-        $this->assertTrue((bool) $ticket->fresh()->support_attention_enabled);
+        $this->assertNotNull($case->lease_expires_at);
         $this->assertCount(1, $this->deliveries->bodies);
         $this->assertSame(0, SupportCodexOperation::where('support_ticket_id', $ticket->id)->where('action', 'cerrar')->count());
+        // La reserva sigue vigente: el ticket no se ofrece a otro monitor mientras Martín lo atiende.
         $this->getJson($this->base . '/pending', $this->headers)->assertJsonCount(0, 'tickets');
+        // La reserva vigente permite soltarla (antes el rechazo ya la había soltado y esto daba 423).
         $this->postJson($this->base . '/tickets/' . $ticket->id . '/release', [
             'lease_token' => $claim['lease_token'],
-        ], $this->headers)->assertStatus(423);
+        ], $this->headers)->assertOk();
         $message = $this->inbound($ticket, 'Sí, ya quedó resuelto, muchas gracias.');
         $this->getJson($this->base . '/pending', $this->headers)->assertJsonCount(1, 'tickets');
         $claim = $this->claim($ticket);
@@ -1819,7 +1824,7 @@ class SoporteAutomaticoEnCodexTest extends TestCase
         $this->inbound($ticket, 'Ahora necesito que me ayudes con stock');
         $message = $this->inbound($ticket, 'Me di cuenta el error');
         $this->reply($ticket, $this->claim($ticket), ['action' => 'cerrar', 'confirmation_message_id' => $message->id])
-            ->assertStatus(422)->assertJsonPath('message', 'confirmation_required: El mensaje no confirma de forma suficiente que el caso quedó resuelto.');
+            ->assertStatus(422)->assertJsonPath('message', self::MENSAJE_CIERRE_SIN_CONFIRMACION);
         $this->assertSame('open', $ticket->fresh()->status);
         $this->assertCount(1, $this->deliveries->bodies);
     }
@@ -2611,5 +2616,91 @@ Ahí se carga el porcentaje de recargo, no el coeficiente: por ejemplo, un coefi
 
 Acá se ve cómo configurar las cuotas: https://recursos.comerciocity.com/?v=T11.25', 'Gracias Martin sos un fenómeno en cuánto aprendas un poco más lo despedís a Lucas y seguís vos']
         ];
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Ticket 168 (24/11/2026), rediseño de la ronda 3: un `cerrar` sin confirmación explícita NO se entrega ni se
+    // degrada. El servidor no envía nada, responde 422 con el código estable `confirmation_required` (el que el monitor ya conoce) y deja el caso
+    // y la reserva como estaban para que Martín reintente con `responder` en el mismo turno.
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /** Arma el caso: Martín ya orientó y el cliente escribió «Solo PDF siempre» (no confirma resolución). */
+    private function caso_168_con_cierre_sin_confirmacion(): array
+    {
+        $ticket = $this->ticket();
+        $this->reply($ticket, $this->claim($ticket), ['body' => 'Podés elegir el formato en Configuración de impresión.'])->assertOk();
+        $entrante = $this->inbound($ticket, 'Solo PDF siempre');
+        $claim = $this->claim($ticket);
+
+        return [$ticket, $entrante, $claim];
+    }
+
+    public function test_168_cerrar_sin_confirmacion_da_422_con_codigo_estable_y_no_envia_ni_cierra(): void
+    {
+        [$ticket, $entrante, $claim] = $this->caso_168_con_cierre_sin_confirmacion();
+        $mensajes_antes = SupportMessage::where('support_ticket_id', $ticket->id)->count();
+
+        $this->reply($ticket, $claim, [
+            'action' => 'cerrar', 'confirmation_message_id' => $entrante->id,
+            'body' => 'Perfecto, entonces queda solo PDF. Cualquier cosa me escribís.',
+        ])->assertStatus(422)->assertJsonPath('message', self::MENSAJE_CIERRE_SIN_CONFIRMACION);
+
+        // Nada salió, no se creó ningún mensaje ni operación nueva y el ticket sigue abierto.
+        $this->assertSame('open', $ticket->fresh()->status);
+        $this->assertCount(1, $this->deliveries->bodies);
+        $this->assertSame($mensajes_antes, SupportMessage::where('support_ticket_id', $ticket->id)->count());
+        $this->assertSame(1, SupportCodexOperation::where('support_ticket_id', $ticket->id)->count());
+        $this->assertSame(0, SupportCodexOperation::where('support_ticket_id', $ticket->id)->where('action', 'cerrar')->count());
+    }
+
+    public function test_168_despues_del_rechazo_responder_con_un_texto_util_funciona_en_el_mismo_turno(): void
+    {
+        [$ticket, $entrante, $claim] = $this->caso_168_con_cierre_sin_confirmacion();
+        $this->reply($ticket, $claim, [
+            'action' => 'cerrar', 'confirmation_message_id' => $entrante->id, 'body' => 'De nada! Queda solo PDF.',
+        ])->assertStatus(422)->assertJsonPath('message', self::MENSAJE_CIERRE_SIN_CONFIRMACION);
+
+        // Con la misma reserva y el mismo mensaje esperado, Martín reintenta como `responder`.
+        $texto = 'Perfecto, entonces queda solo PDF. Cualquier cosa me escribís.';
+        $this->reply($ticket, $claim, ['action' => 'responder', 'body' => $texto])->assertOk()
+            ->assertJsonPath('operation.status', 'sent')
+            ->assertJsonPath('operation.action', 'responder')
+            ->assertJsonPath('ticket.status', 'open');
+
+        $this->assertCount(2, $this->deliveries->bodies);
+        $this->assertSame($texto, end($this->deliveries->bodies));
+        $this->assertSame('open', $ticket->fresh()->status);
+        $this->assertNotSame('manual_review', SupportCodexCase::where('support_ticket_id', $ticket->id)->firstOrFail()->state);
+    }
+
+    public function test_168_si_martin_no_reintenta_el_ticket_vuelve_a_la_cola_al_vencer_la_reserva(): void
+    {
+        [$ticket, $entrante, $claim] = $this->caso_168_con_cierre_sin_confirmacion();
+        $this->reply($ticket, $claim, [
+            'action' => 'cerrar', 'confirmation_message_id' => $entrante->id, 'body' => 'De nada!',
+        ])->assertStatus(422);
+
+        // Mientras la reserva vive, nadie más lo toma; sin reintento, el ticket no queda perdido ni cerrado.
+        $this->getJson($this->base . '/pending', $this->headers)->assertJsonCount(0, 'tickets');
+        $this->assertSame('open', $ticket->fresh()->status);
+
+        // Vencida la reserva, el mensaje del cliente sin contestar vuelve a la cola del monitor.
+        Carbon::setTestNow(now()->addMinutes(SupportCodexService::LEASE_MINUTES + 1));
+        $this->getJson($this->base . '/pending', $this->headers)
+            ->assertJsonFragment(['id' => $ticket->id, 'reason' => 'inbound']);
+    }
+
+    public function test_168_cerrar_con_confirmacion_explicita_sigue_cerrando_como_siempre(): void
+    {
+        $ticket = $this->ticket();
+        $this->reply($ticket, $this->claim($ticket), ['body' => 'Podés elegir el formato en Configuración de impresión.'])->assertOk();
+        $confirmacion = $this->inbound($ticket, 'Sí, ya quedó resuelto, muchas gracias.');
+
+        $this->reply($ticket, $this->claim($ticket), [
+            'action' => 'cerrar', 'confirmation_message_id' => $confirmacion->id, 'body' => 'Queda cerrado el caso.',
+        ])->assertOk()->assertJsonPath('operation.status', 'sent')->assertJsonPath('ticket.status', 'closed');
+
+        $this->assertSame('closed', $ticket->fresh()->status);
+        $this->assertStringContainsString('De nada', end($this->deliveries->bodies));
     }
 }

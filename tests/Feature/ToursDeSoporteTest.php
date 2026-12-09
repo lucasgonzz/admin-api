@@ -1572,6 +1572,14 @@ class ToursDeSoporteTest extends TestCase
             'quiero que robotito me muestre dónde se cargan los precios'] as $mensaje) {
             $casos['pide: ' . $mensaje] = [$mensaje, true];
         }
+        // Ticket 168 (24/11/2026): el pedido en futuro o con «necesitar/querer» también es un pedido.
+        foreach (['Voy a necesitar un tour con robotito', 'Vamos a necesitar a Robotito', 'Voy a querer el recorrido con robotito'] as $mensaje) {
+            $casos['pide: ' . $mensaje] = [$mensaje, true];
+        }
+        // Ticket 168: las mismas formas con negación, aplazamiento o pregunta siguen sin ser un pedido.
+        foreach (['No voy a necesitar robotito', 'Voy a necesitar a robotito mañana', '¿Voy a necesitar a robotito?'] as $mensaje) {
+            $casos['no pide: ' . $mensaje] = [$mensaje, false];
+        }
         // Revisión del 12/11/2026: un verbo de pedido y la palabra «tour» no alcanzan. Ante la duda, no.
         foreach (['quisiera cancelar el tour', 'quiero un tour por el local', 'quiero que el tour me lo hagas otro día',
             'mandame el robotito mañana', 'quiero saber si el tour sirve', 'necesito un tour?',
@@ -2908,5 +2916,207 @@ class ToursDeSoporteTest extends TestCase
         $this->postJson(self::CLAUDE . $ticket->id . '/tour/prepare', ['expected_message_id' => $pedido->id], $headers)->assertOk();
         $this->assertSame(self::GUION_107['pasos'], $recibido['pasos']);
         \Illuminate\Support\Facades\Log::shouldNotHaveReceived('info', [\Mockery::any(), \Mockery::subset(['camino' => 'invitacion'])]);
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Ticket 168 (24/11/2026): el pedido de Robotito llegó en un mensaje y la persona siguió escribiendo en otro
+    // («Voy a necesitar un tour con robotito» + «Jajaja porque no pude hacerlo»). El consentimiento es el pedido, no
+    // sólo el último mensaje de la ráfaga.
+    // ---------------------------------------------------------------------------------------------------------------
+
+    private const PEDIDO_168 = 'Voy a necesitar un tour con robotito';
+    private const COMENTARIO_168 = 'Jajaja porque no pude hacerlo';
+
+    /**
+     * Arma el ticket de WhatsApp del 168: un cliente 4.3.47, su consulta, la explicación real de Martín ya entregada
+     * (sin invitación al tour), el pedido de Robotito `$segundos_del_pedido` segundos antes del entrante, los mensajes
+     * `$intermedios` ([remitente, texto]) y el entrante con el comentario. Devuelve [ticket, pedido, entrante].
+     *
+     * @param int         $segundos_del_pedido Cuántos segundos antes del entrante se escribió el pedido.
+     * @param array       $intermedios         Mensajes entre el pedido y el entrante, en orden: [['user'|'admin', texto], ...].
+     * @param string|null $remitente_del_pedido Número crudo del pedido si es distinto del dueño del ticket.
+     * @param string      $texto_entrante      Texto del último mensaje (el entrante).
+     */
+    private function escenario_168(int $segundos_del_pedido = 20, array $intermedios = [], ?string $remitente_del_pedido = null, string $texto_entrante = self::COMENTARIO_168): array
+    {
+        [$ticket] = $this->ticket_whatsapp($this->cliente(), '+5493419843001', null, false);
+        // Explicación real de Martín, entregada por WhatsApp y sin invitación al tour.
+        SupportMessage::create([
+            'support_ticket_id' => $ticket->id, 'sender_type' => 'admin', 'kind' => 'text',
+            'body' => 'En Vender, abrí Cierre y opciones y tildá el recargo que querés aplicar.',
+            'ai_generated_at' => now()->subMinutes(10), 'delivered_at' => now()->subMinutes(10),
+            'whatsapp_message_id' => 'wamid.explicacion-168-' . $ticket->id, 'created_at' => now()->subMinutes(10),
+        ]);
+        $pedido = $this->entrante_whatsapp($ticket, self::PEDIDO_168, ['created_at' => now()->subSeconds($segundos_del_pedido)]
+            + ($remitente_del_pedido === null ? [] : ['whatsapp_remitente_crudo' => $remitente_del_pedido]));
+        foreach ($intermedios as $indice => [$remitente, $texto]) {
+            $momento = now()->subSeconds(max(1, $segundos_del_pedido - 1 - $indice));
+            if ($remitente === 'admin') {
+                SupportMessage::create([
+                    'support_ticket_id' => $ticket->id, 'sender_type' => 'admin', 'kind' => 'text', 'body' => $texto,
+                    'ai_generated_at' => $momento, 'delivered_at' => $momento,
+                    'whatsapp_message_id' => 'wamid.intermedio-168-' . $ticket->id . '-' . $indice, 'created_at' => $momento,
+                ]);
+            } else {
+                $this->entrante_whatsapp($ticket, $texto, ['created_at' => $momento]);
+            }
+        }
+        $entrante = $this->entrante_whatsapp($ticket, $texto_entrante, ['created_at' => now()]);
+
+        return [$ticket, $pedido, $entrante];
+    }
+
+    /** Simula el puente de Empresa, el catálogo y el modelo; deja en `$recibido` lo último que llegó al puente. */
+    private function puente_168(?array &$recibido = null): void
+    {
+        config(['services.deepseek.api_key' => 'deepseek-prueba']);
+        Http::fake([
+            self::PUENTE . '/catalogo*' => Http::response(self::CATALOGO_DINAMICO),
+            'api.deepseek.com/*' => Http::response($this->respuesta_deepseek(self::GUION_DINAMICO)),
+            self::PUENTE => function ($request) use (&$recibido) {
+                $recibido = $request->data();
+                return Http::response(['ok' => true, 'uuid' => $request['uuid']]);
+            },
+        ]);
+    }
+
+    /** Cuántas veces el puente de Empresa recibió un tour (POST exacto al endpoint de tours). */
+    private function tours_enviados_al_puente(): int
+    {
+        return Http::recorded(function ($request) {
+            return $request->method() === 'POST' && $request->url() === self::PUENTE;
+        })->count();
+    }
+
+    public function test_168_el_pedido_seguido_de_un_comentario_sigue_siendo_el_consentimiento(): void
+    {
+        [$ticket, , $entrante] = $this->escenario_168();
+        $headers = $this->reserva($ticket, $entrante);
+        $recibido = null;
+        $this->puente_168($recibido);
+
+        // El claim informa que hay un pedido aceptado y el consentimiento es el entrante (el último mensaje).
+        $this->getJson(self::CLAUDE . $ticket->id, $headers)->assertOk()
+            ->assertJsonPath('ticket.accepted_tour_request', true);
+        $this->assertSame($entrante->id, app(SupportTourService::class)->solicitud_aceptada($ticket->fresh(), $entrante)->id);
+
+        // El tour se prepara y el puente recibe el uuid del entrante.
+        $this->postJson(self::CLAUDE . $ticket->id . '/tour/prepare', ['expected_message_id' => $entrante->id], $headers)
+            ->assertOk()->assertExactJson(['ok' => true, 'uuid' => $entrante->uuid]);
+        $this->assertSame($entrante->uuid, $recibido['uuid']);
+
+        // El modelo recibe la ráfaga completa como la pregunta, no sólo la risa.
+        Http::assertSent(function ($request) {
+            if (strpos($request->url(), 'https://api.deepseek.com/') !== 0) {
+                return false;
+            }
+            $contenido = json_decode($request['messages'][0]['content'], true);
+            return $contenido['pregunta_durante_recorrido'] === self::PEDIDO_168 . "\n" . self::COMENTARIO_168;
+        });
+    }
+
+    /** @dataProvider mensajes_168_que_anulan_el_pedido */
+    public function test_168_un_mensaje_posterior_que_se_retracta_o_duda_anula_el_pedido(string $texto_entrante): void
+    {
+        // Guarda: hoy ya da null y tiene que seguir dando null cuando la ráfaga cuente como consentimiento.
+        [$ticket, , $entrante] = $this->escenario_168(20, [], null, $texto_entrante);
+        $headers = $this->reserva($ticket, $entrante);
+        $this->puente_168();
+
+        $this->assertNull(app(SupportTourService::class)->solicitud_aceptada($ticket->fresh(), $entrante));
+        $this->postJson(self::CLAUDE . $ticket->id . '/tour/prepare', ['expected_message_id' => $entrante->id], $headers)
+            ->assertStatus(409)->assertJsonPath('code', 'tour_consent_required');
+        $this->assertSame(0, $this->tours_enviados_al_puente());
+    }
+
+    /**
+     * Ronda 3 (rediseño de Lucas): un mensaje posterior al pedido, dentro de la ráfaga, lo anula SALVO que sea
+     * claramente de «sigo necesitándolo» (lista blanca corta). Ante la duda no hay consentimiento y Martín invita.
+     */
+    public function mensajes_168_que_anulan_el_pedido(): array
+    {
+        $frases = [
+            'no, gracias', 'No gracias', 'al final pude', 'pude!', 'Pude hacerlo, gracias', 'ahí me salió', 'Listo!',
+            'Ahora sí funciona', 'Encontré cómo hacerlo', 'olvidá', 'dejá', 'nah, dejá', 'No, está bien',
+            'ignorá lo anterior', 'ah no, ya pude', 'ya lo resolví, gracias', 'ya me salió', 'nada, ya fue',
+            // Los de la ronda 2 siguen anulando.
+            'mejor no, ya lo resolví', 'ya no hace falta', '¿y robotito qué hace?', 'no importa', 'ya está', 'ya lo hice', 'Ya pude!',
+            // Lo que no es claramente «sigo necesitándolo»: emojis sueltos, mensajes largos o con pregunta.
+            '👍', '🙏', 'no entiendo cómo se hace', 'jaja ¿y eso cuánto sale?', 'bueno, lo veo mañana con calma y te aviso',
+        ];
+        $casos = [];
+        foreach ($frases as $frase) {
+            $casos[$frase] = [$frase];
+        }
+
+        return $casos;
+    }
+
+    /** @dataProvider mensajes_168_que_no_anulan_el_pedido */
+    public function test_168_un_comentario_que_no_retira_el_pedido_no_lo_anula(string $texto_entrante): void
+    {
+        [$ticket, , $entrante] = $this->escenario_168(20, [], null, $texto_entrante);
+
+        $this->assertNotNull(app(SupportTourService::class)->solicitud_aceptada($ticket->fresh(), $entrante));
+    }
+
+    public function mensajes_168_que_no_anulan_el_pedido(): array
+    {
+        return [
+            'risa y queja' => ['Jajaja porque no pude hacerlo'],
+            'no pude' => ['no pude'],
+            'no me sale' => ['no me sale'],
+            'ayudame porfa' => ['ayudame porfa'],
+            'no puedo' => ['No puedo.'],
+            'por favor' => ['por favor!!'],
+            'necesito' => ['necesito'],
+            'jeje' => ['jeje'],
+            'no encuentro, ayuda' => ['no encuentro, ayuda'],
+            'dale' => ['Dale'],
+            'sí' => ['Sí'],
+        ];
+    }
+
+    /** @dataProvider limites_168_de_la_rafaga */
+    public function test_168_la_rafaga_tiene_limite_de_tiempo_mensajes_y_remitente(int $segundos_del_pedido, array $intermedios, ?string $remitente, bool $acepta): void
+    {
+        [$ticket, , $entrante] = $this->escenario_168($segundos_del_pedido, $intermedios, $remitente);
+
+        $aceptada = app(SupportTourService::class)->solicitud_aceptada($ticket->fresh(), $entrante);
+        $this->assertSame($acepta, $aceptada !== null);
+    }
+
+    public function limites_168_de_la_rafaga(): array
+    {
+        return [
+            'a. el pedido está 6 minutos antes' => [360, [], null, false],
+            'a. el pedido está 4 min 59 s antes' => [299, [], null, true],
+            'b. entre el pedido y el entrante hay un mensaje real de Martín' => [20, [['admin', 'Probá abrir Ventas y contame qué ves.']], null, false],
+            'c. después del pedido hay 3 mensajes del cliente (el pedido es el 4.º)' => [20, [['user', 'Jajaja'], ['user', 'Mmm bueno']], null, false],
+            'd. el pedido es de otro remitente' => [20, [], '5493410009999', false],
+        ];
+    }
+
+    public function test_168_un_pedido_ya_usado_no_prepara_un_segundo_tour(): void
+    {
+        [$ticket, , $entrante] = $this->escenario_168();
+        $headers = $this->reserva($ticket, $entrante);
+        $this->puente_168();
+        $this->postJson(self::CLAUDE . $ticket->id . '/tour/prepare', ['expected_message_id' => $entrante->id], $headers)
+            ->assertOk()->assertExactJson(['ok' => true, 'uuid' => $entrante->uuid]);
+        $this->assertSame(1, $this->tours_enviados_al_puente());
+
+        // 30 segundos después la persona agradece: el mismo pedido no habilita otro tour.
+        Carbon::setTestNow(now()->addSeconds(30));
+        $gracias = $this->entrante_whatsapp($ticket, 'Gracias', ['created_at' => now()]);
+        $this->assertNull(app(SupportTourService::class)->solicitud_aceptada($ticket->fresh(), $gracias));
+
+        // El monitor renueva su reserva para el mensaje nuevo y el claim ya no trae un pedido aceptado.
+        $this->postJson(self::CLAUDE . $ticket->id . '/claim', [
+            'worker_id' => 'tour-tests', 'expected_message_id' => $gracias->id, 'lease_token' => $headers['X-Support-Lease-Token'],
+        ], $headers)->assertOk();
+        $this->getJson(self::CLAUDE . $ticket->id, $headers)->assertOk()
+            ->assertJsonPath('ticket.accepted_tour_request', false);
+        $this->assertSame(1, $this->tours_enviados_al_puente());
     }
 }

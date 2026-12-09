@@ -31,6 +31,18 @@ class SupportCodexService
     const LEASE_MINUTES = 15;
 
     /**
+     * Motivos de atención que NO son un entrante del cliente: si Martín los revisa y no tiene nada para hacer,
+     * `no_reply` deja el ticket quieto (misión martin-vacios-verificacion, ticket 165).
+     */
+    const QUIET_REASONS = ['mission_completed', 'upgrade_reconfirmation', 'mission_delivery_verification', 'mission_progress', 'fix_ready_for_upgrade', 'follow_up'];
+
+    /**
+     * Tope del silencio de un turno vacío sobre un motivo no entrante: pasadas estas horas el motivo vuelve a
+     * ofrecerse aunque la huella no haya cambiado, así que ningún ticket queda mudo para siempre.
+     */
+    const QUIET_HOURS = 12;
+
+    /**
      * En cuántos mensajes puede salir partida, como mucho, una respuesta de Martín (misión
      * `tono-humano-martin`, 13/11/2026: uno por párrafo, de 1 a 5). El separador es una línea con solo
      * `---`, el mismo del agente de leads. Lo que sobra se pega a la última parte.
@@ -1037,18 +1049,11 @@ class SupportCodexService
             if ($input['action'] === 'cerrar') {
                 $confirmation = $this->confirmation_message($ticket, $input);
                 if (! $this->confirms_explicit_closure($ticket, $case, $confirmation)) {
-                    if (! empty($input['thread_id'])) {
-                        $this->bind_thread($case, $input['thread_id']);
-                    }
-                    $case->state = 'manual_review';
-                    if (! $case->is_agent_requested_review()) {
-                        $case->review_reason = self::CONFIRMATION_REVIEW_REASON;
-                        $case->review_requested_message_id = null;
-                    }
-                    $case->lease_hash = null;
-                    $case->lease_expires_at = null;
-                    $case->save();
-                    $this->request_attention($ticket);
+                    // Ticket 168: el cierre sin confirmación explícita del cliente no se entrega ni se degrada. No se
+                    // toca el caso, la reserva ni la atención: el rechazo se resuelve fuera de la transacción con un
+                    // 422 con el código `confirmation_required` (el único que el monitor ya traduce a texto para Martín;
+                    // un código nuevo cae en el rechazo genérico y deja al cliente sin respuesta) y Martín reintenta `responder` en el mismo turno. Si no
+                    // reintenta, la reserva vence y el mensaje sin contestar vuelve a la cola del monitor.
                     return null;
                 }
                 $this->assert_mission_allows_action($case, $input['action'], isset($input['mission_id']) ? (int) $input['mission_id'] : null);
@@ -1106,8 +1111,8 @@ class SupportCodexService
             return $operation;
         });
         if ($operation === null) {
-            // El freno del entrante queda confirmado antes de devolver el rechazo del cierre.
-            $this->fail(422, 'confirmation_required', 'El mensaje no confirma de forma suficiente que el caso quedó resuelto.');
+            // Cierre sin confirmación explícita: nada se envió ni se modificó. El agente debe responder sin cerrar.
+            $this->fail(422, 'confirmation_required', 'El cliente no confirmó que esté resuelto: no se cierra. Respondé con acción `responder` con tu mensaje (sin cerrar) y dejá el ticket abierto.');
         }
         if (! $operation->wasRecentlyCreated || $operation->status === 'awaiting_approval') {
             return $this->operation_result($operation);
@@ -2078,11 +2083,22 @@ class SupportCodexService
             $ticket = SupportTicket::lockForUpdate()->findOrFail($id);
             $case = SupportCodexCase::where('support_ticket_id', $id)->lockForUpdate()->first();
             $expected = (int) $input['expected_message_id'];
+            // Quién trae la reserva vigente es un pedido NUEVO (otra ejecución), no la repetición de uno viejo:
+            // la primera vez la reserva se suelta, así que un reintento real nunca la tiene.
+            $holds_lease = $this->holds_current_lease($case, (string) $input['lease_token']);
             // Repetición del mismo pedido (el monitor reintenta tras un corte): ya no hay reserva que validar
             // porque la primera vez se soltó; se devuelve lo registrado sin cambiar nada.
-            if ($case !== null && $case->no_reply_message_id !== null && (int) $case->no_reply_message_id === $expected
+            if (! $holds_lease && $case !== null && $case->no_reply_message_id !== null && (int) $case->no_reply_message_id === $expected
                 && (int) $case->handled_message_id >= $expected) {
                 return ['registered' => true, 'replayed' => true, 'ticket' => $this->context($ticket, $case)];
+            }
+            // Repetición de un silencio ya registrado sobre este mismo mensaje y esta misma huella: no extiende el tope.
+            if (! $holds_lease && $case !== null && $case->quiet_until !== null && $case->quiet_until->isFuture()) {
+                $quiet_last = $this->last_real_message($id);
+                if ($quiet_last !== null && (int) $quiet_last->id === $expected
+                    && hash_equals((string) $case->quiet_key, $this->quiet_key_for($ticket, $case, $quiet_last))) {
+                    return ['registered' => true, 'replayed' => true, 'ticket' => $this->context($ticket, $case)];
+                }
             }
             $this->assert_managed($ticket);
             $this->assert_lease($case, (string) $input['lease_token']);
@@ -2093,15 +2109,27 @@ class SupportCodexService
             if ($last === null || (int) $last->id !== $expected || ! $ticket->mensaje_confiable_para_codex($last)) {
                 $this->fail(409, 'stale_message', 'Llegó un mensaje más nuevo; volvé a leer la conversación.');
             }
-            if ($this->pending_reason_for($ticket, $case, $last) !== 'inbound') {
+            // El monitor real anuncia siempre progreso y verificación; la coordinación de horarios está apagada.
+            $reason = $this->pending_reason_for($ticket, $case, $last, true, true, true);
+            $is_quiet_reason = $reason !== null && in_array($reason, self::QUIET_REASONS, true) && ! $this->has_unattended_inbound($case, $last);
+            if ($reason !== 'inbound' && ! $is_quiet_reason) {
                 $this->fail(409, 'not_pending', 'No hay un entrante del cliente sin atender para dar por respondido.');
             }
             if (! empty($input['thread_id'])) {
                 $this->bind_thread($case, $input['thread_id']);
             }
-            $case->handled_message_id = max((int) $case->handled_message_id, $expected);
-            $case->no_reply_message_id = $expected;
-            $case->no_reply_reason = mb_substr(trim((string) $input['reason']), 0, 300);
+            if ($reason === 'inbound') {
+                $case->handled_message_id = max((int) $case->handled_message_id, $expected);
+                $case->no_reply_message_id = $expected;
+                $case->no_reply_reason = mb_substr(trim((string) $input['reason']), 0, 300);
+            } else {
+                // Silencio: no toca lo atendido ni el estado (así `mission_completed` y los demás motivos se
+                // detectan igual que hoy); sólo recuerda la huella del estado actual y hasta cuándo callar.
+                $case->quiet_reason = $reason;
+                $case->quiet_note = mb_substr(trim((string) $input['reason']), 0, 300);
+                $case->quiet_key = $this->quiet_key_for($ticket, $case, $last);
+                $case->quiet_until = now()->addHours(self::QUIET_HOURS);
+            }
             $case->lease_hash = null;
             $case->lease_expires_at = null;
             $case->save();
@@ -2749,12 +2777,104 @@ class SupportCodexService
     }
 
     /**
-     * Por qué el monitor tiene que atender el ticket ahora, o null.
+     * Por qué el monitor tiene que atender el ticket ahora, o null. Respeta el silencio de un turno vacío sobre un
+     * motivo no entrante (`no_reply`): mientras la huella del estado no cambie y no pase el tope, devuelve null.
+     *
+     * @param SupportTicket    $ticket
+     * @param SupportCodexCase $case
+     * @param SupportMessage   $last                           Último mensaje real de la conversación.
+     * @param bool             $supports_upgrade_agreement     Flag viejo de acuerdos de actualización.
+     * @param bool             $supports_mission_progress      El monitor sabe atender `mission_progress`.
+     * @param bool             $supports_delivery_verification El monitor sabe atender `mission_delivery_verification`.
+     * @return string|null
+     */
+    private function pending_reason_for(SupportTicket $ticket, ?SupportCodexCase $case, SupportMessage $last, bool $supports_upgrade_agreement = false, bool $supports_mission_progress = false, bool $supports_delivery_verification = false): ?string
+    {
+        $reason = $this->raw_pending_reason_for($ticket, $case, $last, $supports_upgrade_agreement, $supports_mission_progress, $supports_delivery_verification);
+        if ($reason !== null && $reason !== 'inbound' && ! $this->has_unattended_inbound($case, $last) && $this->is_quiet($ticket, $case, $last)) {
+            return null;
+        }
+        return $reason;
+    }
+
+    /**
+     * El silencio vigente: hay `quiet_until` en el futuro y la huella del estado sigue siendo la que se guardó.
+     * Si `quiet_until` es null o pasó no calcula la huella (no suma consultas a `pending()`).
+     *
+     * @param SupportTicket    $ticket
+     * @param SupportCodexCase $case
+     * @param SupportMessage   $last
+     * @return bool
+     */
+    private function is_quiet(SupportTicket $ticket, ?SupportCodexCase $case, SupportMessage $last): bool
+    {
+        if ($case === null || $case->quiet_until === null || ! $case->quiet_until->isFuture() || $case->quiet_key === null) {
+            return false;
+        }
+        return hash_equals((string) $case->quiet_key, $this->quiet_key_for($ticket, $case, $last));
+    }
+
+    /**
+     * ¿El último mensaje real es un entrante del cliente que todavía no se atendió?
+     *
+     * @param SupportCodexCase|null $case
+     * @param SupportMessage        $last
+     * @return bool
+     */
+    private function has_unattended_inbound(?SupportCodexCase $case, SupportMessage $last): bool
+    {
+        return $last->sender_type === 'user' && ($case === null || (int) $last->id > (int) $case->handled_message_id);
+    }
+
+    /**
+     * ¿El token es la reserva vigente de este caso? Mismo criterio que `assert_lease`, pero sin lanzar error.
+     *
+     * @param SupportCodexCase|null $case
+     * @param string                $token Token de reserva que mandó el monitor.
+     * @return bool
+     */
+    private function holds_current_lease(?SupportCodexCase $case, string $token): bool
+    {
+        return $case !== null && $case->lease_hash !== null && $case->lease_expires_at !== null
+            && $case->lease_expires_at->isFuture() && hash_equals($case->lease_hash, hash('sha256', $token));
+    }
+
+    /**
+     * Huella de «algo nuevo»: cambia si llega un mensaje (del cliente o nuestro), cambia el estado del caso, se
+     * verifica o reinstala una misión, aparece otra misión o hay un avance nuevo. No incluye el motivo, así un
+     * monitor con otros flags ve el mismo silencio.
+     *
+     * @param SupportTicket    $ticket
+     * @param SupportCodexCase $case
+     * @param SupportMessage   $last Último mensaje real.
+     * @return string Hash sha256 en hexadecimal (64 caracteres).
+     */
+    private function quiet_key_for(SupportTicket $ticket, SupportCodexCase $case, SupportMessage $last): string
+    {
+        // Una entrada por misión del ticket, en orden de creación.
+        $missions = [];
+        foreach (SupportCodexMission::where('support_ticket_id', $ticket->id)->orderBy('id')->get() as $mission) {
+            $missions[] = [
+                (int) $mission->id, $mission->mission_hash,
+                $mission->mission_started_at === null ? null : $mission->mission_started_at->toIso8601String(),
+                $mission->installed_at === null ? null : $mission->installed_at->toIso8601String(),
+                $mission->delivery_verified_at === null ? null : $mission->delivery_verified_at->toIso8601String(),
+            ];
+        }
+        return hash('sha256', json_encode([
+            (int) $last->id, $last->sender_type, $case->state, hash('sha256', (string) $case->mission),
+            $case->last_reply_id, $case->delivery_notice_mission_id, $missions,
+            (int) SupportCodexMissionProgress::where('support_ticket_id', $ticket->id)->max('id'),
+        ]));
+    }
+
+    /**
+     * Por qué el monitor tiene que atender el ticket ahora, o null, SIN mirar el silencio (lo aplica `pending_reason_for`).
      *
      * @param bool $supports_delivery_verification Con true (o con el flag viejo de acuerdos) puede devolver
      *                                             `mission_delivery_verification` (contrato C2, 25/11/2026).
      */
-    private function pending_reason_for(SupportTicket $ticket, ?SupportCodexCase $case, SupportMessage $last, bool $supports_upgrade_agreement = false, bool $supports_mission_progress = false, bool $supports_delivery_verification = false): ?string
+    private function raw_pending_reason_for(SupportTicket $ticket, ?SupportCodexCase $case, SupportMessage $last, bool $supports_upgrade_agreement = false, bool $supports_mission_progress = false, bool $supports_delivery_verification = false): ?string
     {
         if ($this->callado_para_codex($ticket, $case)) {
             return null;

@@ -1795,6 +1795,10 @@ Route::prefix('admin')->group(function () {
            agentes del mostrador, bandeja «Para Lucas», oficinas y eventos—, con cache de 20 s. */
         Route::get('local/escena', [\App\Http\Controllers\Api\LocalEscenaController::class, 'escena_json']);
         Route::post('local/misiones/{id}/iniciar', [\App\Http\Controllers\Api\LocalMisionesController::class, 'iniciar'])->whereNumber('id');
+        /* Detalle (pedido del cliente + prompt) y edición del prompt de una misión pendiente (misión local-detalle-mision).
+           `{mission_id}` es el id de support_codex_missions, no el del ticket. */
+        Route::get('local/misiones/{mission_id}/detalle', [\App\Http\Controllers\Api\LocalMisionesController::class, 'detalle'])->whereNumber('mission_id');
+        Route::put('local/misiones/{mission_id}/prompt', [\App\Http\Controllers\Api\LocalMisionesController::class, 'editar'])->whereNumber('mission_id');
         /* Respuesta de Lucas a una decisión ORDINARIA de una misión (misión dotin-misiones-admin, 26/11/2026). Las preguntas
            sensibles nunca se registran por acá (403 `requiere_ok_personal`). */
         Route::post('local/missions/{slug}/questions/{uid}/answer', [\App\Http\Controllers\Api\AdminMissionsController::class, 'responder'])->where('slug', '[a-z0-9][a-z0-9._-]{0,76}');
