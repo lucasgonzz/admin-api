@@ -562,6 +562,42 @@ class DeployEnElLugarPorClaudeTest extends TestCase
     }
 
     /**
+     * Misión un-solo-frente-alta (PLAN.md §6 CA4), guardia de no-regresión: un cliente con UNA sola
+     * ClientApi (el estado normal de las pruebas nuevas) es soportado por upgrades. Preview y creación
+     * en seco van en el lugar sobre esa única API, que es a la vez la activa y el frente principal.
+     */
+    public function test_con_una_sola_client_api_el_preview_y_la_creacion_van_en_el_lugar(): void
+    {
+        $e = $this->escenario('principal');
+
+        /* Se quita el segundo frente: queda una sola ClientApi y es la activa. */
+        $e['segundo']->delete();
+        $unica = $e['principal'];
+        $this->assertSame(1, ClientApi::where('client_id', $e['client']->id)->count());
+
+        $preview = $this->postJson('/api/claude/upgrades/preview', [
+            'client_id'     => $e['client']->id,
+            'to_version_id' => $e['to']->id,
+        ], $this->headers())->assertStatus(200)->json();
+
+        $this->assertSame('en_el_lugar', $preview['modo']);
+        $this->assertSame((int) $unica->id, $preview['frente_principal_client_api_id']);
+        $this->assertSame((int) $unica->id, $preview['active_client_api_id']);
+        $this->assertSame((int) $unica->id, $preview['target_client_api_id']);
+
+        $seco = $this->postJson('/api/claude/upgrades', [
+            'client_id'             => $e['client']->id,
+            'to_version_id'         => $e['to']->id,
+            'confirmed_version_ids' => [$e['to']->id],
+        ], $this->headers())->assertStatus(200)->json();
+
+        $this->assertSame('en_el_lugar', $seco['modo']);
+        $this->assertSame((int) $unica->id, $seco['crearia']['target_client_api']['id']);
+        $this->assertTrue($seco['crearia']['target_client_api']['es_el_frente_principal']);
+        $this->assertTrue($seco['crearia']['target_client_api']['es_la_activa']);
+    }
+
+    /**
      * La creación en seco y la real: el destino por defecto es el principal y las dos respuestas
      * dicen el modo (la real, en `upgrade.modo`, porque es el payload del GET).
      */

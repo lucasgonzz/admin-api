@@ -43,7 +43,7 @@ use Illuminate\Support\Str;
  *     `landing`, los tokens de ingreso y de eventos (los mismos de la demo), `trial_days`.
  *  3. La instancia: una `libre` del pool, bajo lock, pasa a `asignando` con el slug como alias.
  *  4. El `Client`: `estado = prueba`, `trial_days`, `trial_ends_at`, el `user_id` del bloque que la
- *     instancia reservó, dos `ClientApi` (slug y slug2, VPS, solo la primera aprovisionada) y la
+ *     instancia reservó, un solo `ClientApi` (el frente de la prueba, VPS, aprovisionado) y la
  *     tienda en `client_ecommerces` (`hosting_type = vps`). `lead.promoted_client_id` apunta al cliente.
  *  5. La contraseña del dueño queda cifrada en la instancia hasta que corra el demo setup.
  *  6. Meta: `Lead` + `StartTrial` por el canal web, con el contexto del navegador (los `event_id` vuelven en
@@ -357,18 +357,6 @@ class AltaDePruebaService
             'hosting_type'           => 'vps',
             'vps_path'               => $instancia->erp_vps_path,
             'hosting_provisioned_at' => now(),
-        ]);
-
-        /* ClientApi 2: la paralela, como en toda promoción. No existe en el VPS (nadie la aprovisiona): es el
-           lugar que el admin espera para un segundo frente. `vps_path` con el sufijo 2 para que la regla del
-           frente principal (prefijo estricto) elija a la primera. */
-        ClientApi::create([
-            'client_id'    => $client->id,
-            'url'          => 'https://api-' . $slug . '2.' . PruebaNombres::dominio(),
-            'path'         => $slug . '2/api',
-            'spa_url'      => 'https://' . $slug . '2.' . PruebaNombres::dominio(),
-            'hosting_type' => 'vps',
-            'vps_path'     => $instancia->erp_vps_path . '2',
         ]);
 
         $client->update(['active_client_api_id' => $principal->id]);
