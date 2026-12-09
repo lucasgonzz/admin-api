@@ -63,10 +63,12 @@ class SerperPrecio
     {
         $guardado = AdminSetting::memo_value(self::SETTING_KEY);
 
-        if ($guardado !== null && is_numeric($guardado) && (float) $guardado >= 0) {
+        if (self::es_precio_valido($guardado)) {
             return (float) $guardado;
         }
 
+        // Guardado inválido (no numérico, negativo o mayor al máximo que acepta empresa): un valor
+        // fuera de rango llegaría al PUT del plan y empresa lo rechazaría con 422, perdiendo el plan.
         return self::por_defecto();
     }
 
@@ -77,9 +79,21 @@ class SerperPrecio
      */
     public static function es_por_defecto()
     {
-        $guardado = AdminSetting::memo_value(self::SETTING_KEY);
+        return ! self::es_precio_valido(AdminSetting::memo_value(self::SETTING_KEY));
+    }
 
-        return ! ($guardado !== null && is_numeric($guardado) && (float) $guardado >= 0);
+    /**
+     * Si un valor guardado es un precio usable: numérico y entre 0 y PRECIO_MAXIMO (el mismo rango
+     * que valida el PUT settings/serper-precio y el receptor de empresa).
+     *
+     * @param mixed $valor Valor leído de admin_settings (string o null).
+     *
+     * @return bool
+     */
+    public static function es_precio_valido($valor)
+    {
+        return $valor !== null && is_numeric($valor)
+            && (float) $valor >= 0 && (float) $valor <= self::PRECIO_MAXIMO;
     }
 
     /**
