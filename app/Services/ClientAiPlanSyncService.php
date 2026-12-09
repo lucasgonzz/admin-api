@@ -265,9 +265,13 @@ class ClientAiPlanSyncService
      * tenerla cargada no cambia nada del lado de empresa hasta que llegue un tope > 0. Sin paquete, las
      * dos van en null, igual que las otras cuatro: es el mismo destope explícito.
      *
+     * La séptima y la octava, `serper_usd_por_consulta` y `serper_api_key_comerciocity` (misión
+     * serper-cobro-por-negocio, 9/12/2026), también son opcionales con el mismo patrón y viajan en las
+     * dos ramas, con y sin paquete (ver `claves_de_serper()`).
+     *
      * @param Client $client Cliente dueño.
      *
-     * @return array{nombre: string|null, tope_tokens_mensual: int|null, tope_interacciones_diarias: int|null, tope_busquedas_web_diarias: int|null, tope_gasto_usd_mensual: float|null, precios_ia: array<string, array<string, float>>|null}
+     * @return array{nombre: string|null, tope_tokens_mensual: int|null, tope_interacciones_diarias: int|null, tope_busquedas_web_diarias: int|null, tope_gasto_usd_mensual: float|null, precios_ia: array<string, array<string, float>>|null, serper_usd_por_consulta: float, serper_api_key_comerciocity: string|null}
      */
     protected function cuerpo_del_plan(Client $client)
     {
@@ -283,7 +287,7 @@ class ClientAiPlanSyncService
                 'tope_busquedas_web_diarias' => null,
                 'tope_gasto_usd_mensual'     => null,
                 'precios_ia'                 => null,
-            ];
+            ] + $this->claves_de_serper();
         }
 
         return [
@@ -295,6 +299,31 @@ class ClientAiPlanSyncService
                 ? null
                 : (float) $plan->tope_gasto_usd_mensual,
             'precios_ia'                 => $this->tabla_de_precios(),
+        ] + $this->claves_de_serper();
+    }
+
+    /**
+     * Séptima y octava clave del PUT (misión serper-cobro-por-negocio, 9/12/2026), OPCIONALES para el
+     * receptor, y las dos viajan SIEMPRE, con paquete y sin paquete:
+     *
+     *  - `serper_usd_por_consulta` (float): lo que vale cada consulta de Serper; empresa lo multiplica
+     *    por las consultas cobradas del mes y lo suma al gasto contra el tope del paquete.
+     *  - `serper_api_key_comerciocity` (string|null): la clave de Serper de ComercioCity cargada en
+     *    Configuración → Implementación, para que el negocio la use como respaldo si no tiene una
+     *    propia. Null si está vacía (el receptor la borra).
+     *
+     * Mismo patrón de compatibilidad que las demás: un empresa viejo las ignora (valida sólo las
+     * suyas) y un admin viejo no las manda. 🔴 Nunca se loguea este cuerpo: lleva la clave.
+     *
+     * @return array{serper_usd_por_consulta: float, serper_api_key_comerciocity: string|null}
+     */
+    protected function claves_de_serper()
+    {
+        $clave = ImplementationSettings::get_serper_api_key_default();
+
+        return [
+            'serper_usd_por_consulta'     => (float) SerperPrecio::usd_por_consulta(),
+            'serper_api_key_comerciocity' => $clave === '' ? null : $clave,
         ];
     }
 
