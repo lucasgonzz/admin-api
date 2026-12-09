@@ -120,6 +120,22 @@ Route::get('landing/precios', [\App\Http\Controllers\LandingPreciosController::c
     ->withoutMiddleware('throttle:api')
     ->middleware('throttle:landing-precios');
 
+/*
+| Diagnóstico de comerciocity.com/diagnostico (misión formulario-calificacion-leads, 9/12/2026): el cuestionario al que llevan los anuncios de Meta.
+| `diagnostico` recibe las respuestas y el servidor clasifica; `{uuid}/turnos` y `{uuid}/reserva` son para el que CALIFICA (videollamada con
+| Lucas). Públicas, cada una con su cubeta por IP (`RouteServiceProvider`) y sin la de todo /api, como las demás `landing/*`. Contrato en
+| `LandingCuestionarioController`.
+*/
+Route::post('landing/diagnostico', [\App\Http\Controllers\LandingCuestionarioController::class, 'enviar'])
+    ->withoutMiddleware('throttle:api')
+    ->middleware('throttle:landing-diagnostico');
+Route::get('landing/diagnostico/{uuid}/turnos', [\App\Http\Controllers\LandingCuestionarioController::class, 'turnos'])
+    ->withoutMiddleware('throttle:api')
+    ->middleware('throttle:landing-diagnostico-turnos');
+Route::post('landing/diagnostico/{uuid}/reserva', [\App\Http\Controllers\LandingCuestionarioController::class, 'reservar'])
+    ->withoutMiddleware('throttle:api')
+    ->middleware('throttle:landing-diagnostico-reservas');
+
 Route::post('webhook/whatsapp', [WhatsappWebhookController::class, 'receive'])
     ->withoutMiddleware('throttle:api')
     ->middleware('throttle:whatsapp-webhook');
@@ -1518,6 +1534,8 @@ Route::prefix('admin')->group(function () {
 
         Route::get('lead/atribucion/metricas', [\App\Http\Controllers\LeadAtribucionController::class, 'metricas']);
         Route::get('lead/{id}/atribucion', [\App\Http\Controllers\LeadAtribucionController::class, 'detalle'])->where('id', '[0-9]+');
+        // Respuestas del diagnóstico web del lead (misión formulario-calificacion-leads): resultado, las seis preguntas en texto, contacto y reunión.
+        Route::get('lead/{id}/cuestionarios', [\App\Http\Controllers\LeadCuestionarioController::class, 'index'])->where('id', '[0-9]+');
         Route::get('lead', [LeadController::class, 'index_json']);
         Route::get('lead/unread-badges', [LeadController::class, 'unread_badges_json']);
         // Ruta de recovery batch: debe ir antes de las rutas con {id} para evitar colisión.
