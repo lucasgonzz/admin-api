@@ -4,9 +4,13 @@ namespace App\Services;
 
 use App\Helpers\AppTime;
 use App\Models\Client;
+use App\Models\ComerciocityAfipConfig;
 use App\Models\LicenciaCuota;
+use App\Models\LicenciaCuotaInvoice;
 use App\Models\Venta;
+use App\Services\Afip\AfipFacturacionService;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -27,6 +31,13 @@ use Illuminate\Validation\ValidationException;
  */
 class LicenciaCuotaService
 {
+    /**
+     * Memo del ambiente fiscal activo (ver `afip_produccion()`).
+     *
+     * @var bool|null
+     */
+    protected $afip_produccion;
+
     /**
      * Crea una cuota nueva para el cliente.
      *
@@ -152,6 +163,13 @@ class LicenciaCuotaService
 
         // Guardar la cuota y recalcular su venta, en una sola transacción (mismo motivo que crear()).
         DB::transaction(function () use ($cuota, $cambio_el_monto) {
+            /* Monto y moneda son lo facturado: con una factura vigente no se tocan (misión
+               arca-cuotas-ventas). El chequeo va dentro de la transacción, con la fila de la cuota
+               bloqueada, para no cruzarse con una emisión que esté guardando su intento. */
+            if ($cambio_el_monto || $cuota->isDirty('moneda')) {
+                $this->frenar_si_tiene_factura([$cuota->id], 'cambiar el monto ni la moneda de esta cuota');
+            }
+
             $cuota->save();
 
             // Si la cuota es de una venta y cambió su monto, el total de la venta y su comisión lo siguen.
@@ -206,6 +224,9 @@ class LicenciaCuotaService
     {
         // Borrar la cuota y recalcular su venta, en una sola transacción (mismo motivo que crear()).
         DB::transaction(function () use ($cuota) {
+            // Una cuota con factura vigente se conserva (misión arca-cuotas-ventas).
+            $this->frenar_si_tiene_factura([$cuota->id], 'borrar esta cuota');
+
             $cuota->delete();
 
             // Si era de una venta, la venta baja su total (y su comisión) en lo que valía la cuota.
@@ -222,9 +243,14 @@ class LicenciaCuotaService
      */
     public function cuotas(Client $client): array
     {
-        return LicenciaCuota::where('client_id', $client->id)
+        $cuotas = LicenciaCuota::where('client_id', $client->id)
             ->orderBy('numero')->orderBy('id')
-            ->get()
+            ->get();
+
+        // Las facturas de todas las cuotas en una sola consulta (no una por cuota).
+        $this->precargar_facturas($cuotas);
+
+        return $cuotas
             ->map(function (LicenciaCuota $cuota) {
                 return $this->cuota_para_json($cuota);
             })
@@ -234,12 +260,23 @@ class LicenciaCuotaService
     /**
      * Una cuota tal como viaja al front. Los decimales van como float (el cast los deja string).
      *
+     * Claves agregadas por la misión arca-cuotas-ventas (9/12/2026), aditivas (quien no las conoce
+     * las ignora):
+     *  - `facturable`: la cuota admite Factura C (es de una venta y tiene importe positivo). No
+     *    dice si ya tiene factura: eso lo dice `factura`.
+     *  - `factura`: la factura vigente del ambiente activo (`factura_para_json()`) o null.
+     *
      * @param LicenciaCuota $cuota
      *
      * @return array<string, mixed>
      */
     public function cuota_para_json(LicenciaCuota $cuota): array
     {
+        /** Factura vigente en el ambiente activo (null sin tabla o sin factura). */
+        $factura = LicenciaCuotaInvoice::tabla_disponible()
+            ? $cuota->factura_vigente($this->afip_produccion())
+            : null;
+
         return [
             'id'              => $cuota->id,
             'client_id'       => $cuota->client_id,
@@ -256,7 +293,124 @@ class LicenciaCuotaService
             'fecha_pago'      => $cuota->fecha_pago ? Carbon::parse($cuota->fecha_pago)->toDateString() : null,
             'observacion'     => $cuota->observacion,
             'importado'       => (bool) $cuota->importado,
+            'facturable'      => LicenciaCuotaInvoice::tabla_disponible() && $cuota->venta_id !== null && $cuota->importe_facturable() > 0,
+            'factura'         => $factura !== null ? $this->factura_para_json($factura) : null,
         ];
+    }
+
+    /**
+     * Una factura de cuota tal como viaja al front: sin el SOAP crudo. `estado` es
+     * autorizada | enviando | incierta | reenviable | rechazada (las dos últimas sólo aparecen en
+     * la respuesta de emitir/verificar; en la cuota sólo viajan las vigentes).
+     *
+     * @param LicenciaCuotaInvoice $factura
+     *
+     * @return array<string, mixed>
+     */
+    public function factura_para_json(LicenciaCuotaInvoice $factura): array
+    {
+        return [
+            'id'                => $factura->id,
+            'licencia_cuota_id' => (int) $factura->licencia_cuota_id,
+            'estado'            => (string) $factura->estado,
+            'cbte_tipo'         => (int) $factura->cbte_tipo,
+            'cbte_letra'        => (string) $factura->cbte_letra,
+            'cbte_numero'       => $factura->cbte_numero !== null ? (int) $factura->cbte_numero : null,
+            'punto_venta'       => $factura->punto_venta !== null ? (int) $factura->punto_venta : null,
+            'importe_total'     => (float) $factura->importe_total,
+            'descripcion'       => $factura->descripcion,
+            'cotizacion'        => $factura->cotizacion !== null ? (float) $factura->cotizacion : null,
+            'moneda_cuota'      => (string) $factura->moneda_cuota,
+            'monto_cuota'       => (float) $factura->monto_cuota,
+            'cae'               => $factura->cae,
+            'cae_vencimiento'   => $factura->cae_expired_at ? Carbon::parse($factura->cae_expired_at)->toDateString() : null,
+            'fecha_comprobante' => $factura->fecha_comprobante ? Carbon::parse($factura->fecha_comprobante)->toDateString() : null,
+            'afip_produccion'   => (bool) $factura->afip_produccion,
+            'consumidor_final'  => (int) $factura->doc_tipo === AfipFacturacionService::DOC_TIPO_CONSUMIDOR_FINAL,
+            'error_message'     => $factura->estado === LicenciaCuotaInvoice::ESTADO_AUTORIZADA ? null : $factura->error_message,
+        ];
+    }
+
+    /**
+     * Carga en una sola consulta las facturas de un conjunto de cuotas (las que no las tengan ya
+     * cargadas). Sin la tabla migrada no hace nada.
+     *
+     * @param \Illuminate\Support\Collection $cuotas
+     *
+     * @return void
+     */
+    public function precargar_facturas($cuotas): void
+    {
+        if (! LicenciaCuotaInvoice::tabla_disponible()) {
+            return;
+        }
+
+        $sin_cargar = $cuotas->filter(function (LicenciaCuota $cuota) {
+            return ! $cuota->relationLoaded('facturas');
+        })->values()->all();
+
+        if (count($sin_cargar) > 0) {
+            EloquentCollection::make($sin_cargar)->load('facturas');
+        }
+    }
+
+    /**
+     * Freno de integridad (misión arca-cuotas-ventas): si alguna de las cuotas tiene una factura
+     * vigente (autorizada o sin confirmar) en el ambiente activo, corta con 422. Se llama DENTRO
+     * de la transacción del cambio: bloquea las filas de las cuotas (`FOR UPDATE`), igual que la
+     * emisión cuando guarda su intento, así ninguna de las dos se cruza con la otra.
+     *
+     * Lo usan editar, eliminar y los caminos de la venta, y por lo tanto el admin y la API de
+     * Claude por igual. Pagos, señas, estado, vencimiento y notas no pasan por acá.
+     *
+     * @param array<int, int> $cuota_ids
+     * @param string          $accion    Qué se quería hacer, para el mensaje ("borrar esta cuota").
+     *
+     * @return void
+     *
+     * @throws ValidationException
+     */
+    public function frenar_si_tiene_factura(array $cuota_ids, string $accion): void
+    {
+        if (count($cuota_ids) === 0 || ! LicenciaCuotaInvoice::tabla_disponible()) {
+            return;
+        }
+
+        LicenciaCuota::whereIn('id', $cuota_ids)->lockForUpdate()->get(['id']);
+
+        $factura = LicenciaCuotaInvoice::whereIn('licencia_cuota_id', $cuota_ids)
+            ->where('afip_produccion', $this->afip_produccion())
+            ->whereIn('estado', LicenciaCuotaInvoice::ESTADOS_VIGENTES)
+            ->orderByDesc('id')
+            ->first();
+
+        if ($factura === null) {
+            return;
+        }
+
+        $como = $factura->estado === LicenciaCuotaInvoice::ESTADO_AUTORIZADA
+            ? 'emitida por $' . number_format((float) $factura->importe_total, 2, ',', '.')
+            : 'sin confirmar con ARCA';
+
+        throw ValidationException::withMessages([
+            'cuota' => 'La cuota tiene la ' . $factura->nombre_del_comprobante() . ' ' . $como
+                . ': no se puede ' . $accion . '. Para corregirla hacé una nota de crédito en ARCA.',
+        ]);
+    }
+
+    /**
+     * Ambiente fiscal activo (producción u homologación), leído una vez por instancia: la lista
+     * de cuotas lo necesita por cada cuota.
+     *
+     * @return bool
+     */
+    protected function afip_produccion(): bool
+    {
+        if ($this->afip_produccion === null) {
+            $this->afip_produccion = (bool) ComerciocityAfipConfig::current()->afip_produccion;
+        }
+
+        return $this->afip_produccion;
     }
 
     /**

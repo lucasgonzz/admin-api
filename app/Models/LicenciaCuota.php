@@ -111,6 +111,44 @@ class LicenciaCuota extends Model
     }
 
     /**
+     * Los intentos de Factura C de la cuota (misión arca-cuotas-ventas, 9/12/2026), de todos los
+     * estados y ambientes. Para "la factura de la cuota" usar `factura_vigente()`.
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\HasMany
+     */
+    public function facturas()
+    {
+        return $this->hasMany(LicenciaCuotaInvoice::class, 'licencia_cuota_id');
+    }
+
+    /**
+     * La factura que cuenta para la cuota en un ambiente: la última autorizada o sin confirmar
+     * (enviando, incierta, reenviable). Las rechazadas y las de otro ambiente no cuentan: un CAE de
+     * homologación no tiene validez fiscal en producción.
+     *
+     * Usa la relación ya cargada si está (la lista de cuotas la precarga para no hacer una consulta
+     * por cuota). Sin la tabla todavía migrada devuelve null.
+     *
+     * @param bool $afip_produccion Ambiente activo.
+     *
+     * @return LicenciaCuotaInvoice|null
+     */
+    public function factura_vigente(bool $afip_produccion): ?LicenciaCuotaInvoice
+    {
+        if (! $this->relationLoaded('facturas') && ! LicenciaCuotaInvoice::tabla_disponible()) {
+            return null;
+        }
+
+        return $this->facturas
+            ->filter(function (LicenciaCuotaInvoice $factura) use ($afip_produccion) {
+                return (bool) $factura->afip_produccion === $afip_produccion
+                    && in_array($factura->estado, LicenciaCuotaInvoice::ESTADOS_VIGENTES, true);
+            })
+            ->sortByDesc('id')
+            ->first();
+    }
+
+    /**
      * Cuánto se considera cobrado de esta cuota.
      *
      * Una cuota `pagada` sin `monto_pagado` (las importadas, o las que Lucas cerró sin cargar el
@@ -126,6 +164,24 @@ class LicenciaCuota extends Model
         }
 
         return (float) ($this->monto_pagado ?? 0);
+    }
+
+    /**
+     * Base de la Factura C de la cuota, en la moneda de la cuota (misión arca-cuotas-ventas,
+     * 9/12/2026). La cuota es la unidad de facturación:
+     *  - pendiente o parcial → el total de la cuota (no lo cobrado);
+     *  - pagada → lo que efectivamente se cobró, si consta un importe positivo; si no (importadas
+     *    de la planilla, cerradas a mano sin monto) → el nominal.
+     *
+     * @return float
+     */
+    public function importe_facturable(): float
+    {
+        if ($this->estado === self::ESTADO_PAGADA && $this->monto_pagado !== null && (float) $this->monto_pagado > 0) {
+            return round((float) $this->monto_pagado, 2);
+        }
+
+        return round((float) $this->monto, 2);
     }
 
     /**
