@@ -11,8 +11,8 @@ use Carbon\Carbon;
  * PDF de la Factura C de una cuota de venta (misión arca-cuotas-ventas, 9/12/2026).
  *
  * Extiende el de la mensualidad: cabecera, receptor (con CUIT o Consumidor Final), totales, CAE,
- * QR y pie fiscal se heredan tal cual. Cambia sólo el ítem (la descripción editable, envuelta en
- * hasta 3 renglones) y suma, si la cuota era en dólares, la referencia de la cotización manual.
+ * QR y pie fiscal se heredan tal cual. Cambia sólo el ítem (la descripción editable, entera y envuelta
+ * en los renglones que necesite) y suma, si la cuota era en dólares, la referencia de la cotización manual.
  *
  * La base recibe un `MensualidadInvoice` y lee la fecha de `created_at`. Para no tocarla (está
  * reservada a otra misión) se le pasa un `MensualidadInvoice` EN MEMORIA —nunca se guarda— con
@@ -22,8 +22,18 @@ use Carbon\Carbon;
  */
 class CuotaFacturaPdf extends MensualidadFacturaPdf
 {
-    /** Renglones máximos de la descripción del ítem. */
-    const MAX_LINEAS_DESCRIPCION = 3;
+    /**
+     * Caracteres tipográficos frecuentes fuera de Latin-1 y su equivalente imprimible: `Cell()`
+     * hace `utf8_decode` y sin esto saldrían como «?». Los del español (tildes, ñ, ¿, ¡, ü) son
+     * Latin-1 y pasan tal cual.
+     */
+    const REEMPLAZOS_LATIN1 = [
+        "\u{2010}" => '-', "\u{2011}" => '-', "\u{2012}" => '-', "\u{2013}" => '-', "\u{2014}" => '-', "\u{2015}" => '-', "\u{2212}" => '-',
+        "\u{2018}" => "'", "\u{2019}" => "'", "\u{201A}" => "'", "\u{2032}" => "'",
+        "\u{201C}" => '"', "\u{201D}" => '"', "\u{201E}" => '"', "\u{2033}" => '"',
+        "\u{2026}" => '...', "\u{2022}" => '-', "\u{2007}" => ' ', "\u{2009}" => ' ', "\u{202F}" => ' ',
+        "\u{200B}" => '', "\u{FEFF}" => '',
+    ];
 
     /**
      * La factura de cuota original (la base guarda el adaptador en `$invoice`).
@@ -83,8 +93,8 @@ class CuotaFacturaPdf extends MensualidadFacturaPdf
     }
 
     /**
-     * Tabla del ítem: la descripción editable de la factura, envuelta en hasta 3 renglones dentro
-     * de su celda; cantidad 1 y el importe.
+     * Tabla del ítem: la descripción editable de la factura, entera (hasta 255 caracteres) y
+     * envuelta en los renglones que necesite dentro de su celda; cantidad 1 y el importe.
      *
      * @return void
      */
@@ -144,9 +154,9 @@ class CuotaFacturaPdf extends MensualidadFacturaPdf
     }
 
     /**
-     * Parte la descripción en renglones que entran en `$ancho` mm con la fuente actual. Si no
-     * alcanza con `MAX_LINEAS_DESCRIPCION`, el último renglón se corta con "...". Se mide el texto
-     * ya decodificado (como lo dibuja `Cell()`), igual que `print_valor_ajustado()` de la base.
+     * Parte la descripción en renglones que entran en `$ancho` mm con la fuente actual, sin cortar
+     * texto: la fila crece. Se normaliza a lo imprimible en Latin-1 (`imprimible()`) y se mide el
+     * texto ya decodificado (como lo dibuja `Cell()`), igual que `print_valor_ajustado()` de la base.
      *
      * @param string $texto UTF-8.
      * @param float  $ancho
@@ -155,7 +165,7 @@ class CuotaFacturaPdf extends MensualidadFacturaPdf
      */
     public function lineas_de_descripcion(string $texto, float $ancho): array
     {
-        $palabras = preg_split('/\s+/u', trim($texto), -1, PREG_SPLIT_NO_EMPTY);
+        $palabras = preg_split('/\s+/u', trim($this->imprimible($texto)), -1, PREG_SPLIT_NO_EMPTY);
         $lineas = [];
         $actual = '';
 
@@ -192,16 +202,20 @@ class CuotaFacturaPdf extends MensualidadFacturaPdf
             return [''];
         }
 
-        if (count($lineas) > self::MAX_LINEAS_DESCRIPCION) {
-            $lineas = array_slice($lineas, 0, self::MAX_LINEAS_DESCRIPCION);
-            $ultima = $lineas[self::MAX_LINEAS_DESCRIPCION - 1];
-            while ($ultima !== '' && $this->ancho_de($ultima . '...') > $ancho) {
-                $ultima = mb_substr($ultima, 0, mb_strlen($ultima) - 1);
-            }
-            $lineas[self::MAX_LINEAS_DESCRIPCION - 1] = $ultima . '...';
-        }
-
         return $lineas;
+    }
+
+    /**
+     * El texto UTF-8 con los caracteres tipográficos llevados a su equivalente Latin-1
+     * (`REEMPLAZOS_LATIN1`), para que `utf8_decode` no los convierta en «?».
+     *
+     * @param string $texto
+     *
+     * @return string
+     */
+    protected function imprimible(string $texto): string
+    {
+        return strtr($texto, self::REEMPLAZOS_LATIN1);
     }
 
     /**

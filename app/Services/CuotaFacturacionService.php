@@ -361,13 +361,16 @@ class CuotaFacturacionService
      *  - autorizado → `autorizada` con CAE y vencimiento;
      *  - rechazo conclusivo → `rechazada` con el mensaje de ARCA (la cuota vuelve a ser facturable);
      *  - cualquier otra cosa (timeout, red, SOAP) → `incierta`: puede haber autorizado.
+     * En un reenvío el rechazo no es conclusivo (ARCA pudo haber autorizado el original y rechazar
+     * el número repetido): antes de descartar el número se consulta (`rechazo_de_reenvio()`).
      *
      * @param LicenciaCuotaInvoice  $factura
-     * @param AfipComprobanteEmisor $emisor  (o el falso de las pruebas)
+     * @param AfipComprobanteEmisor $emisor    (o el falso de las pruebas)
+     * @param bool                  $reenvio
      *
      * @return array
      */
-    protected function enviar(LicenciaCuotaInvoice $factura, $emisor): array
+    protected function enviar(LicenciaCuotaInvoice $factura, $emisor, bool $reenvio = false): array
     {
         $payload = $this->armar_payload($factura);
 
@@ -395,7 +398,7 @@ class CuotaFacturacionService
             $factura->fill(array_merge($traza, [
                 'estado'         => LicenciaCuotaInvoice::ESTADO_AUTORIZADA,
                 'cae'            => (string) $respuesta['cae'],
-                'cae_expired_at' => $this->fecha_ymd($respuesta['cae_vto']),
+                'cae_expired_at' => $this->fecha_ymd(isset($respuesta['cae_vto']) ? $respuesta['cae_vto'] : null),
                 'error_message'  => null,
             ]))->save();
 
@@ -406,10 +409,62 @@ class CuotaFacturacionService
             ? (string) $respuesta['error']
             : 'ARCA rechazó el comprobante sin detalle de error.';
 
+        if ($reenvio) {
+            return $this->rechazo_de_reenvio($factura, $emisor, $traza, $error);
+        }
+
         $factura->fill(array_merge($traza, [
             'estado'        => LicenciaCuotaInvoice::ESTADO_RECHAZADA,
             'error_message' => $error . $this->aviso_de_homologacion((bool) $factura->afip_produccion),
         ]))->save();
+
+        return $this->respuesta($factura, false);
+    }
+
+    /**
+     * Rechazo de ARCA a un reenvío: el número pudo haberse autorizado con el envío original. Se
+     * consulta antes de descartarlo:
+     *  - existe y coincide → se adopta; existe con otros datos → incierta (`aplicar_consulta()`);
+     *  - ARCA confirma que no existe (602) → rechazo definitivo sin autorización: `rechazada`;
+     *  - no se sabe → incierta, con el rechazo en el mensaje. Nunca se libera el número sin pruebas.
+     *
+     * @param LicenciaCuotaInvoice  $factura
+     * @param AfipComprobanteEmisor $emisor
+     * @param array                 $traza   request/response del rechazo.
+     * @param string                $error   Mensaje de ARCA.
+     *
+     * @return array
+     */
+    protected function rechazo_de_reenvio(LicenciaCuotaInvoice $factura, $emisor, array $traza, string $error): array
+    {
+        try {
+            $consulta = $emisor->consultar_comprobante((int) $factura->punto_venta, (int) $factura->cbte_tipo, (int) $factura->cbte_numero);
+        } catch (\Throwable $e) {
+            Log::warning('CuotaFacturacionService: no se pudo consultar el reenvío rechazado ' . $factura->id . ' - ' . $e->getMessage());
+            $consulta = ['existe' => null, 'datos' => []];
+        }
+
+        $existe = isset($consulta['existe']) ? $consulta['existe'] : null;
+        $factura->fill($traza);
+
+        if ($existe === true) {
+            return $this->aplicar_consulta($factura, $consulta);
+        }
+
+        if ($existe === false) {
+            $factura->fill([
+                'estado'        => LicenciaCuotaInvoice::ESTADO_RECHAZADA,
+                'error_message' => $error . $this->aviso_de_homologacion((bool) $factura->afip_produccion),
+            ])->save();
+
+            return $this->respuesta($factura, false);
+        }
+
+        $factura->fill([
+            'estado'        => LicenciaCuotaInvoice::ESTADO_INCIERTA,
+            'error_message' => 'ARCA rechazó el reenvío de la ' . $factura->nombre_del_comprobante() . ' (' . $error
+                . ') pero no confirmó si el envío original quedó autorizado. Verificala con ARCA antes de seguir: el número no se descarta.',
+        ])->save();
 
         return $this->respuesta($factura, false);
     }
@@ -451,14 +506,14 @@ class CuotaFacturacionService
         if ($ultimo === $numero - 1) {
             $factura->fill(['estado' => LicenciaCuotaInvoice::ESTADO_ENVIANDO, 'error_message' => null])->save();
 
-            return $this->enviar($factura, $emisor);
+            return $this->enviar($factura, $emisor, true);
         }
 
         if ($ultimo >= $numero) {
             $consulta = $emisor->consultar_comprobante((int) $factura->punto_venta, (int) $factura->cbte_tipo, $numero);
 
             // Coincide → se adopta; otros datos → incierta para revisar (no se descarta).
-            if ($consulta['existe'] === true) {
+            if (isset($consulta['existe']) && $consulta['existe'] === true) {
                 return $this->aplicar_consulta($factura, $consulta);
             }
 
@@ -719,7 +774,7 @@ class CuotaFacturacionService
 
     /**
      * Texto del ítem: el enviado sin caracteres de control (máx. 255), o uno por defecto
-     * "Cuota N — <venta> (AAAA-MM)".
+     * "Cuota N - <venta> (AAAA-MM)" (guion ASCII: el PDF imprime en Latin-1).
      *
      * @param LicenciaCuota $cuota
      * @param string|null   $texto
@@ -748,7 +803,7 @@ class CuotaFacturacionService
             }
 
             $limpio = 'Cuota ' . (int) $cuota->numero
-                . ($de_la_venta !== '' ? ' — ' . $de_la_venta : '')
+                . ($de_la_venta !== '' ? ' - ' . $de_la_venta : '')
                 . ' (' . $cuota->periodo . ')';
         }
 

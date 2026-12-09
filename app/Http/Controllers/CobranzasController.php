@@ -119,10 +119,14 @@ class CobranzasController extends Controller
         $clientes = Client::query()->orderBy('id')->get();
 
         /** Todas las cuotas de todos los clientes en una consulta, agrupadas por cliente. */
-        $cuotas_por_cliente = LicenciaCuota::query()
+        $todas = LicenciaCuota::query()
             ->orderBy('numero')->orderBy('id')
-            ->get()
-            ->groupBy('client_id');
+            ->get();
+
+        // Sus facturas en una sola consulta más: `cuota_para_json` no consulta por cuota.
+        $service->precargar_facturas($todas);
+
+        $cuotas_por_cliente = $todas->groupBy('client_id');
 
         $filas = [];
         $periodo_minimo = null;

@@ -17,7 +17,8 @@ use RuntimeException;
  *  - `solicitar_cae(array $invoice)`: recibe el `['FeCAEReq' => ...]` y devuelve
  *    `['ok' => bool, 'cae' => ?string, 'cae_vto' => ?'Ymd', 'error' => ?string]` (más `request` /
  *    `response` crudos para auditar). `ok=false` es un RECHAZO CONCLUSIVO de ARCA. Cualquier falla
- *    sin respuesta interpretable (red, timeout, SOAP) LANZA una excepción: puede haber autorizado.
+ *    sin respuesta interpretable (red, timeout, SOAP, `Resultado A` sin CAE) LANZA una excepción:
+ *    puede haber autorizado.
  *  - `ultimo_autorizado(int $punto_venta, int $cbte_tipo)`: último número autorizado (lanza si no
  *    pudo consultarlo).
  *  - `consultar_comprobante(int $punto_venta, int $cbte_tipo, int $numero)`:
@@ -94,7 +95,14 @@ class AfipComprobanteEmisor
             throw new RuntimeException('FECAESolicitar devolvió una respuesta sin cabecera ni errores.');
         }
 
-        if ($cab_resp !== null && $cab_resp->Resultado == 'A' && $det_resp !== null && ! empty($det_resp->CAE)) {
+        $aprobada = $cab_resp !== null && isset($cab_resp->Resultado) && $cab_resp->Resultado == 'A';
+
+        // Cabecera aprobada sin detalle o sin CAE: no es un rechazo, es ambiguo (pudo autorizar).
+        if ($aprobada && ($det_resp === null || empty($det_resp->CAE))) {
+            throw new RuntimeException('FECAESolicitar devolvió Resultado A sin CAE.');
+        }
+
+        if ($aprobada) {
             return [
                 'ok'       => true,
                 'cae'      => (string) $det_resp->CAE,

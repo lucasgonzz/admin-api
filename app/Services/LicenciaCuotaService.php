@@ -356,7 +356,8 @@ class LicenciaCuotaService
 
     /**
      * Freno de integridad (misión arca-cuotas-ventas): si alguna de las cuotas tiene una factura
-     * vigente (autorizada o sin confirmar) en el ambiente activo, corta con 422. Se llama DENTRO
+     * vigente (autorizada o sin confirmar) de producción, o de homologación estando en
+     * homologación, corta con 422. Se llama DENTRO
      * de la transacción del cambio: bloquea las filas de las cuotas (`FOR UPDATE`), igual que la
      * emisión cuando guarda su intento, así ninguna de las dos se cruza con la otra.
      *
@@ -378,11 +379,18 @@ class LicenciaCuotaService
 
         LicenciaCuota::whereIn('id', $cuota_ids)->lockForUpdate()->get(['id']);
 
-        $factura = LicenciaCuotaInvoice::whereIn('licencia_cuota_id', $cuota_ids)
-            ->where('afip_produccion', $this->afip_produccion())
-            ->whereIn('estado', LicenciaCuotaInvoice::ESTADOS_VIGENTES)
-            ->orderByDesc('id')
-            ->first();
+        // Las de producción frenan siempre (aunque hoy se esté en homologación); las de
+        // homologación, sólo si el ambiente activo es homologación. Leído fresco y con bloqueo:
+        // una lectura previa en la transacción no deja ver una foto vieja.
+        $produccion = (bool) ComerciocityAfipConfig::current()->afip_produccion;
+        $consulta = LicenciaCuotaInvoice::whereIn('licencia_cuota_id', $cuota_ids)
+            ->whereIn('estado', LicenciaCuotaInvoice::ESTADOS_VIGENTES);
+
+        if ($produccion) {
+            $consulta->where('afip_produccion', true);
+        }
+
+        $factura = $consulta->orderByDesc('id')->lockForUpdate()->first();
 
         if ($factura === null) {
             return;
