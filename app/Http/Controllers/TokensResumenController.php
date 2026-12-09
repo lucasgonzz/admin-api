@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Client;
 use App\Models\ClientAiTokenUsage;
+use App\Services\SerperPrecio;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -79,7 +80,15 @@ class TokensResumenController extends Controller
          * lee para el total y para el corte por acción: si la lista no está vacía, el costo es un
          * piso, no el total, y se dice. */
 
+        // Búsquedas de Serper del rango (misión serper-cobro-por-negocio): aparte de `totales`, que
+        // siguen siendo sólo tokens. Las fechas son días argentinos; los eventos están en UTC.
+        $desde_utc  = SerperPrecio::dia_a_utc($desde);
+        $hasta_utc  = SerperPrecio::dia_a_utc($hasta, true);
+        $serper     = SerperPrecio::resumen($desde_utc, $hasta_utc);
+        $serper['por_cliente'] = SerperPrecio::por_cliente($desde_utc, $hasta_utc);
+
         return response()->json([
+            'serper'                 => $serper,
             'desde'                  => $desde,
             'hasta'                  => $hasta,
             'totales'                => $totales,
