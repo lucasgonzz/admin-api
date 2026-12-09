@@ -397,6 +397,8 @@ class FlujosDelAdminSinAnthropicTest extends TestCase
                 'available' => true,
                 'pasos'     => [['clave' => 'indicacion', 'descripcion' => 'Indicación textual en pantalla']],
             ]);
+            // El planificador pregunta si el pedido llegó en ráfaga (ticket 168, de master): sin ráfaga, usa el cuerpo del entrante.
+            $mock->shouldReceive('pedido_en_rafaga')->andReturn(null);
         });
 
         return app(\App\Services\SupportTourPlannerService::class)->planificar($ticket, $mensaje, $mensaje);
