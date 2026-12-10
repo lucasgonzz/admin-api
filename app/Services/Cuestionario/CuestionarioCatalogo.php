@@ -13,7 +13,8 @@ namespace App\Services\Cuestionario;
  * 🔴 La clasificación vive SOLO acá, en el servidor, y la página no la conoce: así nadie puede falsear su resultado mandando
  * `resultado: "calificado"` (el controlador rechaza esa clave) ni cambiando un valor del navegador. Las reglas son las que pidió Lucas:
  *  - descalificado: presupuesto «busco algo más barato» O personas «solo yo»;
- *  - calificado: 2 o más personas Y plazo «este mes» o «en 1 o 2 meses» Y presupuesto «sí»;
+ *  - calificado: 2 o más personas Y plazo «este mes» o «en 1 o 2 meses» Y presupuesto «sí» o «necesito ver qué incluye» (este último,
+ *    desde la Adenda 1 de la misión diagnosticos-admin del 10/12/2026);
  *  - tibio: todo el resto.
  * Las otras tres preguntas (tipo de negocio, cómo se organiza hoy y problema principal) NO cambian el resultado: dan contexto y la
  * recomendación que ve la persona.
@@ -31,6 +32,21 @@ class CuestionarioCatalogo
         'calificado'    => 'Calificado',
         'tibio'         => 'Tibio',
         'descalificado' => 'Descalificado',
+    ];
+
+    /**
+     * Cómo se lee cada motivo según el resultado (el mismo slug significa otra cosa en un tibio que en un descalificado).
+     * Un calificado no tiene motivo.
+     */
+    const ETIQUETAS_DE_MOTIVO = [
+        'descalificado' => [
+            'presupuesto' => 'Busca algo más barato',
+            'solo_yo'     => 'Trabaja solo',
+        ],
+        'tibio'         => [
+            'plazo'       => 'Sin fecha para arrancar',
+            'presupuesto' => 'Quiere ver qué incluye',
+        ],
     ];
 
     /**
@@ -161,6 +177,24 @@ class CuestionarioCatalogo
     public static function etiqueta_de_resultado(string $resultado): string
     {
         return isset(self::ETIQUETAS_DE_RESULTADO[$resultado]) ? self::ETIQUETAS_DE_RESULTADO[$resultado] : $resultado;
+    }
+
+    /**
+     * Cómo se lee el motivo de un resultado («Trabaja solo»). Devuelve null si no hay motivo o no se conoce la combinación
+     * (un calificado, un motivo nulo o un slug de una versión vieja): quien lo muestra puede caer en el slug crudo.
+     *
+     * @param string      $resultado `calificado`, `tibio` o `descalificado`.
+     * @param string|null $motivo    Slug del motivo guardado (`presupuesto`, `solo_yo`, `plazo`) o null.
+     *
+     * @return string|null
+     */
+    public static function etiqueta_de_motivo(string $resultado, ?string $motivo): ?string
+    {
+        if ($motivo === null || $motivo === '') {
+            return null;
+        }
+
+        return isset(self::ETIQUETAS_DE_MOTIVO[$resultado][$motivo]) ? self::ETIQUETAS_DE_MOTIVO[$resultado][$motivo] : null;
     }
 
     /**
