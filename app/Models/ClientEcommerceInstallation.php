@@ -58,6 +58,8 @@ class ClientEcommerceInstallation extends Model
     protected $casts = [
         'started_at'                  => 'datetime',
         'finished_at'                 => 'datetime',
+        // Versión de la que partió la corrida (aviso de tienda).
+        'from_ecommerce_version_id'   => 'integer',
         // Si la versión la pidió quien creó la corrida (ver la migración 2026_10_02_100000).
         'ecommerce_version_requested' => 'boolean',
     ];

@@ -5,13 +5,16 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 
 /**
- * El aviso que se le manda al dueño cuando su sistema se actualiza.
+ * El aviso que se le manda al dueño cuando se le actualiza el sistema o la tienda.
  *
- * Una fila por (actualización, cliente), y es el estado del aviso, no una bitácora: si la fila
+ * Nace de una actualización de sistema (`client_version_upgrade_id`) o de una corrida de tienda
+ * (`client_ecommerce_installation_id`): exactamente una de las dos viene cargada. Una fila por (actualización,
+ * cliente) o por corrida, y es el estado del aviso, no una bitácora: si la fila
  * existe, el aviso de esa actualización ya se trabajó y no se vuelve a trabajar solo. El porqué de
  * cada columna está en la migración `create_client_upgrade_notices_table`.
  *
- * @property int         $client_version_upgrade_id Actualización que disparó el aviso.
+ * @property int|null    $client_version_upgrade_id Actualización de sistema que disparó el aviso.
+ * @property int|null    $client_ecommerce_installation_id Corrida de tienda que disparó el aviso.
  * @property int         $client_id                 Cliente al que se le avisó.
  * @property string|null $email                     Dirección a la que salió el mail.
  * @property string      $estado                    pendiente | enviando | enviado | sin_mail | sin_novedades | omitido | error
@@ -129,6 +132,7 @@ class ClientUpgradeNotice extends Model
      */
     protected $casts = [
         'client_version_upgrade_id' => 'integer',
+        'client_ecommerce_installation_id' => 'integer',
         'client_id'                 => 'integer',
         'mail_enviado_at'           => 'datetime',
         'whatsapp_enviado_at'       => 'datetime',
@@ -153,6 +157,26 @@ class ClientUpgradeNotice extends Model
     public function client_version_upgrade()
     {
         return $this->belongsTo(ClientVersionUpgrade::class);
+    }
+
+    /**
+     * Corrida de tienda que disparó el aviso (null en los de sistema).
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\BelongsTo
+     */
+    public function client_ecommerce_installation()
+    {
+        return $this->belongsTo(ClientEcommerceInstallation::class);
+    }
+
+    /**
+     * Si el aviso es por una actualización de tienda.
+     *
+     * @return bool
+     */
+    public function es_de_tienda(): bool
+    {
+        return ! is_null($this->client_ecommerce_installation_id);
     }
 
     /**

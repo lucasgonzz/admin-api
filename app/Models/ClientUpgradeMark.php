@@ -35,6 +35,8 @@ class ClientUpgradeMark extends Model
         'available_version_id' => 'integer',
         'last_checked_version_id' => 'integer',
         'resolved_version_id' => 'integer',
+        'resolved_ecommerce_version_id' => 'integer',
+        'owner_notice_id' => 'integer',
         'commits' => 'array',
         'merged_at' => 'datetime',
         'last_checked_at' => 'datetime',
@@ -49,7 +51,7 @@ class ClientUpgradeMark extends Model
      */
     public function scopeWithAll($query)
     {
-        $query->with('available_version', 'resolved_version');
+        $query->with('available_version', 'resolved_version', 'resolved_ecommerce_version');
     }
 
     /**
@@ -80,6 +82,48 @@ class ClientUpgradeMark extends Model
     public function resolved_version()
     {
         return $this->belongsTo(Version::class, 'resolved_version_id');
+    }
+
+    /**
+     * Versión de ecommerce con la que se resolvió una marca de TIENDA (`resolved_version` es de empresa).
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\BelongsTo
+     */
+    public function resolved_ecommerce_version()
+    {
+        return $this->belongsTo(EcommerceVersion::class, 'resolved_ecommerce_version_id');
+    }
+
+    /**
+     * Aviso al dueño que incluyó esta marca (null si nunca se le avisó).
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\BelongsTo
+     */
+    public function owner_notice()
+    {
+        return $this->belongsTo(ClientUpgradeNotice::class, 'owner_notice_id');
+    }
+
+    /**
+     * Si tiene los dos textos para el dueño; sin ellos no se le avisa nada.
+     *
+     * @return bool
+     */
+    public function has_owner_text(): bool
+    {
+        return trim((string) $this->owner_notice_title) !== '' && trim((string) $this->owner_notice_body) !== '';
+    }
+
+    /**
+     * Número de la versión con la que se resolvió: de ecommerce para las marcas de tienda, de empresa para el resto.
+     *
+     * @return string|null
+     */
+    public function resolved_version_number(): ?string
+    {
+        $version = $this->target === 'tienda' ? $this->resolved_ecommerce_version : $this->resolved_version;
+
+        return $version === null ? null : $version->version;
     }
 
     /**
@@ -133,8 +177,11 @@ class ClientUpgradeMark extends Model
             'available_by' => $this->available_version_id === null ? null : $this->available_by,
             'estado' => $this->estado(),
             'resolved_at' => $this->resolved_at === null ? null : $this->resolved_at->toIso8601String(),
-            'resolved_version' => $this->resolved_version === null ? null : $this->resolved_version->version,
+            'resolved_version' => $this->resolved_version_number(),
             'resolved_reason' => $this->resolved_reason,
+            'owner_notice_title' => $this->owner_notice_title,
+            'owner_notice_body' => $this->owner_notice_body,
+            'owner_notice_id' => $this->owner_notice_id,
             'created_at' => $this->created_at === null ? null : $this->created_at->toIso8601String(),
         ];
     }
