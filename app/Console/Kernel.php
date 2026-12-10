@@ -66,10 +66,14 @@ class Kernel extends ConsoleKernel
          * `withoutOverlapping()` porque el barrido le pega al `empresa-api` de cada cliente con el
          * canal prendido, uno atrás del otro: si un día hay cuarenta y alguno tarda, la corrida se
          * estira y no puede haber dos mandando los mismos informes a la vez. `avisado_at` no alcanza
-         * para eso: se estampa recién DESPUÉS de mandar — que es tarde. */
+         * para eso: se estampa recién DESPUÉS de mandar — que es tarde.
+         *
+         * El candado vence a los 55 minutos, antes de la pasada siguiente: con el default de Laravel
+         * (24 h), una corrida que muera sin soltarlo dejaría sin aviso los reintentos de la mañana y
+         * el día siguiente. */
         $schedule->command('asistente:enviar-informes')
             ->cron('30 8-12 * * *')
-            ->withoutOverlapping();
+            ->withoutOverlapping(55);
 
         /* Los avisos del asistente por WhatsApp: "terminé de leer tu factura, revisala acá" (misión
          * asistente-aviso-escaneo-factura, 16/10/2026).

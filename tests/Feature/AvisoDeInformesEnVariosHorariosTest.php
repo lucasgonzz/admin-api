@@ -105,12 +105,17 @@ class AvisoDeInformesEnVariosHorariosTest extends TestCase
     }
 
     /**
-     * CA2: dos pasadas no pueden mandar los mismos informes a la vez.
+     * CA2: dos pasadas no pueden mandar los mismos informes a la vez, y el candado vence a los 55
+     * minutos: con el default de 24 h una corrida que muera sin soltarlo dejaría sin aviso los
+     * reintentos de la mañana y el día siguiente.
      *
      * @return void
      */
     public function test_el_aviso_sigue_sin_solaparse(): void
     {
-        $this->assertTrue($this->evento_del_aviso()->withoutOverlapping);
+        $evento = $this->evento_del_aviso();
+
+        $this->assertTrue($evento->withoutOverlapping);
+        $this->assertSame(55, $evento->expiresAt);
     }
 }
