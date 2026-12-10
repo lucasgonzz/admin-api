@@ -137,7 +137,7 @@ class ClientUpgradeMark extends Model
     }
 
     /**
-     * Estado público: resuelta, tienda_manual (las de tienda no se resuelven solas en esta misión),
+     * Estado público: resuelta, tienda_manual (abierta de tienda: la resuelve la corrida que la instala, o a mano),
      * lista_para_actualizar (ya hay una versión publicada que la contiene) o falta_release.
      *
      * @return string
