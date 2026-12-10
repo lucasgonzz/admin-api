@@ -166,19 +166,19 @@ class ReintentarAvisoDeActualizacionCommand extends Command
          * porque un aviso al que le falta el mail es más urgente que uno al que solo le falta el
          * golpecito en el hombro.
          */
-        $aviso = $this->candidatos_sin_mail()->where('client_id', $client->id)->first();
+        $aviso = $this->primer_candidato($this->candidatos_sin_mail()->where('client_id', $client->id), $service, $aplicar);
         $que_falta = 'el mail';
 
         if (! $aviso instanceof ClientUpgradeNotice) {
             /* Los que la cola nunca levantó. Van después de los `sin_mail` porque el motivo de
                estos no es del cliente sino nuestro -el worker no corrió- y se arreglan solos en
                cuanto vuelva a correr. */
-            $aviso = $this->candidatos_esperando_a_la_cola()->where('client_id', $client->id)->first();
+            $aviso = $this->primer_candidato($this->candidatos_esperando_a_la_cola()->where('client_id', $client->id), $service, $aplicar);
             $que_falta = 'el mail (lo tendría que haber mandado la cola y no se movió)';
         }
 
         if (! $aviso instanceof ClientUpgradeNotice) {
-            $aviso = $this->candidatos_solo_whatsapp()->where('client_id', $client->id)->first();
+            $aviso = $this->primer_candidato($this->candidatos_solo_whatsapp()->where('client_id', $client->id), $service, $aplicar);
             $que_falta = 'el WhatsApp (el mail ya salió y no se vuelve a mandar)';
         }
 
@@ -238,6 +238,31 @@ class ReintentarAvisoDeActualizacionCommand extends Command
         }
 
         return 0;
+    }
+
+    /**
+     * El más reciente que se puede reintentar. Las filas de tienda superadas se saltean para que no tapen otros
+     * pendientes, y con `--aplicar` además se cierran.
+     *
+     * @param \Illuminate\Database\Eloquent\Builder $query
+     * @param AvisoDeActualizacionService           $service
+     * @param bool                                  $aplicar
+     *
+     * @return ClientUpgradeNotice|null
+     */
+    private function primer_candidato($query, AvisoDeActualizacionService $service, bool $aplicar): ?ClientUpgradeNotice
+    {
+        foreach ($query->get() as $aviso) {
+            if (! $service->esta_superado($aviso)) {
+                return $aviso;
+            }
+
+            if ($aplicar) {
+                $service->cerrar_superado($aviso);
+            }
+        }
+
+        return null;
     }
 
     /**

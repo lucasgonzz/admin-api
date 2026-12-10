@@ -60,6 +60,8 @@ class ClientEcommerceInstallation extends Model
         'finished_at'                 => 'datetime',
         // Versión de la que partió la corrida (aviso de tienda).
         'from_ecommerce_version_id'   => 'integer',
+        // Terminó bien y su aviso al dueño todavía no se evaluó.
+        'notice_pending_at'           => 'datetime',
         // Si la versión la pidió quien creó la corrida (ver la migración 2026_10_02_100000).
         'ecommerce_version_requested' => 'boolean',
     ];
@@ -146,5 +148,21 @@ class ClientEcommerceInstallation extends Model
             'line'  => $line,
             'level' => $level,
         ]);
+    }
+
+    /**
+     * Toda actualización con versión que pasa a `completada` queda debiendo la evaluación de su aviso, la haya
+     * completado quien la haya completado. La limpia `AvisoDeActualizacionService` cuando la termina de evaluar.
+     *
+     * @return void
+     */
+    protected static function booted()
+    {
+        static::saving(function (self $run) {
+            if ($run->mode === 'update' && $run->status === 'completada' && $run->ecommerce_version_id !== null
+                && $run->isDirty('status')) {
+                $run->notice_pending_at = now();
+            }
+        });
     }
 }

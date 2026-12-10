@@ -414,6 +414,8 @@ class AvisoDeActualizacionService
         $candidatas = $marcas_service->store_candidates($client_id);
 
         if (empty($candidatas)) {
+            $this->cerrar_evaluacion($installation);
+
             return $this->sin_nada_para_avisar($fila);
         }
 
@@ -456,14 +458,14 @@ class AvisoDeActualizacionService
 
             $marcas = ClientUpgradeMark::whereIn('id', array_keys($contenidas))->whereNull('resolved_at')
                 ->whereNull('owner_notice_id')->orderBy('id')->lockForUpdate()->get()->all();
-            $soporte = SupportCodexScheduledUpgrade::where('ecommerce_installation_id', $installation->id)->first();
+            $tickets = $this->tickets_ya_comunicados($installation);
             $avisables = [];
             $notas = [];
 
             foreach ($marcas as $marca) {
                 if ($contenidas[$marca->id]) {
                     $notas[$marca->id] = 'No se avisó: la tienda ya lo tenía antes de esta actualización.';
-                } elseif ($soporte !== null && (int) $marca->support_ticket_id === (int) $soporte->support_ticket_id) {
+                } elseif ($marca->support_ticket_id !== null && in_array((int) $marca->support_ticket_id, $tickets, true)) {
                     $notas[$marca->id] = 'No se avisó por mail: se comunica en el ticket de soporte.';
                 } elseif (! $marca->has_owner_text()) {
                     $notas[$marca->id] = 'No se avisó: la marca no tiene texto para el dueño.';
@@ -488,6 +490,7 @@ class AvisoDeActualizacionService
             }
 
             $marcas_service->resolve_store_marks($installation, $marcas, $avisables, $aviso === null ? null : (int) $aviso->id, $notas);
+            $this->cerrar_evaluacion($installation);
 
             return $aviso !== null ? $aviso : $this->sin_nada_para_avisar($existente);
         });
@@ -568,7 +571,8 @@ class AvisoDeActualizacionService
     private function sin_nada_para_avisar(?ClientUpgradeNotice $fila): ?ClientUpgradeNotice
     {
         if ($fila !== null && $fila->mail_pendiente() && ! $this->tiene_marcas($fila)) {
-            $fila->estado = ClientUpgradeNotice::ESTADO_SIN_NOVEDADES;
+            /* `omitido` y no `sin_novedades`: no hay nada que cargar después, así que no se reintenta más. */
+            $fila->estado = ClientUpgradeNotice::ESTADO_OMITIDO;
             $fila->error  = 'No quedó nada de esta actualización de tienda para contarle al dueño.';
             $fila->save();
         }
@@ -607,7 +611,13 @@ class AvisoDeActualizacionService
         $tienda = $this->tienda_a_la_que_avisar($installation);
 
         if ($tienda === null) {
-            $aviso->error = 'Esta corrida ya no se evalúa (hay una más nueva o la tienda cambió de versión).';
+            if ($this->esta_superado($aviso)) {
+                $this->cerrar_superado($aviso);
+
+                return $aviso;
+            }
+
+            $aviso->error = 'Esta corrida todavía no se puede evaluar (hay otra en curso o falta verificarla).';
             $aviso->save();
 
             return $aviso;
@@ -626,6 +636,90 @@ class AvisoDeActualizacionService
         $resultado = $this->ejecutar(null, $evaluado);
 
         return $resultado !== null ? $resultado : $evaluado;
+    }
+
+    /**
+     * Si es una fila de tienda que nunca resolvió nada y ya no se va a poder evaluar: hay una corrida más nueva
+     * completada, la tienda cambió de versión o lo que referencia no existe. Una corrida en curso o un soporte sin
+     * verificar son esperas, no entran acá.
+     *
+     * @param ClientUpgradeNotice $aviso
+     *
+     * @return bool
+     */
+    public function esta_superado(ClientUpgradeNotice $aviso): bool
+    {
+        if (! $aviso->es_de_tienda() || ! $aviso->mail_pendiente() || $aviso->estado === ClientUpgradeNotice::ESTADO_OMITIDO
+            || $this->tiene_marcas($aviso)) {
+            return false;
+        }
+
+        $corrida = ClientEcommerceInstallation::find($aviso->client_ecommerce_installation_id);
+        $tienda  = $corrida === null ? null : ClientEcommerce::find($corrida->client_ecommerce_id);
+
+        return $tienda === null || $tienda->client_id === null
+            || (int) $tienda->ecommerce_version_id !== (int) $corrida->ecommerce_version_id
+            || ClientEcommerceInstallation::where('client_ecommerce_id', $tienda->id)->where('id', '>', $corrida->id)
+                ->where('status', 'completada')->exists();
+    }
+
+    /**
+     * Saca de los pendientes una fila superada. Lo que haya instalado su corrida lo cuenta la que la evalúe después.
+     *
+     * @param ClientUpgradeNotice $aviso
+     *
+     * @return void
+     */
+    public function cerrar_superado(ClientUpgradeNotice $aviso): void
+    {
+        $aviso->estado = ClientUpgradeNotice::ESTADO_OMITIDO;
+        $aviso->error  = 'Superado por una actualización de tienda más nueva: lo pendiente se avisa con ella.';
+        $aviso->save();
+    }
+
+    /**
+     * La corrida quedó evaluada, y con ella las anteriores de la tienda: se les saca la deuda y se cierran las
+     * filas que habían quedado sin resolver nada.
+     *
+     * @param ClientEcommerceInstallation $installation
+     *
+     * @return void
+     */
+    private function cerrar_evaluacion(ClientEcommerceInstallation $installation): void
+    {
+        $de_la_tienda = ClientEcommerceInstallation::where('client_ecommerce_id', $installation->client_ecommerce_id);
+
+        (clone $de_la_tienda)->where('id', '<=', $installation->id)->whereNotNull('notice_pending_at')
+            ->update(['notice_pending_at' => null]);
+
+        $anteriores = (clone $de_la_tienda)->where('id', '<', $installation->id)->pluck('id');
+
+        foreach (ClientUpgradeNotice::whereIn('client_ecommerce_installation_id', $anteriores)
+            ->whereNull('mail_enviado_at')->where('estado', '!=', ClientUpgradeNotice::ESTADO_OMITIDO)->get() as $fila) {
+            if (! $this->tiene_marcas($fila)) {
+                $this->cerrar_superado($fila);
+            }
+        }
+    }
+
+    /**
+     * Tickets cuyo arreglo ya se comunicó por soporte en esta corrida o en las que arrastra sin evaluar.
+     *
+     * @param ClientEcommerceInstallation $installation
+     *
+     * @return int[]
+     */
+    private function tickets_ya_comunicados(ClientEcommerceInstallation $installation): array
+    {
+        $corridas = ClientEcommerceInstallation::where('client_ecommerce_id', $installation->client_ecommerce_id)
+            ->where('id', '<', $installation->id)->whereNotNull('notice_pending_at')->pluck('id')
+            ->push($installation->id);
+
+        return SupportCodexScheduledUpgrade::whereIn('ecommerce_installation_id', $corridas)
+            ->where('status', SupportCodexScheduledUpgrade::VERIFIED)->pluck('support_ticket_id')
+            ->map(function ($id) {
+                return (int) $id;
+            })->all();
     }
 
     /**

@@ -347,6 +347,9 @@ class ClientUpgradeMarkService
      * anterior completada de la tienda posterior al merge (pudo llegar por ahí). Sin caída a fecha: si GitHub falla,
      * lanza y no se afirma nada.
      *
+     * Las corridas anteriores que nunca se terminaron de evaluar no cuentan: la partida es la de la más vieja de
+     * ellas, así lo que instalaron se avisa ahora.
+     *
      * @param ClientEcommerceInstallation $run        Corrida completada, con versión.
      * @param ClientUpgradeMark[]         $candidates Las de {@see self::store_candidates()}.
      *
@@ -355,7 +358,10 @@ class ClientUpgradeMarkService
     public function evaluate_store_marks(ClientEcommerceInstallation $run, array $candidates): array
     {
         $to = EcommerceVersion::findOrFail($run->ecommerce_version_id);
-        $from = $run->from_ecommerce_version_id === null ? null : EcommerceVersion::find($run->from_ecommerce_version_id);
+        $base = ClientEcommerceInstallation::where('client_ecommerce_id', $run->client_ecommerce_id)
+            ->where('id', '<', $run->id)->where('status', 'completada')->whereNotNull('notice_pending_at')
+            ->orderBy('id')->first() ?: $run;
+        $from = $base->from_ecommerce_version_id === null ? null : EcommerceVersion::find($base->from_ecommerce_version_id);
         $contained = [];
         foreach ($candidates as $mark) {
             if (! $this->commits_in_version($mark, (string) $to->version)) {
@@ -365,7 +371,7 @@ class ClientUpgradeMarkService
                 $already = $this->commits_in_version($mark, (string) $from->version);
             } else {
                 $already = ClientEcommerceInstallation::where('client_ecommerce_id', $run->client_ecommerce_id)
-                    ->where('id', '<', $run->id)->where('status', 'completada')
+                    ->where('id', '<', $base->id)->where('status', 'completada')
                     ->where('finished_at', '>', $mark->merged_at ?: $mark->created_at)->exists();
             }
             $contained[(int) $mark->id] = $already;
