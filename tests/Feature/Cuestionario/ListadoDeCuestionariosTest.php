@@ -125,7 +125,7 @@ class ListadoDeCuestionariosTest extends BaseDelCuestionario
         ]);
         $this->crear_fila('R4', [
             'resultado' => 'tibio', 'motivo' => 'presupuesto', 'created_at' => '2031-03-04 15:00:00', 'lead_id' => $this->leads['L4']->id,
-            'respuestas' => $this->respuestas_de('tibio', ['plazo' => 'este_mes', 'presupuesto' => 'ver_que_incluye']),
+            'respuestas' => $this->respuestas_de('tibio', ['plazo' => 'sin_fecha', 'presupuesto' => 'ver_que_incluye']),
         ]);
         $this->crear_fila('R5', [
             'resultado' => 'descalificado', 'motivo' => 'presupuesto', 'created_at' => '2031-03-05 18:00:00', 'lead_id' => null,
