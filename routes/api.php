@@ -1566,6 +1566,8 @@ Route::prefix('admin')->group(function () {
         Route::get('lead/{id}/atribucion', [\App\Http\Controllers\LeadAtribucionController::class, 'detalle'])->where('id', '[0-9]+');
         // Respuestas del diagnóstico web del lead (misión formulario-calificacion-leads): resultado, las seis preguntas en texto, contacto y reunión.
         Route::get('lead/{id}/cuestionarios', [\App\Http\Controllers\LeadCuestionarioController::class, 'index'])->where('id', '[0-9]+');
+        // Listado general de los diagnósticos web (misión diagnosticos-admin): todos los que completaron el formulario, con filtros, paginado y resumen. El perfil «Sólo Leads» queda afuera (403 por `admin.solo_leads`).
+        Route::get('cuestionarios', [\App\Http\Controllers\LeadCuestionarioController::class, 'listado']);
         Route::get('lead', [LeadController::class, 'index_json']);
         Route::get('lead/unread-badges', [LeadController::class, 'unread_badges_json']);
         // Ruta de recovery batch: debe ir antes de las rutas con {id} para evitar colisión.

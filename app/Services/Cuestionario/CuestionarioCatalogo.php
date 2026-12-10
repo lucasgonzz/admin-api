@@ -13,7 +13,8 @@ namespace App\Services\Cuestionario;
  * 🔴 La clasificación vive SOLO acá, en el servidor, y la página no la conoce: así nadie puede falsear su resultado mandando
  * `resultado: "calificado"` (el controlador rechaza esa clave) ni cambiando un valor del navegador. Las reglas son las que pidió Lucas:
  *  - descalificado: presupuesto «busco algo más barato» O personas «solo yo»;
- *  - calificado: 2 o más personas Y plazo «este mes» o «en 1 o 2 meses» Y presupuesto «sí»;
+ *  - calificado: 2 o más personas Y plazo «este mes» o «en 1 o 2 meses» Y presupuesto «sí» o «necesito ver qué incluye» (este último,
+ *    desde la Adenda 1 de la misión diagnosticos-admin del 10/12/2026);
  *  - tibio: todo el resto.
  * Las otras tres preguntas (tipo de negocio, cómo se organiza hoy y problema principal) NO cambian el resultado: dan contexto y la
  * recomendación que ve la persona.
@@ -31,6 +32,21 @@ class CuestionarioCatalogo
         'calificado'    => 'Calificado',
         'tibio'         => 'Tibio',
         'descalificado' => 'Descalificado',
+    ];
+
+    /**
+     * Cómo se lee cada motivo según el resultado (el mismo slug significa otra cosa en un tibio que en un descalificado).
+     * Un calificado no tiene motivo.
+     */
+    const ETIQUETAS_DE_MOTIVO = [
+        'descalificado' => [
+            'presupuesto' => 'Busca algo más barato',
+            'solo_yo'     => 'Trabaja solo',
+        ],
+        'tibio'         => [
+            'plazo'       => 'Sin fecha para arrancar',
+            'presupuesto' => 'Quiere ver qué incluye',
+        ],
     ];
 
     /**
@@ -164,10 +180,30 @@ class CuestionarioCatalogo
     }
 
     /**
+     * Cómo se lee el motivo de un resultado («Trabaja solo»). Devuelve null si no hay motivo o no se conoce la combinación
+     * (un calificado, un motivo nulo o un slug de una versión vieja): quien lo muestra puede caer en el slug crudo.
+     *
+     * @param string      $resultado `calificado`, `tibio` o `descalificado`.
+     * @param string|null $motivo    Slug del motivo guardado (`presupuesto`, `solo_yo`, `plazo`) o null.
+     *
+     * @return string|null
+     */
+    public static function etiqueta_de_motivo(string $resultado, ?string $motivo): ?string
+    {
+        if ($motivo === null || $motivo === '') {
+            return null;
+        }
+
+        return isset(self::ETIQUETAS_DE_MOTIVO[$resultado][$motivo]) ? self::ETIQUETAS_DE_MOTIVO[$resultado][$motivo] : null;
+    }
+
+    /**
      * Clasifica unas respuestas válidas. Función pura: las mismas respuestas dan siempre lo mismo.
      *
      * El orden de las reglas fija el `motivo`: primero el presupuesto, después «solo yo»; en un tibio, primero el plazo y después el presupuesto.
-     * Sobre las 36 combinaciones de personas × plazo × presupuesto da 18 descalificados, 6 calificados y 12 tibios.
+     * Equipo de 2 o más, plazo corto (este mes o en 1 o 2 meses) y presupuesto «sí» o «necesito ver qué incluye» califica (Adenda 1 de la
+     * misión diagnosticos-admin, 10/12/2026: quien pregunta qué incluye con perfil fuerte va a la videollamada, como los clientes ganados).
+     * Sobre las 36 combinaciones de personas × plazo × presupuesto da 18 descalificados, 12 calificados y 6 tibios (todos con plazo «sin fecha»).
      *
      * @param array<string, string> $respuestas Respuestas con los slugs del catálogo (sólo cuentan `personas`, `plazo` y `presupuesto`).
      *
@@ -189,13 +225,14 @@ class CuestionarioCatalogo
             return ['resultado' => 'descalificado', 'motivo' => 'solo_yo'];
         }
 
-        /* 3. Equipo de 2 o más, quiere arrancar pronto y el monto le cierra: califica. */
+        /* 3. Equipo de 2 o más, quiere arrancar pronto y el monto le cierra o quiere ver qué incluye: califica. */
         $plazo_corto = in_array($plazo, ['este_mes', 'uno_a_dos_meses'], true);
-        if ($plazo_corto && $presupuesto === 'si') {
+        if ($plazo_corto && in_array($presupuesto, ['si', 'ver_que_incluye'], true)) {
             return ['resultado' => 'calificado', 'motivo' => null];
         }
 
-        /* 4. Todo el resto es tibio; el motivo es lo primero que falló (el plazo, y si el plazo estaba bien, el presupuesto). */
+        /* 4. Todo el resto es tibio; el motivo es lo primero que falló (el plazo, y si el plazo estaba bien, el presupuesto). Con plazo corto el
+         * presupuesto ya no puede fallar acá (`mas_barato` se descalificó arriba): en la práctica el tibio es el de plazo «sin fecha». */
         return ['resultado' => 'tibio', 'motivo' => $plazo_corto ? 'presupuesto' : 'plazo'];
     }
 }
