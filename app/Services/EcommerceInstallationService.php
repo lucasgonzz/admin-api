@@ -9,6 +9,7 @@ use App\Models\EnvTemplate;
 use App\Services\Concerns\ArtefactosDeRelease;
 use App\Services\Concerns\ArtefactosDeReleaseDeTienda;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use phpseclib3\Net\SFTP;
 use phpseclib3\Net\SSH2;
 
@@ -495,6 +496,8 @@ class EcommerceInstallationService
             // La versión instalada queda registrada en la tienda: la de la corrida si fue por
             // artefacto, o null si fue por la vía vieja (compiló la última de master, que no es
             // ninguna versión registrada).
+            // De qué versión partió (aviso de tienda): se anota antes de pisarla.
+            $this->installation->update(['from_ecommerce_version_id' => $this->ecommerce->ecommerce_version_id]);
             $this->ecommerce->update([
                 'status'               => 'active',
                 'ecommerce_version_id' => $this->tienda_version_instalada_id(),
@@ -510,6 +513,23 @@ class EcommerceInstallationService
             $this->ecommerce->update(['status' => $previous_ecommerce_status]);
             throw $e;
         }
+
+        // Sólo se llega con éxito. Nada de lo que venga puede volver 'fallida' una corrida que salió bien.
+        try {
+            $this->despues_de_completar();
+        } catch (\Throwable $e) {
+            Log::error('La corrida terminó bien pero no se pudo encolar lo posterior.',
+                ['installation_id' => $this->installation->id, 'error' => $e->getMessage()]);
+        }
+    }
+
+    /**
+     * Gancho para lo que corre después de una corrida exitosa. Una instalación nueva no hace nada.
+     *
+     * @return void
+     */
+    protected function despues_de_completar(): void
+    {
     }
 
     /**

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Jobs\EnviarAvisoDeActualizacionDeTiendaJob;
 use App\Jobs\RunDeploymentJob;
 use App\Models\Client;
 use App\Models\ClientVersionUpgrade;
@@ -426,8 +427,23 @@ class SupportScheduledUpgradeService
             }
             $row->save();
             if ($data['resultado'] === 'verificado') { app(SupportMissionDeliveryService::class)->record_verified_schedule($row); }
+            if ($data['resultado'] === 'verificado' && $row->target === 'tienda') { $this->queue_store_notice($row); }
             return $row;
         });
+    }
+
+    /**
+     * Encola el aviso de tienda de una corrida ya verificada. El insert del job va en la misma transacción que el
+     * `VERIFIED` (cola `database`): si la transacción se cae no queda job. Nunca voltea la verificación.
+     */
+    private function queue_store_notice(Scheduled $row): void
+    {
+        try {
+            EnviarAvisoDeActualizacionDeTiendaJob::dispatch((int) $row->ecommerce_installation_id);
+        } catch (\Throwable $error) {
+            Log::warning('No se pudo encolar el aviso de tienda de la corrida verificada.',
+                ['schedule_id' => $row->id, 'error' => $error->getMessage()]);
+        }
     }
 
     private function request_confirmation(int $id): void

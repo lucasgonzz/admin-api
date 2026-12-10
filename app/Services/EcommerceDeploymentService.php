@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Jobs\EnviarAvisoDeActualizacionDeTiendaJob;
+
 /**
  * Ejecuta el pipeline de ACTUALIZACIÓN del ecommerce (tienda-spa + tienda-api) de un cliente que
  * ya tiene su tienda instalada y configurada.
@@ -53,6 +55,16 @@ class EcommerceDeploymentService extends EcommerceInstallationService
     protected function expected_mode(): string
     {
         return 'update';
+    }
+
+    /**
+     * Al terminar bien una actualización, encola el aviso al dueño (cola `database`, la fija el job).
+     *
+     * @return void
+     */
+    protected function despues_de_completar(): void
+    {
+        EnviarAvisoDeActualizacionDeTiendaJob::dispatch((int) $this->installation->id);
     }
 
     /**
