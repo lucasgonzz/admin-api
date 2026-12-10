@@ -671,4 +671,20 @@ return [
         'max_bytes'            => (int) env('LEAD_CALL_RECORDING_MAX_MB', 200) * 1048576,
     ],
 
+    // Conexión de Facebook e Instagram de los CLIENTES (misión meta-conexion-clientes, 10/12/2026): la app
+    // `ComercioCity Ads` con Facebook Login for Business. No se mezcla con `meta_capi` (CAPI propio).
+    // 🔴 El app secret vive SÓLO acá (ningún ERP lo tiene) y no se loguea ni se devuelve jamás.
+    'meta_clientes' => [
+        'app_id'                => env('META_CLIENTES_APP_ID'),
+        'app_secret'            => env('META_CLIENTES_APP_SECRET'),
+        // Configuración de Login for Business ("Conexion comercios"), creada en el panel de Meta.
+        'login_config_id'       => env('META_CLIENTES_LOGIN_CONFIG_ID'),
+        'redirect_uri'          => env('META_CLIENTES_REDIRECT_URI') ?: 'https://api-admin.comerciocity.com/api/meta/callback',
+        'graph_version'         => env('META_GRAPH_VERSION') ?: 'v24.0',
+        // Minutos de vida del ticket que el ERP canjea por el token.
+        'ticket_ttl_minutes'    => 10,
+        // Días durante los que se reintenta una orden de borrado que el ERP no pudo atender.
+        'borrado_reintento_dias' => 7,
+    ],
+
 ];
