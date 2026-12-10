@@ -85,6 +85,9 @@ class ImplementationFollowupService
     /** `pause_reason` de un seguimiento pausado porque la implementación está pausada en el admin. */
     const MOTIVO_IMPLEMENTACION_PAUSADA = 'implementación pausada en el admin';
 
+    /** `pause_reason` de un seguimiento pausado porque la implementación fue cancelada en el admin (misión cancelar-implementacion-auditable). */
+    const MOTIVO_IMPLEMENTACION_CANCELADA = 'implementación cancelada en el admin';
+
     /**
      * Lo que se le dice a Lucas por cada causa estructural que frena el seguimiento.
      *
@@ -294,6 +297,59 @@ class ImplementationFollowupService
     }
 
     /**
+     * La regla única que une el seguimiento con el estado de su implementación (la usan la corrida del reloj y la
+     * cancelación/reapertura de la implementación, para que haya una sola definición):
+     *
+     *  - implementación `paused` o `cancelled` y seguimiento `activo` o `frenado` → `pausado` (sin fecha de fin) con el motivo que
+     *    corresponda y un evento `pausado`. Nunca pasa a `terminado`: una cancelación no es un cierre.
+     *  - implementación `in_progress` y seguimiento `pausado` sin fecha de fin y pausado por alguno de esos dos motivos →
+     *    `activo`, con el próximo aviso a `interval_business_days` días hábiles desde ahora, y un evento `reanudado`.
+     *  - cualquier otro caso (incluido un seguimiento `terminado`) no se toca.
+     *
+     * @param ImplementationFollowup $followup       El seguimiento (bloqueado por el llamador cuando hay concurrencia).
+     * @param Implementation         $implementation La implementación contra la que se resuelve.
+     * @param Carbon                 $ahora          El reloj de la corrida.
+     *
+     * @return bool true si REANUDÓ el seguimiento (el llamador lo cuenta como «reanudados»).
+     */
+    public function sincronizar_con_la_implementacion(ImplementationFollowup $followup, Implementation $implementation, Carbon $ahora)
+    {
+        /* Cuál es el estado de la implementación que pausa, y con qué motivo se anota. */
+        $esta_cancelada = $implementation->status === Implementation::STATUS_CANCELADA;
+        $esta_pausada   = $implementation->status === 'paused';
+
+        if (($esta_pausada || $esta_cancelada)
+            && in_array($followup->status, [ImplementationFollowup::STATUS_ACTIVO, ImplementationFollowup::STATUS_FRENADO], true)) {
+            $followup->status       = ImplementationFollowup::STATUS_PAUSADO;
+            $followup->paused_until = null;
+            $followup->pause_reason = $esta_cancelada ? self::MOTIVO_IMPLEMENTACION_CANCELADA : self::MOTIVO_IMPLEMENTACION_PAUSADA;
+            $followup->save();
+            $this->evento($followup, ImplementationFollowupEvent::KIND_PAUSADO, ImplementationFollowupEvent::SOURCE_SISTEMA,
+                $esta_cancelada
+                    ? 'La implementación fue cancelada en el admin: no se le escribe mientras siga cancelada.'
+                    : 'La implementación está pausada en el admin: no se le escribe hasta que se retome.',
+                ['motivo' => $esta_cancelada ? 'implementacion_cancelada' : 'implementacion_pausada']);
+
+            return false;
+        }
+
+        if ($implementation->status === 'in_progress'
+            && $followup->status === ImplementationFollowup::STATUS_PAUSADO && $followup->paused_until === null
+            && in_array($followup->pause_reason, [self::MOTIVO_IMPLEMENTACION_PAUSADA, self::MOTIVO_IMPLEMENTACION_CANCELADA], true)) {
+            $followup->status       = ImplementationFollowup::STATUS_ACTIVO;
+            $followup->pause_reason = null;
+            $followup->next_due_at  = DiasHabiles::sumar($ahora, (int) $followup->interval_business_days);
+            $followup->save();
+            $this->evento($followup, ImplementationFollowupEvent::KIND_REANUDADO, ImplementationFollowupEvent::SOURCE_SISTEMA,
+                'La implementación se retomó en el admin: el seguimiento sigue.', ['proximo_at' => $followup->next_due_at->toIso8601String()]);
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
      * Aplica, en orden, todas las reglas que no dependen del monitor sobre una fila bloqueada y sin reserva vigente.
      * La usan el scheduler, `pending` (antes de ofrecer) y el claim nuevo: los tres deciden con la misma cuenta.
      *
@@ -333,24 +389,8 @@ class ImplementationFollowupService
 
         $implementation = $this->implementacion_de($followup);
 
-        /* La implementación pausada en el admin. */
-        if ($implementation !== null && $implementation->status === 'paused'
-            && in_array($followup->status, [ImplementationFollowup::STATUS_ACTIVO, ImplementationFollowup::STATUS_FRENADO], true)) {
-            $followup->status       = ImplementationFollowup::STATUS_PAUSADO;
-            $followup->paused_until = null;
-            $followup->pause_reason = self::MOTIVO_IMPLEMENTACION_PAUSADA;
-            $followup->save();
-            $this->evento($followup, ImplementationFollowupEvent::KIND_PAUSADO, ImplementationFollowupEvent::SOURCE_SISTEMA,
-                'La implementación está pausada en el admin: no se le escribe hasta que se retome.', ['motivo' => 'implementacion_pausada']);
-        } elseif ($implementation !== null && $implementation->status === 'in_progress'
-            && $followup->status === ImplementationFollowup::STATUS_PAUSADO && $followup->paused_until === null
-            && $followup->pause_reason === self::MOTIVO_IMPLEMENTACION_PAUSADA) {
-            $followup->status       = ImplementationFollowup::STATUS_ACTIVO;
-            $followup->pause_reason = null;
-            $followup->next_due_at  = DiasHabiles::sumar($ahora, (int) $followup->interval_business_days);
-            $followup->save();
-            $this->evento($followup, ImplementationFollowupEvent::KIND_REANUDADO, ImplementationFollowupEvent::SOURCE_SISTEMA,
-                'La implementación se retomó en el admin: el seguimiento sigue.', ['proximo_at' => $followup->next_due_at->toIso8601String()]);
+        /* La implementación pausada o cancelada en el admin pausa el seguimiento; al volver a `in_progress` lo reanuda. */
+        if ($implementation !== null && $this->sincronizar_con_la_implementacion($followup, $implementation, $ahora)) {
             $hecho[] = 'reanudados';
         }
 
