@@ -3,7 +3,9 @@
 namespace App\Services;
 
 use App\Models\Client;
+use App\Models\ClientEcommerceInstallation;
 use App\Models\ClientUpgradeMark;
+use App\Models\EcommerceVersion;
 use App\Models\SupportCodexMission;
 use App\Models\SupportCodexMissionFixEvidence;
 use App\Models\SupportTicket;
@@ -217,7 +219,8 @@ class ClientUpgradeMarkService
      * Sin commits, o con GitHub caído, se toma la primera publicada DESPUÉS del merge y queda `available_by: fecha`
      * (se vuelve a intentar por tag en cada refresh). Con la versión instalada del cliente ≥ objetivo, la marca se
      * resuelve como `instalada` y, si viene de una misión de soporte, la misión queda instalada sin acuerdo para que
-     * Martín verifique la entrega. Las marcas de tienda no se resuelven solas en esta misión.
+     * Martín verifique la entrega. Las marcas de tienda no se resuelven acá: las resuelve la corrida de tienda que
+     * las instala ({@see self::evaluate_store_marks()} y {@see self::resolve_store_marks()}).
      *
      * @param ClientUpgradeMark $mark
      * @param Client            $client    Con `current_version` cargada.
@@ -317,6 +320,126 @@ class ClientUpgradeMarkService
         });
 
         return $versions;
+    }
+
+    /**
+     * Marcas de tienda que una corrida podría instalar: abiertas, que todavía no entraron en ningún aviso y con al
+     * menos un commit de tienda (sin commits no hay cómo comprobar nada: quedan abiertas).
+     *
+     * @param int $client_id
+     *
+     * @return ClientUpgradeMark[]
+     */
+    public function store_candidates(int $client_id): array
+    {
+        return ClientUpgradeMark::where('client_id', $client_id)->where('target', 'tienda')->whereNull('resolved_at')
+            ->whereNull('owner_notice_id')->orderBy('id')->get()
+            ->filter(function (ClientUpgradeMark $mark) {
+                return $this->store_commits($mark) !== [];
+            })->values()->all();
+    }
+
+    /**
+     * Lee y consulta GitHub, SIN escribir: cuáles candidatas están contenidas en la versión que instaló la corrida y
+     * cuáles de esas la tienda ya tenía de antes.
+     *
+     * "Ya estaba" es: todos sus commits en la versión de partida; o, sin versión de partida conocida, una corrida
+     * anterior completada de la tienda posterior al merge (pudo llegar por ahí). Sin caída a fecha: si GitHub falla,
+     * lanza y no se afirma nada.
+     *
+     * @param ClientEcommerceInstallation $run        Corrida completada, con versión.
+     * @param ClientUpgradeMark[]         $candidates Las de {@see self::store_candidates()}.
+     *
+     * @return array<int, bool> Por id de marca contenida: true si la tienda ya la tenía.
+     */
+    public function evaluate_store_marks(ClientEcommerceInstallation $run, array $candidates): array
+    {
+        $to = EcommerceVersion::findOrFail($run->ecommerce_version_id);
+        $from = $run->from_ecommerce_version_id === null ? null : EcommerceVersion::find($run->from_ecommerce_version_id);
+        $contained = [];
+        foreach ($candidates as $mark) {
+            if (! $this->commits_in_version($mark, (string) $to->version)) {
+                continue;
+            }
+            if ($from !== null) {
+                $already = $this->commits_in_version($mark, (string) $from->version);
+            } else {
+                $already = ClientEcommerceInstallation::where('client_ecommerce_id', $run->client_ecommerce_id)
+                    ->where('id', '<', $run->id)->where('status', 'completada')
+                    ->where('finished_at', '>', $mark->merged_at ?: $mark->created_at)->exists();
+            }
+            $contained[(int) $mark->id] = $already;
+        }
+
+        return $contained;
+    }
+
+    /**
+     * Resuelve como instaladas las marcas de tienda contenidas en una corrida. Va dentro de la transacción de quien
+     * arma el aviso, con las filas ya bloqueadas.
+     *
+     * @param ClientEcommerceInstallation $run
+     * @param ClientUpgradeMark[]         $marks     Marcas abiertas y contenidas.
+     * @param int[]                       $notified  Ids de las que entran en el aviso.
+     * @param int|null                    $notice_id Fila del aviso (null si no hay nada que avisar).
+     * @param array<int, string>          $notes     Por id: por qué no se avisó.
+     *
+     * @return void
+     */
+    public function resolve_store_marks(ClientEcommerceInstallation $run, array $marks, array $notified, ?int $notice_id, array $notes): void
+    {
+        $client_ids = [];
+        foreach ($marks as $mark) {
+            $mark->update([
+                'resolved_at' => now(),
+                'resolved_reason' => 'instalada',
+                'resolved_ecommerce_version_id' => (int) $run->ecommerce_version_id,
+                'resolution_note' => isset($notes[$mark->id]) ? mb_substr($notes[$mark->id], 0, 300) : null,
+                'owner_notice_id' => in_array((int) $mark->id, $notified, true) ? $notice_id : null,
+            ]);
+            if ($mark->support_codex_mission_id !== null) {
+                $mission = SupportCodexMission::find($mark->support_codex_mission_id);
+                if ($mission !== null) {
+                    app(SupportMissionDeliveryService::class)->mark_installed($mission);
+                }
+            }
+            $client_ids[(int) $mark->client_id] = true;
+        }
+        foreach (array_keys($client_ids) as $client_id) {
+            $this->sync_client_flag($client_id);
+        }
+    }
+
+    /**
+     * Commits de tienda de una marca.
+     *
+     * @param ClientUpgradeMark $mark
+     *
+     * @return array<string, string>
+     */
+    private function store_commits(ClientUpgradeMark $mark): array
+    {
+        return array_intersect_key($mark->commits ?: [], array_flip(ClientUpgradeMark::REPOS_POR_TARGET['tienda']));
+    }
+
+    /**
+     * Si todos los commits de tienda de la marca están en el tag de la versión.
+     *
+     * @param ClientUpgradeMark $mark
+     * @param string            $version
+     *
+     * @return bool
+     */
+    private function commits_in_version(ClientUpgradeMark $mark, string $version): bool
+    {
+        $github = app(ReleaseArtifactService::class);
+        foreach ($this->store_commits($mark) as $repo => $sha) {
+            if (! $github->commit_in_tag($repo, $sha, $version)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

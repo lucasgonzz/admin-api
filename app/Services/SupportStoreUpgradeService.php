@@ -164,7 +164,13 @@ class SupportStoreUpgradeService
     private function healthy(Scheduled $row): bool
     {
         $store = ClientEcommerce::find($row->client_ecommerce_id);
-        if ($store === null || parse_url($store->spa_url, PHP_URL_SCHEME) !== 'https' || parse_url($store->api_url, PHP_URL_SCHEME) !== 'https') { return false; }
+        return $store !== null && $this->store_serves_version($store, (string) $row->version);
+    }
+
+    /** Si la tienda publicada responde con esa versión: version.json, la SPA y su API de comercio. */
+    public function store_serves_version(ClientEcommerce $store, string $expected): bool
+    {
+        if (parse_url($store->spa_url, PHP_URL_SCHEME) !== 'https' || parse_url($store->api_url, PHP_URL_SCHEME) !== 'https') { return false; }
         try {
             $http = Http::timeout(5)->withOptions(['allow_redirects' => false]);
             $version = $http->get(rtrim($store->spa_url, '/') . '/version.json');
@@ -172,7 +178,7 @@ class SupportStoreUpgradeService
             $api = rtrim($store->api_url, '/');
             if (substr($api, -7) !== '/public') { $api .= '/public'; }
             $commerce = $http->get($api . '/api/commerce/' . (int) $store->client->user_id);
-            return $version->successful() && $version->json('version') === $row->version && $page->successful()
+            return $version->successful() && $version->json('version') === $expected && $page->successful()
                 && preg_match('/\bid=["\']app["\']/', $page->body()) && $commerce->successful() && is_array($commerce->json('commerce'));
         } catch (\Throwable $error) { return false; }
     }

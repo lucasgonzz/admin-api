@@ -5,12 +5,19 @@ namespace App\Services;
 use App\Mail\ClientVersionUpgradeMail;
 use App\Mail\Helpers\RechazosDeCorreoHelper;
 use App\Models\Client;
+use App\Models\ClientEcommerce;
+use App\Models\ClientEcommerceInstallation;
+use App\Models\ClientUpgradeMark;
 use App\Models\ClientUpgradeNotice;
 use App\Models\ClientVersionUpgrade;
+use App\Models\EcommerceImplementation;
+use App\Models\EcommerceVersion;
 use App\Models\Implementation;
+use App\Models\SupportCodexScheduledUpgrade;
 use App\Models\Version;
 use App\Models\VersionNotification;
 use App\Models\WhatsappConfig;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 
@@ -44,6 +51,11 @@ use Illuminate\Support\Facades\Mail;
  *      demostró funcionar no puede quedar grabada como la del dueño.
  *   5. **El WhatsApp, y solo si el mail salió.** 🔴 El mensaje dice "te mandamos un mail":
  *      mandarlo sin haber mandado el mail es mentirle al dueño.
+ *
+ * **Aviso de TIENDA** (misión aviso-actualizacion-tienda, 10/12/2026): {@see self::avisar_tienda()}. Se avisa lo
+ * que el cliente pidió y quedó instalado por una corrida de ecommerce, con el texto que se escribió para él en la
+ * marca. Antes de resolver o avisar algo se comprueba que la tienda responda con la versión nueva y que el commit
+ * esté en esa versión: acá un error es decirle a un dueño que algo quedó arreglado sin saberlo.
  *
  * 🔴 **Nada de acá puede hacer fallar un upgrade.** Cuando esto corre, el upgrade ya cerró bien;
  * el aviso es un extra. Todo lo que falle queda en la fila con el motivo y no se propaga.
@@ -285,6 +297,10 @@ class AvisoDeActualizacionService
            que quedó debiendo el mail (`sin_mail`, `error`, un `pendiente` que la cola nunca levantó)
            y cuyo cliente después entró en implementación NO se manda. Si el mail ya salió
            (`mail_enviado_at`), lo que falta es solo el WhatsApp de ese mismo aviso y sigue su curso. */
+        if ($aviso->es_de_tienda()) {
+            return $this->reintentar_tienda($aviso);
+        }
+
         if ($aviso->mail_pendiente() && self::tiene_implementacion_abierta((int) $aviso->client_id)) {
             $this->omitir_por_implementacion($aviso);
 
@@ -303,14 +319,387 @@ class AvisoDeActualizacionService
     }
 
     /**
-     * Resuelve el cliente y corre el aviso, atajando cualquier caída.
+     * Evalúa una corrida de actualización de tienda que terminó bien y, si instaló algo que el cliente pidió y tiene
+     * texto para él, le avisa. En el mismo paso resuelve las marcas contenidas.
      *
-     * @param ClientVersionUpgrade $upgrade
-     * @param ClientUpgradeNotice  $aviso
+     * @param ClientEcommerceInstallation $installation Corrida de la tienda.
+     *
+     * @return ClientUpgradeNotice|null La fila del aviso, o null si no había nada que anotar.
+     */
+    public function avisar_tienda(ClientEcommerceInstallation $installation): ?ClientUpgradeNotice
+    {
+        $installation = $installation->fresh();
+        $tienda = $installation === null ? null : $this->tienda_a_la_que_avisar($installation);
+
+        if ($tienda === null) {
+            return null;
+        }
+
+        $existente = ClientUpgradeNotice::where('client_ecommerce_installation_id', $installation->id)->first();
+
+        if ($existente instanceof ClientUpgradeNotice) {
+            if (! $existente->esta_pendiente() || ! $this->tiene_marcas($existente)) {
+                return null;
+            }
+
+            if ($this->tiene_implementacion_de_cualquiera((int) $existente->client_id)) {
+                $this->omitir_por_implementacion($existente);
+
+                return $existente;
+            }
+
+            return $this->ejecutar(null, $existente);
+        }
+
+        $aviso = $this->evaluar_tienda($installation, $tienda, null);
+
+        return $aviso !== null && $aviso->esta_pendiente() ? $this->ejecutar(null, $aviso) : $aviso;
+    }
+
+    /**
+     * La tienda de una corrida, sólo si la corrida es de las que se le cuentan al dueño. No escribe nada.
+     *
+     * @param ClientEcommerceInstallation $installation
+     *
+     * @return ClientEcommerce|null
+     */
+    private function tienda_a_la_que_avisar(ClientEcommerceInstallation $installation): ?ClientEcommerce
+    {
+        $tienda = ClientEcommerce::find($installation->client_ecommerce_id);
+        $soporte = SupportCodexScheduledUpgrade::where('ecommerce_installation_id', $installation->id)->first();
+        $motivo = null;
+
+        if ($installation->mode !== 'update' || $installation->status !== 'completada') {
+            $motivo = 'no es una actualización completada';
+        } elseif ($installation->ecommerce_version_id === null) {
+            $motivo = 'la corrida no tiene versión (vía vieja)';
+        } elseif ($tienda === null || $tienda->client_id === null) {
+            $motivo = 'la tienda no es de un cliente';
+        } elseif ((int) $tienda->ecommerce_version_id !== (int) $installation->ecommerce_version_id) {
+            $motivo = 'la tienda ya no está en la versión de la corrida';
+        } elseif (ClientEcommerceInstallation::where('client_ecommerce_id', $tienda->id)->where('id', '>', $installation->id)
+            ->whereIn('status', ['pendiente', 'instalando', 'completada'])->exists()) {
+            $motivo = 'hay una corrida más nueva, que evalúa por su cuenta';
+        } elseif ($soporte !== null && $soporte->status !== SupportCodexScheduledUpgrade::VERIFIED) {
+            $motivo = 'la corrida es de soporte programado y todavía no está verificada';
+        }
+
+        if ($motivo === null) {
+            return $tienda;
+        }
+
+        Log::channel('daily')->info('AvisoDeActualizacion: la corrida de tienda no se evalúa: ' . $motivo . '.', [
+            'client_ecommerce_installation_id' => $installation->id,
+        ]);
+
+        return null;
+    }
+
+    /**
+     * Verifica la tienda y los commits, resuelve las marcas contenidas y deja anotado el aviso.
+     *
+     * @param ClientEcommerceInstallation $installation
+     * @param ClientEcommerce             $tienda
+     * @param ClientUpgradeNotice|null    $fila         Fila que quedó en error y se está reintentando.
      *
      * @return ClientUpgradeNotice|null
      */
-    private function ejecutar(ClientVersionUpgrade $upgrade, ClientUpgradeNotice $aviso): ?ClientUpgradeNotice
+    private function evaluar_tienda(
+        ClientEcommerceInstallation $installation,
+        ClientEcommerce $tienda,
+        ?ClientUpgradeNotice $fila
+    ): ?ClientUpgradeNotice {
+        $marcas_service = app(ClientUpgradeMarkService::class);
+        $client_id = (int) $tienda->client_id;
+        $candidatas = $marcas_service->store_candidates($client_id);
+
+        if (empty($candidatas)) {
+            return $this->sin_nada_para_avisar($fila);
+        }
+
+        $version = EcommerceVersion::find($installation->ecommerce_version_id);
+
+        if ($version === null || ! app(SupportStoreUpgradeService::class)->store_serves_version($tienda, (string) $version->version)) {
+            return $this->no_se_pudo_comprobar(
+                $installation,
+                $client_id,
+                $candidatas,
+                'La tienda no respondió con la versión ' . ($version === null ? '?' : $version->version)
+                . ': no se resolvió ni se avisó nada.',
+                $fila
+            );
+        }
+
+        try {
+            $contenidas = $marcas_service->evaluate_store_marks($installation, $candidatas);
+        } catch (\Throwable $exception) {
+            return $this->no_se_pudo_comprobar(
+                $installation,
+                $client_id,
+                $candidatas,
+                'No se pudo comprobar en GitHub qué trae la versión ' . $version->version
+                . ': no se resolvió ni se avisó nada. ' . $exception->getMessage(),
+                $fila
+            );
+        }
+
+        return DB::transaction(function () use ($installation, $tienda, $client_id, $contenidas, $marcas_service, $fila) {
+            ClientEcommerce::whereKey($tienda->id)->lockForUpdate()->first();
+
+            /* Con la tienda bloqueada: si otro proceso ya anotó o ya trabajó esta corrida, manda lo suyo. */
+            $existente = ClientUpgradeNotice::where('client_ecommerce_installation_id', $installation->id)
+                ->lockForUpdate()->first();
+
+            if ($existente !== null && ($fila === null || $this->tiene_marcas($existente))) {
+                return $existente;
+            }
+
+            $marcas = ClientUpgradeMark::whereIn('id', array_keys($contenidas))->whereNull('resolved_at')
+                ->whereNull('owner_notice_id')->orderBy('id')->lockForUpdate()->get()->all();
+            $soporte = SupportCodexScheduledUpgrade::where('ecommerce_installation_id', $installation->id)->first();
+            $avisables = [];
+            $notas = [];
+
+            foreach ($marcas as $marca) {
+                if ($contenidas[$marca->id]) {
+                    $notas[$marca->id] = 'No se avisó: la tienda ya lo tenía antes de esta actualización.';
+                } elseif ($soporte !== null && (int) $marca->support_ticket_id === (int) $soporte->support_ticket_id) {
+                    $notas[$marca->id] = 'No se avisó por mail: se comunica en el ticket de soporte.';
+                } elseif (! $marca->has_owner_text()) {
+                    $notas[$marca->id] = 'No se avisó: la marca no tiene texto para el dueño.';
+                } else {
+                    $avisables[] = (int) $marca->id;
+                }
+            }
+
+            $aviso = null;
+
+            if (! empty($avisables)) {
+                $aviso = $this->fila_de_tienda($installation, $client_id, $existente);
+
+                if ($this->tiene_implementacion_de_cualquiera($client_id)) {
+                    $aviso->save();
+                    $this->omitir_por_implementacion($aviso);
+                } else {
+                    $aviso->estado = ClientUpgradeNotice::ESTADO_PENDIENTE;
+                    $aviso->error  = null;
+                    $aviso->save();
+                }
+            }
+
+            $marcas_service->resolve_store_marks($installation, $marcas, $avisables, $aviso === null ? null : (int) $aviso->id, $notas);
+
+            return $aviso !== null ? $aviso : $this->sin_nada_para_avisar($existente);
+        });
+    }
+
+    /**
+     * La fila del aviso de una corrida: la que ya existía o una nueva sin guardar.
+     *
+     * @param ClientEcommerceInstallation $installation
+     * @param int                         $client_id
+     * @param ClientUpgradeNotice|null    $existente
+     *
+     * @return ClientUpgradeNotice
+     */
+    private function fila_de_tienda(
+        ClientEcommerceInstallation $installation,
+        int $client_id,
+        ?ClientUpgradeNotice $existente
+    ): ClientUpgradeNotice {
+        if ($existente !== null) {
+            return $existente;
+        }
+
+        $client = Client::find($client_id);
+
+        $aviso = new ClientUpgradeNotice();
+        $aviso->client_ecommerce_installation_id = (int) $installation->id;
+        $aviso->client_id = $client_id;
+        $aviso->email     = ClientContactEmailResolver::mail_valido($client === null ? null : $client->email);
+
+        return $aviso;
+    }
+
+    /**
+     * La tienda o GitHub no dejaron comprobar nada. Sólo queda una fila si había algo que contarle al dueño: es lo
+     * que el reporte muestra y `aviso-actualizacion:reintentar` levanta. Ninguna marca se resuelve.
+     *
+     * @param ClientEcommerceInstallation $installation
+     * @param int                         $client_id
+     * @param ClientUpgradeMark[]         $candidatas
+     * @param string                      $motivo
+     * @param ClientUpgradeNotice|null    $fila
+     *
+     * @return ClientUpgradeNotice|null
+     */
+    private function no_se_pudo_comprobar(
+        ClientEcommerceInstallation $installation,
+        int $client_id,
+        array $candidatas,
+        string $motivo,
+        ?ClientUpgradeNotice $fila
+    ): ?ClientUpgradeNotice {
+        Log::channel('daily')->warning('AvisoDeActualizacion: ' . $motivo, [
+            'client_ecommerce_installation_id' => $installation->id,
+            'client_id'                        => $client_id,
+        ]);
+
+        $hay_texto = false;
+
+        foreach ($candidatas as $marca) {
+            $hay_texto = $hay_texto || $marca->has_owner_text();
+        }
+
+        if (! $hay_texto) {
+            return $fila;
+        }
+
+        return $this->cerrar_con_error($this->fila_de_tienda($installation, $client_id, $fila), $motivo);
+    }
+
+    /**
+     * Cierra una fila reintentada a la que ya no le queda nada que contar.
+     *
+     * @param ClientUpgradeNotice|null $fila
+     *
+     * @return ClientUpgradeNotice|null
+     */
+    private function sin_nada_para_avisar(?ClientUpgradeNotice $fila): ?ClientUpgradeNotice
+    {
+        if ($fila !== null && $fila->mail_pendiente() && ! $this->tiene_marcas($fila)) {
+            $fila->estado = ClientUpgradeNotice::ESTADO_SIN_NOVEDADES;
+            $fila->error  = 'No quedó nada de esta actualización de tienda para contarle al dueño.';
+            $fila->save();
+        }
+
+        return $fila;
+    }
+
+    /**
+     * Reintento de un aviso de tienda. Con marcas vinculadas se manda sólo lo que falta; sin marcas (quedó en
+     * `error` antes de resolver nada) se vuelve a evaluar la corrida entera sobre la misma fila.
+     *
+     * @param ClientUpgradeNotice $aviso
+     *
+     * @return ClientUpgradeNotice
+     */
+    private function reintentar_tienda(ClientUpgradeNotice $aviso): ClientUpgradeNotice
+    {
+        if ($this->tiene_marcas($aviso)) {
+            if ($aviso->mail_pendiente() && $this->tiene_implementacion_de_cualquiera((int) $aviso->client_id)) {
+                $this->omitir_por_implementacion($aviso);
+
+                return $aviso;
+            }
+
+            $resultado = $this->ejecutar(null, $aviso);
+
+            return $resultado !== null ? $resultado : $aviso;
+        }
+
+        $installation = ClientEcommerceInstallation::find($aviso->client_ecommerce_installation_id);
+
+        if (! $installation instanceof ClientEcommerceInstallation) {
+            return $this->cerrar_con_error($aviso, 'La corrida de tienda de este aviso ya no existe.');
+        }
+
+        $tienda = $this->tienda_a_la_que_avisar($installation);
+
+        if ($tienda === null) {
+            $aviso->error = 'Esta corrida ya no se evalúa (hay una más nueva o la tienda cambió de versión).';
+            $aviso->save();
+
+            return $aviso;
+        }
+
+        $evaluado = $this->evaluar_tienda($installation, $tienda, $aviso);
+
+        if ($evaluado === null) {
+            return $aviso;
+        }
+
+        if (! $evaluado->esta_pendiente()) {
+            return $evaluado;
+        }
+
+        $resultado = $this->ejecutar(null, $evaluado);
+
+        return $resultado !== null ? $resultado : $evaluado;
+    }
+
+    /**
+     * Si el aviso de tienda ya tiene marcas vinculadas (o sea, la corrida se evaluó).
+     *
+     * @param ClientUpgradeNotice $aviso
+     *
+     * @return bool
+     */
+    private function tiene_marcas(ClientUpgradeNotice $aviso): bool
+    {
+        return ClientUpgradeMark::where('owner_notice_id', $aviso->id)->exists();
+    }
+
+    /**
+     * Implementación abierta del sistema o de la tienda: todavía no se le entregó.
+     *
+     * @param int $client_id
+     *
+     * @return bool
+     */
+    private function tiene_implementacion_de_cualquiera(int $client_id): bool
+    {
+        return self::tiene_implementacion_abierta($client_id)
+            || EcommerceImplementation::where('client_id', $client_id)->where('status', 'in_progress')->exists();
+    }
+
+    /**
+     * Lo que se le cuenta al dueño: los textos de las marcas que entraron en este aviso.
+     *
+     * @param ClientUpgradeNotice $aviso
+     *
+     * @return array<int, array<string, string>> Cada ítem: title, body.
+     */
+    private function novedades_de_tienda(ClientUpgradeNotice $aviso): array
+    {
+        $salida = [];
+
+        foreach (ClientUpgradeMark::where('owner_notice_id', $aviso->id)->orderBy('id')->get() as $marca) {
+            $salida[] = [
+                'title' => (string) $marca->owner_notice_title,
+                'body'  => (string) $marca->owner_notice_body,
+            ];
+        }
+
+        return $salida;
+    }
+
+    /**
+     * El texto del WhatsApp de tienda con la ventana de 24 hs abierta.
+     *
+     * @param string|null $casilla Dirección a la que salió el mail.
+     *
+     * @return string
+     */
+    private function texto_del_whatsapp_de_tienda(?string $casilla): string
+    {
+        $donde = $casilla !== null && trim($casilla) !== ''
+            ? ' a ' . trim($casilla)
+            : '';
+
+        return 'Hola! Te actualizamos la tienda online con lo que nos pediste. Te mandamos un mail' . $donde
+            . ' con el detalle.';
+    }
+
+    /**
+     * Resuelve el cliente y corre el aviso, atajando cualquier caída.
+     *
+     * @param ClientVersionUpgrade|null $upgrade Null en los avisos de tienda.
+     * @param ClientUpgradeNotice       $aviso
+     *
+     * @return ClientUpgradeNotice|null
+     */
+    private function ejecutar(?ClientVersionUpgrade $upgrade, ClientUpgradeNotice $aviso): ?ClientUpgradeNotice
     {
         $client = Client::find($aviso->client_id);
 
@@ -322,7 +711,8 @@ class AvisoDeActualizacionService
             return $this->trabajar($upgrade, $client, $aviso);
         } catch (\Throwable $exception) {
             Log::channel('daily')->error('AvisoDeActualizacion: el aviso se cayó entero.', [
-                'client_version_upgrade_id' => $upgrade->id,
+                'client_version_upgrade_id' => $aviso->client_version_upgrade_id,
+                'client_ecommerce_installation_id' => $aviso->client_ecommerce_installation_id,
                 'client_id'                 => $client->id,
                 'error'                     => $exception->getMessage(),
             ]);
@@ -341,14 +731,14 @@ class AvisoDeActualizacionService
      * `enviado` con el WhatsApp debiendo, que es el caso exacto que este canal produce cuando la
      * plantilla de Meta todavía no está creada.
      *
-     * @param ClientVersionUpgrade $upgrade
-     * @param Client               $client
-     * @param ClientUpgradeNotice  $aviso
+     * @param ClientVersionUpgrade|null $upgrade Null en los avisos de tienda.
+     * @param Client                    $client
+     * @param ClientUpgradeNotice       $aviso
      *
      * @return ClientUpgradeNotice
      */
     private function trabajar(
-        ClientVersionUpgrade $upgrade,
+        ?ClientVersionUpgrade $upgrade,
         Client $client,
         ClientUpgradeNotice $aviso
     ): ClientUpgradeNotice {
@@ -376,7 +766,9 @@ class AvisoDeActualizacionService
             $aviso->email = $casilla;
 
             /* 3. Las novedades de las versiones que trajo ESTE upgrade, para ESTE cliente. */
-            $novedades = $this->novedades_del_upgrade($upgrade, $client);
+            $novedades = $aviso->es_de_tienda()
+                ? $this->novedades_de_tienda($aviso)
+                : $this->novedades_del_upgrade($upgrade, $client);
 
             if (empty($novedades)) {
                 $aviso->estado = ClientUpgradeNotice::ESTADO_SIN_NOVEDADES;
@@ -403,11 +795,10 @@ class AvisoDeActualizacionService
             }
 
             try {
-                Mail::mailer(self::MAILER)->to($casilla)->send(ClientVersionUpgradeMail::armar(
-                    $client->resolve_display_name(),
-                    $this->version_de_destino($upgrade),
-                    $novedades
-                ));
+                $mail = $aviso->es_de_tienda()
+                    ? ClientVersionUpgradeMail::armar_tienda($client->resolve_display_name(), $novedades)
+                    : ClientVersionUpgradeMail::armar($client->resolve_display_name(), $this->version_de_destino($upgrade), $novedades);
+                Mail::mailer(self::MAILER)->to($casilla)->send($mail);
             } catch (\Throwable $exception) {
                 Log::channel('daily')->error('AvisoDeActualizacion: no se pudo mandar el mail.', [
                     'client_id' => $client->id,
@@ -606,7 +997,9 @@ class AvisoDeActualizacionService
             if ($abierta) {
                 $whatsapp_message_id = $this->whatsapp->send_text(
                     $telefono,
-                    $this->texto_del_whatsapp($aviso->email),
+                    $aviso->es_de_tienda()
+                        ? $this->texto_del_whatsapp_de_tienda($aviso->email)
+                        : $this->texto_del_whatsapp($aviso->email),
                     'Aviso de actualización al cliente ' . $client->id
                 );
             } else {
@@ -616,13 +1009,18 @@ class AvisoDeActualizacionService
                  * creada en Meta lo rechaza Meta; inventarle un nombre por defecto sería garantizar
                  * el rechazo y encima ensuciar la calidad del número.
                  */
-                $plantilla = AsistenteWhatsappSettings::plantilla_de_actualizaciones();
+                $plantilla = $aviso->es_de_tienda()
+                    ? AsistenteWhatsappSettings::plantilla_de_actualizaciones_de_tienda()
+                    : AsistenteWhatsappSettings::plantilla_de_actualizaciones();
+                $clave_de_la_plantilla = $aviso->es_de_tienda()
+                    ? AsistenteWhatsappSettings::KEY_ACTUALIZACION_TIENDA_TEMPLATE_NAME
+                    : AsistenteWhatsappSettings::KEY_ACTUALIZACION_TEMPLATE_NAME;
 
                 if ($plantilla === '') {
                     $this->anotar_en_el_aviso(
                         $aviso,
                         'La ventana de 24 hs está cerrada y todavía no hay plantilla de Meta cargada '
-                        . 'en el AdminSetting "' . AsistenteWhatsappSettings::KEY_ACTUALIZACION_TEMPLATE_NAME
+                        . 'en el AdminSetting "' . $clave_de_la_plantilla
                         . '", así que el WhatsApp quedó pendiente. El mail sí salió.'
                     );
 
@@ -634,7 +1032,9 @@ class AvisoDeActualizacionService
                     $plantilla,
                     // Una sola variable: el nombre del negocio.
                     [$client->resolve_display_name()],
-                    AsistenteWhatsappSettings::idioma_de_la_plantilla_de_actualizaciones(),
+                    $aviso->es_de_tienda()
+                        ? AsistenteWhatsappSettings::idioma_de_la_plantilla_de_actualizaciones_de_tienda()
+                        : AsistenteWhatsappSettings::idioma_de_la_plantilla_de_actualizaciones(),
                     'Aviso de actualización al cliente ' . $client->id
                 );
             }

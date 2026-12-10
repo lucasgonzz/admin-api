@@ -202,7 +202,9 @@ class ReintentarAvisoDeActualizacionCommand extends Command
         }
 
         $this->line('Cliente: ' . $client->resolve_display_name() . ' (#' . $client->id . ')');
-        $this->line('Aviso #' . $aviso->id . ' de la actualización #' . $aviso->client_version_upgrade_id
+        $this->line('Aviso #' . $aviso->id . ($aviso->es_de_tienda()
+            ? ' de la actualización de tienda (corrida #' . $aviso->client_ecommerce_installation_id . ')'
+            : ' de la actualización #' . $aviso->client_version_upgrade_id)
             . ', estado "' . $aviso->estado . '".');
         $this->line('Falta: ' . $que_falta . '.');
 
@@ -268,7 +270,7 @@ class ReintentarAvisoDeActualizacionCommand extends Command
                 ClientUpgradeNotice::ESTADO_ERROR,
                 ClientUpgradeNotice::ESTADO_SIN_NOVEDADES,
             ])
-            ->with(['client', 'client_version_upgrade.to_version'])
+            ->with(['client', 'client_version_upgrade.to_version', 'client_ecommerce_installation.ecommerce_version'])
             ->orderByDesc('id');
     }
 
@@ -295,7 +297,7 @@ class ReintentarAvisoDeActualizacionCommand extends Command
     {
         return ClientUpgradeNotice::query()
             ->esperandoALaCola()
-            ->with(['client', 'client_version_upgrade.to_version'])
+            ->with(['client', 'client_version_upgrade.to_version', 'client_ecommerce_installation.ecommerce_version'])
             ->orderByDesc('id');
     }
 
@@ -319,7 +321,7 @@ class ReintentarAvisoDeActualizacionCommand extends Command
                     $con_personal->whereNotNull('asistente_phone')->where('asistente_phone', '!=', '');
                 });
             })
-            ->with(['client', 'client_version_upgrade.to_version'])
+            ->with(['client', 'client_version_upgrade.to_version', 'client_ecommerce_installation.ecommerce_version'])
             ->orderByDesc('id');
     }
 
@@ -336,7 +338,14 @@ class ReintentarAvisoDeActualizacionCommand extends Command
         $upgrade = $aviso->client_version_upgrade;
 
         $version = '';
-        if (! is_null($upgrade) && ! is_null($upgrade->to_version)) {
+        $origen  = '#' . $aviso->client_version_upgrade_id;
+        if ($aviso->es_de_tienda()) {
+            $corrida = $aviso->client_ecommerce_installation;
+            $origen  = 'tienda #' . $aviso->client_ecommerce_installation_id;
+            if (! is_null($corrida) && ! is_null($corrida->ecommerce_version)) {
+                $version = (string) $corrida->ecommerce_version->version;
+            }
+        } elseif (! is_null($upgrade) && ! is_null($upgrade->to_version)) {
             $version = (string) $upgrade->to_version->version;
         }
 
@@ -349,7 +358,7 @@ class ReintentarAvisoDeActualizacionCommand extends Command
             '#' . $aviso->id,
             is_null($client) ? '(sin cliente)' : (string) $client->slug,
             is_null($client) ? '' : $client->resolve_display_name(),
-            '#' . $aviso->client_version_upgrade_id,
+            $origen,
             $version,
             (string) $aviso->estado,
             $motivo,
