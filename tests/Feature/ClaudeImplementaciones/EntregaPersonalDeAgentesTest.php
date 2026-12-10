@@ -112,15 +112,119 @@ class EntregaPersonalDeAgentesTest extends BaseDeImplementaciones
         $this->assertArrayNotHasKey('onboarding_completado', $guardado, 'El rechazo no escribe una entrega que no ocurrió.');
     }
 
-    public function test_pdf_no_se_registra_antes_de_la_entrega_ni_sin_url_https(): void
+    /** Lee el data guardado de la etapa 1 de una implementación (para comprobar que un rechazo no escribe). */
+    private function data_etapa_uno(int $id): ?array
+    {
+        return AgentImplementationStage::where('agent_implementation_id', $id)->where('stage_number', 1)->first()->data;
+    }
+
+    /** URL de guía válida (HTTPS, path terminado en .pdf) para los casos del PDF. */
+    private function url_pdf(): string
+    {
+        return 'https://admin.ejemplo.test/api/guias/agentes-ia-primeros-pasos.pdf';
+    }
+
+    public function test_pdf_sin_url_https_pdf_valida_se_rechaza_y_no_escribe_aun_sin_entrega(): void
     {
         $id = $this->alta();
+        // Estado previo conocido de la etapa 1: sólo un hito de WhatsApp.
+        $this->postJson(self::RUTA . '/' . $id . '/stages/1', ['status' => 'in_progress', 'data' => ['version_ok' => true]], $this->headers())->assertStatus(200);
+        $antes = $this->data_etapa_uno($id);
+
+        // PDF sin ninguna URL: sigue siendo 422 (ahora por falta de URL, ya no por falta de entrega).
         $this->postJson(self::RUTA . '/' . $id . '/stages/1', ['status' => 'in_progress', 'data' => ['pdf_agentes_enviado' => true]], $this->headers())->assertStatus(422);
-        $data = $this->entrega();
-        foreach ([null, 'http://admin.ejemplo.test/guia.pdf', 'https://admin.ejemplo.test/guia.html'] as $url) {
-            $data['pdf_agentes_url'] = $url;
-            $this->postJson(self::RUTA . '/' . $id . '/stages/1', ['status' => 'completed', 'data' => $data], $this->headers())->assertStatus(422);
+        $this->assertSame($antes, $this->data_etapa_uno($id));
+
+        $invalidas = [
+            null,
+            '',
+            'no es una url',
+            'http://admin.ejemplo.test/guia.pdf',
+            'https://admin.ejemplo.test/guia.html',
+            'https://admin.ejemplo.test/guia.pdf.html',
+            'https://admin.ejemplo.test/x?f=a.pdf',
+        ];
+        // Con la entrega incompleta (sin onboarding) y con la entrega completa, la URL inválida se rechaza igual.
+        foreach ([['pdf_agentes_enviado' => true], $this->entrega()] as $base) {
+            foreach ($invalidas as $url) {
+                $data = $base;
+                $data['pdf_agentes_url'] = $url;
+                $this->postJson(self::RUTA . '/' . $id . '/stages/1', ['status' => 'in_progress', 'data' => $data], $this->headers())->assertStatus(422);
+                $this->postJson(self::RUTA . '/' . $id . '/stages/1', ['status' => 'completed', 'data' => $data], $this->headers())->assertStatus(422);
+                $this->assertSame($antes, $this->data_etapa_uno($id), 'El rechazo no escribe nada en la etapa 1: ' . var_export($url, true));
+            }
         }
+    }
+
+    public function test_pdf_se_registra_sin_whatsapp_ni_onboarding_completos(): void
+    {
+        $id = $this->alta();
+        $this->postJson(self::RUTA . '/' . $id . '/stages/1', ['status' => 'in_progress', 'data' => ['pdf_agentes_enviado' => true, 'pdf_agentes_url' => $this->url_pdf()]], $this->headers())
+            ->assertStatus(200)
+            ->assertJsonPath('model.entrega_personal.completa', false)
+            ->assertJsonPath('model.entrega_personal.instancias.2.clave', 'guia')
+            ->assertJsonPath('model.entrega_personal.instancias.2.completa', true)
+            ->assertJsonPath('model.entrega_personal.instancias.0.completa', false);
+        $guardado = $this->data_etapa_uno($id);
+        $this->assertTrue($guardado['pdf_agentes_enviado']);
+        $this->assertSame($this->url_pdf(), $guardado['pdf_agentes_url']);
+        $this->assertArrayNotHasKey('onboarding_completado', $guardado, 'El onboarding no se acredita por registrar el PDF.');
+        $pendientes = $this->getJson(self::RUTA . '/' . $id, $this->headers())->json('model.entrega_personal.pendientes');
+        $this->assertContains('onboarding_completado', $pendientes);
+    }
+
+    public function test_con_pdf_registrado_y_onboarding_pendiente_no_se_completa_ni_se_avanza(): void
+    {
+        $id = $this->alta();
+        $data = $this->entrega();
+        $data['onboarding_completado'] = false;
+        // Se siembra el estado directo en la base: este test cubre las guardas que ya existen, no el registro del PDF.
+        $this->postJson(self::RUTA . '/' . $id . '/stages/1', ['status' => 'in_progress', 'data' => $data], $this->headers());
+        AgentImplementationStage::where('agent_implementation_id', $id)->where('stage_number', 1)->update(['data' => $data, 'status' => 'in_progress']);
+        $antes = $this->data_etapa_uno($id);
+
+        // CA3: completar la etapa 1 sigue exigiendo todos los hitos.
+        $respuesta = $this->postJson(self::RUTA . '/' . $id . '/stages/1', ['status' => 'completed'], $this->headers());
+        $respuesta->assertStatus(422);
+        $this->assertStringContainsString('onboarding_completado', $respuesta->getContent());
+        $this->assertNotSame('completed', AgentImplementationStage::where('agent_implementation_id', $id)->where('stage_number', 1)->value('status'));
+        $this->assertSame($antes, $this->data_etapa_uno($id));
+
+        // CA4: ninguna etapa 2..8 avanza mientras la entrega esté incompleta.
+        foreach (range(2, 8) as $etapa) {
+            $this->postJson(self::RUTA . '/' . $id . '/stages/' . $etapa, ['status' => 'in_progress'], $this->headers())
+                ->assertStatus(422)->assertJsonPath('motivo', 'avance_no_permitido');
+        }
+        $this->postJson(self::RUTA . '/' . $id . '/stages/1', ['status' => 'skipped'], $this->headers())->assertStatus(422);
+    }
+
+    public function test_lite_registra_el_pdf_sin_entrega_completa_y_no_habilita_etapas_siguientes(): void
+    {
+        $client = $this->crear_cliente('Lite con PDF');
+        $id = (int) $this->postJson(self::RUTA, ['client_id' => $client->id, 'paquete' => 'lite'], $this->headers())->assertStatus(201)->json('model.id');
+        $this->postJson(self::RUTA . '/' . $id . '/stages/1', ['status' => 'in_progress', 'data' => ['pdf_agentes_enviado' => true, 'pdf_agentes_url' => $this->url_pdf()]], $this->headers())
+            ->assertStatus(200)->assertJsonPath('model.entrega_personal.completa', false);
+        foreach (range(2, 8) as $etapa) {
+            $this->postJson(self::RUTA . '/' . $id . '/stages/' . $etapa, ['status' => 'in_progress'], $this->headers())->assertStatus(422);
+        }
+    }
+
+    public function test_pdf_enviado_no_booleano_no_acredita_ni_dispara_la_guarda(): void
+    {
+        $id = $this->alta();
+        // "true" como string no es === true: no exige URL, pero tampoco acredita la guía.
+        $this->postJson(self::RUTA . '/' . $id . '/stages/1', ['status' => 'in_progress', 'data' => ['pdf_agentes_enviado' => 'true']], $this->headers())
+            ->assertStatus(200)->assertJsonPath('model.entrega_personal.instancias.2.completa', false);
+        $this->postJson(self::RUTA . '/' . $id . '/stages/1', ['status' => 'in_progress', 'data' => ['pdf_agentes_enviado' => 'true', 'pdf_agentes_url' => $this->url_pdf()]], $this->headers())
+            ->assertStatus(200)->assertJsonPath('model.entrega_personal.instancias.2.completa', false);
+    }
+
+    public function test_catalogo_ya_no_dice_que_el_pdf_depende_de_whatsapp_y_onboarding(): void
+    {
+        // Se busca en todo el catálogo serializado para no depender de la posición del parámetro.
+        $catalogo = json_encode(config('claude_catalog'), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $this->assertStringNotContainsString('El PDF se registra después de WhatsApp y onboarding', $catalogo);
+        $this->assertStringContainsString('no depende de WhatsApp ni onboarding', $catalogo);
     }
 
     public function test_flujo_historico_conserva_avances_sin_fingir_entrega(): void
