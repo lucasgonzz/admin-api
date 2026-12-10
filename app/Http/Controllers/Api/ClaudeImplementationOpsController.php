@@ -19,6 +19,7 @@ use App\Models\DeploymentLog;
 use App\Models\EnvTemplate;
 use App\Models\Implementation;
 use App\Models\ImplementationFollowup;
+use App\Models\ImplementationEvent;
 use App\Models\ImplementationMail;
 use App\Models\ImplementationMessage;
 use App\Models\ImplementationStage;
@@ -28,6 +29,7 @@ use App\Models\Version;
 use App\Services\ClientEmpresaApiUrlResolver;
 use App\Services\HostingProvisioningStructure;
 use App\Services\ImplementacionMailService;
+use App\Services\ImplementationCancellationService;
 use App\Services\ImplementationActionService;
 use App\Services\ImplementationBroadcastService;
 use App\Services\ImplementationFollowups\ImplementationFollowupService;
@@ -370,6 +372,24 @@ class ClaudeImplementationOpsController extends Controller
     /** Patrón de `operation_id`: el mismo alfabeto que la clave idempotente de `support-codex/.../reply`. */
     const PATRON_DE_OPERATION_ID = '/^[A-Za-z0-9_-]+$/';
 
+    /**
+     * Lista blanca de `POST claude/implementations/{id}/cancel`. Cualquier otra clave es 422: un `force` o un `borrar`
+     * suelen ser alguien esperando que cancelar borre algo o fuerce un estado, y no lo hace.
+     *
+     * @var array<int, string>
+     */
+    const PARAMETROS_DE_LA_CANCELACION = ['reason', 'author', 'origin', 'dry_run'];
+
+    /**
+     * Lista blanca de `POST claude/implementations/{id}/reopen` (los mismos parámetros que la cancelación).
+     *
+     * @var array<int, string>
+     */
+    const PARAMETROS_DE_LA_REAPERTURA = ['reason', 'author', 'origin', 'dry_run'];
+
+    /** Cuántos eventos de la bitácora (cancelaciones y reaperturas) trae el estado, el más nuevo primero. */
+    const EVENTOS_DEL_ESTADO = 50;
+
     /** Lista blanca de la lectura del estado por id. */
     const PARAMETROS_DE_LA_LECTURA = ['include'];
 
@@ -591,6 +611,7 @@ class ClaudeImplementationOpsController extends Controller
         $respuesta['instalaciones'] = $client === null ? [] : $this->bloque_de_instalaciones($client, $con_logs);
         $respuesta['mails']         = $this->bloque_de_mails($implementation);
         $respuesta['entrantes']     = $this->bloque_de_entrantes($implementation);
+        $respuesta['eventos']       = $this->bloque_de_eventos($implementation);
 
         return $respuesta;
     }
@@ -621,6 +642,12 @@ class ClaudeImplementationOpsController extends Controller
             'form_submitted_at'      => $this->instante($implementation->form_submitted_at),
             'user_setup_executed_at' => $this->instante($implementation->user_setup_executed_at),
             'form_link'              => $implementation->form_link,
+            // Cancelación auditable (aditivo): null mientras no esté cancelada.
+            'cancelled_at'           => $this->instante($implementation->cancelled_at),
+            'cancelled_by'           => $implementation->cancelled_by,
+            'cancel_origin'          => $implementation->cancel_origin,
+            'cancel_reason'          => $implementation->cancel_reason,
+            'status_before_cancel'   => $implementation->status_before_cancel,
         ];
     }
 
@@ -2163,6 +2190,12 @@ class ClaudeImplementationOpsController extends Controller
      */
     protected function conflicto_de_avance(Implementation $implementation, $etapa_pedida)
     {
+        /* Cancelada: no se avanza nada (se repite adentro del lock, donde se llama de nuevo). */
+        $cancelada = $this->rechazo_si_esta_cancelada($implementation);
+        if ($cancelada !== null) {
+            return $cancelada;
+        }
+
         if ($implementation->status === 'completed') {
             return response()->json([
                 'error'             => 'La implementación ' . (int) $implementation->id . ' ya está completada: no hay etapa a la que avanzar. No se hizo nada.',
@@ -2415,6 +2448,12 @@ class ClaudeImplementationOpsController extends Controller
         $implementation = Implementation::find((int) $id);
         if ($implementation === null) {
             return $this->error_404('no existe la implementación ' . (int) $id);
+        }
+
+        /* Una cancelada no se opera (409), ni siquiera en simulacro: se reabre primero. */
+        $cancelada = $this->rechazo_si_esta_cancelada($implementation);
+        if ($cancelada !== null) {
+            return $cancelada;
         }
 
         $accion = (string) $request->input('accion');
@@ -2745,6 +2784,12 @@ class ClaudeImplementationOpsController extends Controller
             return $this->error_404('no existe la implementación ' . (int) $id);
         }
 
+        /* Una cancelada no se opera (409), ni siquiera en simulacro: se reabre primero. */
+        $cancelada = $this->rechazo_si_esta_cancelada($implementation);
+        if ($cancelada !== null) {
+            return $cancelada;
+        }
+
         $client = Client::find((int) $implementation->client_id);
         if ($client === null) {
             return $this->error_404('la implementación ' . (int) $id . ' apunta a un cliente que no existe');
@@ -2771,6 +2816,12 @@ class ClaudeImplementationOpsController extends Controller
 
         $resultado = DB::transaction(function () use ($implementation, $client, $marcar_colgadas) {
             $bloqueada = Implementation::query()->whereKey($implementation->id)->lockForUpdate()->first();
+
+            /* Cancelada mientras tanto: no se instala nada. */
+            $cancelada = $this->rechazo_si_esta_cancelada($bloqueada);
+            if ($cancelada !== null) {
+                return $cancelada;
+            }
 
             /* Todo lo que depende de un estado que puede haber cambiado (la etapa, las instalaciones) se
                vuelve a leer con la implementación bloqueada. */
@@ -3624,6 +3675,12 @@ class ClaudeImplementationOpsController extends Controller
             return $this->error_404('no existe la implementación ' . (int) $id);
         }
 
+        /* Una cancelada no se opera (409), ni siquiera en simulacro: se reabre primero. */
+        $cancelada = $this->rechazo_si_esta_cancelada($implementation);
+        if ($cancelada !== null) {
+            return $cancelada;
+        }
+
         $client = Client::find((int) $implementation->client_id);
         if ($client === null) {
             return $this->error_404('la implementación ' . (int) $id . ' apunta a un cliente que no existe');
@@ -3650,6 +3707,12 @@ class ClaudeImplementationOpsController extends Controller
 
         $resultado = DB::transaction(function () use ($implementation, $client, $reintentar, $conciliar) {
             $bloqueada = Implementation::query()->whereKey($implementation->id)->lockForUpdate()->first();
+
+            /* Cancelada mientras tanto: no se aplica nada. */
+            $cancelada = $this->rechazo_si_esta_cancelada($bloqueada);
+            if ($cancelada !== null) {
+                return $cancelada;
+            }
 
             $plan = $this->plan_del_user_setup($bloqueada, $client);
 
@@ -4246,6 +4309,12 @@ class ClaudeImplementationOpsController extends Controller
             return $this->error_404('no existe la implementación ' . (int) $id);
         }
 
+        /* Una cancelada no se opera (409), ni siquiera en simulacro: se reabre primero. */
+        $cancelada = $this->rechazo_si_esta_cancelada($implementation);
+        if ($cancelada !== null) {
+            return $cancelada;
+        }
+
         $client = Client::find((int) $implementation->client_id);
         if ($client === null) {
             return $this->error_404('la implementación ' . (int) $id . ' apunta a un cliente que no existe');
@@ -4475,6 +4544,12 @@ class ClaudeImplementationOpsController extends Controller
         $implementation = Implementation::find((int) $id);
         if ($implementation === null) {
             return $this->error_404('no existe la implementación ' . (int) $id);
+        }
+
+        /* Una cancelada no se opera (409), ni siquiera en simulacro: se reabre primero. */
+        $cancelada = $this->rechazo_si_esta_cancelada($implementation);
+        if ($cancelada !== null) {
+            return $cancelada;
         }
 
         $client = Client::find((int) $implementation->client_id);
@@ -4841,6 +4916,260 @@ class ClaudeImplementationOpsController extends Controller
                 'ayuda'                => 'GET claude/catalog describe cada parámetro de cada endpoint de implementaciones.',
             ]
         );
+    }
+
+    /* ==============================================================================================
+     | CANCELAR y REABRIR una implementación (misión cancelar-implementacion-auditable)
+     |============================================================================================= */
+
+    /**
+     * `POST claude/implementations/{id}/cancel` `{reason, author, origin?, dry_run?}`: cancela la implementación de forma
+     * auditable. NO borra nada, NO completa nada: cambia el estado a `cancelled`, guarda quién/desde dónde/cuándo/por qué y el
+     * estado previo, deja un evento y PAUSA (no termina) el seguimiento del cliente. Idempotente; una completada es 422; con
+     * una instalación o un user setup en curso es 409 `operacion_en_curso`. `dry_run` por defecto TRUE.
+     *
+     * @param Request    $request Body: reason, author, origin?, dry_run?.
+     * @param int|string $id      Id de la implementación (segmento de la URL).
+     *
+     * @return \Illuminate\Http\JsonResponse
+     */
+    public function cancel_json(Request $request, $id)
+    {
+        $rechazo = $this->rechazar_parametros_de_mas($request, self::PARAMETROS_DE_LA_CANCELACION, 'POST claude/implementations/{id}/cancel');
+        if ($rechazo !== null) {
+            return $rechazo;
+        }
+
+        $invalido = $this->validar_o_422($request, $this->reglas_de_la_cancelacion());
+        if ($invalido !== null) {
+            return $invalido;
+        }
+
+        $implementation = Implementation::find((int) $id);
+        if ($implementation === null) {
+            return $this->error_404('no existe la implementación ' . (int) $id);
+        }
+
+        $reason  = trim((string) $request->input('reason'));
+        $author  = trim((string) $request->input('author'));
+        $origin  = $this->texto_o_null($request->input('origin')) === null ? 'claude' : (string) $request->input('origin');
+        $dry_run = $this->resolver_dry_run($request);
+        $servicio = app(ImplementationCancellationService::class);
+
+        /* Lo que ya se sabe sin escribir: ya cancelada (idempotente) y completada (422). */
+        $plan = $servicio->plan_de_cancelacion($implementation);
+
+        if ($plan['estado'] === 'completada') {
+            return $this->error_422(
+                'La implementación ' . (int) $implementation->id . ' ya está completada: no se cancela una implementación terminada. No se hizo nada.',
+                ['motivo' => 'implementacion_completada', 'implementation_id' => (int) $implementation->id]
+            );
+        }
+
+        if ($plan['estado'] === 'cancelable') {
+            $en_curso = $this->operacion_en_curso($implementation);
+            if ($en_curso !== null) {
+                return response()->json([
+                    'error'             => 'Hay ' . $en_curso . ' en curso contra el sistema del cliente: esperá a que termine antes de cancelar. No se hizo nada.',
+                    'motivo'            => 'operacion_en_curso',
+                    'implementation_id' => (int) $implementation->id,
+                ], 409);
+            }
+        }
+
+        if ($dry_run) {
+            return response()->json([
+                'dry_run'             => true,
+                'implementation_id'   => (int) $implementation->id,
+                'de'                  => $plan['de'],
+                'a'                   => Implementation::STATUS_CANCELADA,
+                'ya_estaba_cancelada' => $plan['estado'] === 'ya_cancelada',
+                'seguimiento'         => $plan['seguimiento'],
+                'nota'                => 'Simulacro: no se canceló nada. Repetí con dry_run=false para cancelar. Cancelar no borra ni completa nada y se revierte con POST claude/implementations/{id}/reopen.',
+            ], 200);
+        }
+
+        $resultado = $servicio->cancelar((int) $implementation->id, $reason, $author, $origin);
+
+        if ($resultado['estado'] === 'completada') {
+            return $this->error_422(
+                'La implementación ' . (int) $implementation->id . ' ya está completada: no se cancela una implementación terminada. No se hizo nada.',
+                ['motivo' => 'implementacion_completada', 'implementation_id' => (int) $implementation->id]
+            );
+        }
+
+        if ($resultado['estado'] === 'no_existe') {
+            return $this->error_404('no existe la implementación ' . (int) $id);
+        }
+
+        return response()->json([
+            'dry_run'             => false,
+            'implementation'      => $this->bloque_de_la_implementacion($resultado['implementation']),
+            'evento'              => $this->bloque_de_un_evento($resultado['evento']),
+            'seguimiento'         => $resultado['seguimiento'],
+            'ya_estaba_cancelada' => $resultado['estado'] === 'ya_cancelada',
+        ], 200);
+    }
+
+    /**
+     * `POST claude/implementations/{id}/reopen` `{reason, author, origin?, dry_run?}`: reabre una cancelada, al estado que
+     * tenía antes. Una que no está cancelada es 200 `sin_cambios`. `dry_run` por defecto TRUE.
+     *
+     * @param Request    $request Body: reason, author, origin?, dry_run?.
+     * @param int|string $id      Id de la implementación (segmento de la URL).
+     *
+     * @return \Illuminate\Http\JsonResponse
+     */
+    public function reopen_json(Request $request, $id)
+    {
+        $rechazo = $this->rechazar_parametros_de_mas($request, self::PARAMETROS_DE_LA_REAPERTURA, 'POST claude/implementations/{id}/reopen');
+        if ($rechazo !== null) {
+            return $rechazo;
+        }
+
+        $invalido = $this->validar_o_422($request, $this->reglas_de_la_cancelacion());
+        if ($invalido !== null) {
+            return $invalido;
+        }
+
+        $implementation = Implementation::find((int) $id);
+        if ($implementation === null) {
+            return $this->error_404('no existe la implementación ' . (int) $id);
+        }
+
+        $reason   = trim((string) $request->input('reason'));
+        $author   = trim((string) $request->input('author'));
+        $origin   = $this->texto_o_null($request->input('origin')) === null ? 'claude' : (string) $request->input('origin');
+        $dry_run  = $this->resolver_dry_run($request);
+        $servicio = app(ImplementationCancellationService::class);
+
+        if ($dry_run) {
+            $plan = $servicio->plan_de_reapertura($implementation);
+
+            return response()->json([
+                'dry_run'           => true,
+                'implementation_id' => (int) $implementation->id,
+                'de'                => $plan['de'],
+                'a'                 => $plan['a'],
+                'sin_cambios'       => $plan['estado'] === 'sin_cambios',
+                'aviso'             => isset($plan['aviso']) ? $plan['aviso'] : null,
+                'seguimiento'       => $plan['seguimiento'],
+                'nota'              => 'Simulacro: no se reabrió nada. Repetí con dry_run=false para reabrir.',
+            ], 200);
+        }
+
+        $resultado = $servicio->reabrir((int) $implementation->id, $reason, $author, $origin);
+
+        if ($resultado['estado'] === 'no_existe') {
+            return $this->error_404('no existe la implementación ' . (int) $id);
+        }
+
+        return response()->json([
+            'dry_run'        => false,
+            'implementation' => $this->bloque_de_la_implementacion($resultado['implementation']),
+            'evento'         => $this->bloque_de_un_evento($resultado['evento']),
+            'seguimiento'    => $resultado['seguimiento'],
+            'sin_cambios'    => $resultado['estado'] === 'sin_cambios',
+            'aviso'          => $resultado['aviso'],
+        ], 200);
+    }
+
+    /**
+     * Las reglas de validación de `cancel` y `reopen` (son las mismas).
+     *
+     * @return array<string, string>
+     */
+    protected function reglas_de_la_cancelacion()
+    {
+        return [
+            'reason'  => 'required|string|min:5|max:500',
+            'author'  => 'required|string|min:2|max:120',
+            'origin'  => 'nullable|in:' . implode(',', Implementation::ORIGENES_DE_LA_CANCELACION),
+            'dry_run' => 'nullable|boolean',
+        ];
+    }
+
+    /**
+     * El 409 de las escrituras sobre una cancelada (la definición vive en `ImplementationCancellationService`).
+     *
+     * @param Implementation $implementation La implementación.
+     *
+     * @return \Illuminate\Http\JsonResponse|null Null si no está cancelada.
+     */
+    protected function rechazo_si_esta_cancelada(Implementation $implementation)
+    {
+        return app(ImplementationCancellationService::class)->rechazo_si_esta_cancelada($implementation);
+    }
+
+    /**
+     * ¿Hay algo corriendo contra el sistema del cliente? Una instalación `instalando` que no está colgada o un user setup
+     * `en_curso` que no está colgado (los criterios de siempre: `esta_colgada_la_instalacion` y `esta_colgado`).
+     *
+     * @param Implementation $implementation La implementación.
+     *
+     * @return string|null Qué está en curso («una instalación», «un user setup») o null si nada.
+     */
+    protected function operacion_en_curso(Implementation $implementation)
+    {
+        $instalaciones = ClientInstallation::where('client_id', (int) $implementation->client_id)->where('status', 'instalando')->get();
+
+        foreach ($instalaciones as $fila) {
+            if (! $this->esta_colgada_la_instalacion($fila, $this->ultima_actividad_de_la_instalacion($fila))) {
+                return 'una instalación';
+            }
+        }
+
+        $implementation->loadMissing('stages');
+        $registro = $this->registro_del_user_setup($implementation);
+
+        if ((isset($registro['estado']) ? $registro['estado'] : '') === 'en_curso' && ! $this->esta_colgado($registro)) {
+            return 'un user setup';
+        }
+
+        return null;
+    }
+
+    /**
+     * El bloque `eventos` del estado: la bitácora auditable, el más nuevo primero.
+     *
+     * @param Implementation $implementation La implementación.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    protected function bloque_de_eventos(Implementation $implementation)
+    {
+        $bloque = [];
+
+        foreach ($implementation->events()->limit(self::EVENTOS_DEL_ESTADO)->get() as $evento) {
+            $bloque[] = $this->bloque_de_un_evento($evento);
+        }
+
+        return $bloque;
+    }
+
+    /**
+     * Un evento de la bitácora como se contesta.
+     *
+     * @param ImplementationEvent|null $evento El evento.
+     *
+     * @return array<string, mixed>|null
+     */
+    protected function bloque_de_un_evento($evento)
+    {
+        if ($evento === null) {
+            return null;
+        }
+
+        return [
+            'id'          => (int) $evento->id,
+            'kind'        => (string) $evento->kind,
+            'from_status' => $evento->from_status,
+            'to_status'   => $evento->to_status,
+            'reason'      => (string) $evento->reason,
+            'author'      => (string) $evento->author,
+            'origin'      => (string) $evento->origin,
+            'created_at'  => $this->instante($evento->created_at),
+        ];
     }
 
     /**

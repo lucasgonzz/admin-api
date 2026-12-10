@@ -438,6 +438,14 @@ class ImplementationController extends Controller
      */
     public function advance_stage(Implementation $implementation): JsonResponse
     {
+        // Una implementación cancelada no avanza (misión cancelar-implementacion-auditable): se reabre primero.
+        if ($implementation->esta_cancelada()) {
+            return response()->json([
+                'message' => 'La implementación está cancelada: no se puede avanzar de etapa. Reabrila primero.',
+                'motivo'  => 'implementacion_cancelada',
+            ], 409);
+        }
+
         // Registro de la etapa actual que se va a cerrar.
         $current_stage_record = ImplementationStage::where('implementation_id', $implementation->id)
             ->where('stage_number', $implementation->current_stage)

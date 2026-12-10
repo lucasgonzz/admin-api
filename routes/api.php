@@ -1173,6 +1173,15 @@ Route::middleware('claude.task.key')
         Route::post('implementations/{id}/whatsapp', 'Api\ClaudeImplementationOpsController@whatsapp_json')
             ->whereNumber('id');
 
+        /* CANCELAR y REABRIR una implementación de forma auditable (misión cancelar-implementacion-auditable, 10/12/2026):
+           cancelar no borra ni completa nada, guarda quién/desde dónde/por qué y deja un evento; pausa (no termina) el seguimiento.
+           Reabrir vuelve al estado previo. Frenos: lista blanca, reason y author obligatorios, dry_run por defecto, idempotentes,
+           una completada es 422 y una instalación o user setup en curso es 409. */
+        Route::post('implementations/{id}/cancel', 'Api\ClaudeImplementationOpsController@cancel_json')
+            ->whereNumber('id');
+        Route::post('implementations/{id}/reopen', 'Api\ClaudeImplementationOpsController@reopen_json')
+            ->whereNumber('id');
+
         /* Gestión de Lucas del seguimiento proactivo de las implementaciones (misión cruzada
            seguimiento-de-implementaciones, 11/11/2026): listar, alta manual y cambios (con evento source lucas). */
         Route::get('implementation-followups', 'Api\ClaudeImplementationFollowupController@index');
