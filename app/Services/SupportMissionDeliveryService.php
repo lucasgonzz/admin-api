@@ -95,10 +95,10 @@ class SupportMissionDeliveryService
         $target = $schedule === null ? null : ($schedule->target ?: 'sistema');
         $version = $schedule === null ? null : $schedule->version;
         if ($mission->installed_schedule_id === null) {
-            $mark = ClientUpgradeMark::with('resolved_version')->where('support_codex_mission_id', $mission->id)
+            $mark = ClientUpgradeMark::with('resolved_version', 'resolved_ecommerce_version')->where('support_codex_mission_id', $mission->id)
                 ->whereNotNull('resolved_at')->orderByRaw("target = 'sistema' desc")->orderBy('id')->first();
             $target = $mark === null ? null : $mark->target;
-            $version = $mark === null || $mark->resolved_version === null ? null : $mark->resolved_version->version;
+            $version = $mark === null ? null : $mark->resolved_version_number();
         }
         return ['mission_id' => (int) $mission->id,
             'schedule_id' => $mission->installed_schedule_id === null ? null : (int) $mission->installed_schedule_id,

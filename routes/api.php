@@ -1283,9 +1283,10 @@ Route::prefix('admin')->group(function () {
         Route::delete('client/{id}', [ClientController::class, 'destroy_json']);
 
         /* Marcas «requiere actualización» (misión martin-descripcion-y-actualizaciones, contrato C6): listado por
-           cliente, alta idempotente por external_key y resolución manual. */
+           cliente, alta idempotente por external_key, texto para el dueño (aviso de tienda) y resolución manual. */
         Route::get('client-upgrade-marks', [\App\Http\Controllers\ClientUpgradeMarkController::class, 'index']);
         Route::post('client-upgrade-marks', [\App\Http\Controllers\ClientUpgradeMarkController::class, 'store']);
+        Route::patch('client-upgrade-marks/{id}', [\App\Http\Controllers\ClientUpgradeMarkController::class, 'update'])->whereNumber('id');
         Route::patch('client-upgrade-marks/{id}/resolve', [\App\Http\Controllers\ClientUpgradeMarkController::class, 'resolve'])->whereNumber('id');
 
         // Configuración fiscal (AFIP) propia de ComercioCity: fila única, GET/PUT.
