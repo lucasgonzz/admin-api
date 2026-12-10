@@ -34,6 +34,10 @@ class Kernel extends ConsoleKernel
          * 90 días y los chats que quedan vacíos. De madrugada, cuando nadie está escribiendo. */
         $schedule->command('whatsapp:personal-depurar')->dailyAt('04:10')->withoutOverlapping();
 
+        /* Conexión de Meta de los clientes (misión meta-conexion-clientes, 10/12/2026): cada hora reintenta las órdenes
+         * de borrado de datos que el ERP del cliente no pudo atender (hasta 7 días). */
+        $schedule->command('meta:reintentar-borrados')->hourly()->withoutOverlapping(30);
+
         // Una vez por día alcanza: un cliente se queda sin teléfono cargado una vez, no cada cinco minutos.
         $schedule->command('support:check-clients-without-phone')->dailyAt('09:00');
 
