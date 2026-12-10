@@ -4966,14 +4966,11 @@ class ClaudeImplementationOpsController extends Controller
             );
         }
 
+        /* Chequeo temprano (simulacro y camino rápido). El definitivo se repite dentro de la transacción, con el lock de la fila. */
         if ($plan['estado'] === 'cancelable') {
             $en_curso = $this->operacion_en_curso($implementation);
             if ($en_curso !== null) {
-                return response()->json([
-                    'error'             => 'Hay ' . $en_curso . ' en curso contra el sistema del cliente: esperá a que termine antes de cancelar. No se hizo nada.',
-                    'motivo'            => 'operacion_en_curso',
-                    'implementation_id' => (int) $implementation->id,
-                ], 409);
+                return $this->respuesta_operacion_en_curso($implementation, $en_curso);
             }
         }
 
@@ -4989,7 +4986,13 @@ class ClaudeImplementationOpsController extends Controller
             ], 200);
         }
 
-        $resultado = $servicio->cancelar((int) $implementation->id, $reason, $author, $origin);
+        $resultado = $servicio->cancelar((int) $implementation->id, $reason, $author, $origin, function (Implementation $bloqueada) {
+            return $this->operacion_en_curso($bloqueada);
+        });
+
+        if ($resultado['estado'] === 'operacion_en_curso') {
+            return $this->respuesta_operacion_en_curso($implementation, $resultado['en_curso']);
+        }
 
         if ($resultado['estado'] === 'completada') {
             return $this->error_422(
@@ -5099,6 +5102,23 @@ class ClaudeImplementationOpsController extends Controller
     protected function rechazo_si_esta_cancelada(Implementation $implementation)
     {
         return app(ImplementationCancellationService::class)->rechazo_si_esta_cancelada($implementation);
+    }
+
+    /**
+     * El 409 `operacion_en_curso` de la cancelación.
+     *
+     * @param Implementation $implementation La implementación.
+     * @param string         $en_curso       Qué está en curso («una instalación», «un user setup»).
+     *
+     * @return \Illuminate\Http\JsonResponse
+     */
+    protected function respuesta_operacion_en_curso(Implementation $implementation, $en_curso)
+    {
+        return response()->json([
+            'error'             => 'Hay ' . $en_curso . ' en curso contra el sistema del cliente: esperá a que termine antes de cancelar. No se hizo nada.',
+            'motivo'            => 'operacion_en_curso',
+            'implementation_id' => (int) $implementation->id,
+        ], 409);
     }
 
     /**

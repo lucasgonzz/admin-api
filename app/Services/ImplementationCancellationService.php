@@ -118,14 +118,17 @@ class ImplementationCancellationService
      * @param int    $id     Id de la implementación.
      * @param string $reason El motivo (obligatorio).
      * @param string $author Quién la cancela.
-     * @param string $origin Desde dónde (`Implementation::ORIGENES_DE_LA_CANCELACION`).
+     * @param string        $origin            Desde dónde (`Implementation::ORIGENES_DE_LA_CANCELACION`).
+     * @param callable|null $operacion_en_curso Recibe la implementación YA bloqueada y devuelve qué hay en curso contra el sistema
+     *                                          del cliente (texto) o null. Se evalúa dentro de la transacción, con el lock de la
+     *                                          fila, para que no se cuele una operación entre el chequeo y la escritura.
      *
-     * @return array<string, mixed> `estado` (no_existe | completada | ya_cancelada | cancelada), `implementation`, `evento` (modelo o null)
-     *                              y `seguimiento` ({id, de, a} o null).
+     * @return array<string, mixed> `estado` (no_existe | completada | ya_cancelada | operacion_en_curso | cancelada), `implementation`,
+     *                              `evento` (modelo o null), `seguimiento` ({id, de, a} o null) y, si hay algo corriendo, `en_curso`.
      */
-    public function cancelar($id, $reason, $author, $origin)
+    public function cancelar($id, $reason, $author, $origin, $operacion_en_curso = null)
     {
-        return DB::transaction(function () use ($id, $reason, $author, $origin) {
+        return DB::transaction(function () use ($id, $reason, $author, $origin, $operacion_en_curso) {
             $implementation = Implementation::query()->whereKey((int) $id)->lockForUpdate()->first();
 
             if ($implementation === null) {
@@ -138,6 +141,15 @@ class ImplementationCancellationService
 
             if ((string) $implementation->status === 'completed') {
                 return ['estado' => 'completada', 'implementation' => $implementation, 'evento' => null, 'seguimiento' => null];
+            }
+
+            // Con el lock tomado: si hay una instalación o un user setup corriendo, no se cancela.
+            if ($operacion_en_curso !== null) {
+                $en_curso = $operacion_en_curso($implementation);
+
+                if ($en_curso !== null) {
+                    return ['estado' => 'operacion_en_curso', 'en_curso' => $en_curso, 'implementation' => $implementation, 'evento' => null, 'seguimiento' => null];
+                }
             }
 
             $estado_previo = (string) $implementation->status;
