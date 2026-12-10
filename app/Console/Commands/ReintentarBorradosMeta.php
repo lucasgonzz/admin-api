@@ -25,6 +25,9 @@ class ReintentarBorradosMeta extends Command
      */
     public function handle(MetaBorradoService $servicio): int
     {
+        // Primero la purga: un token sin canjear no se guarda más allá de su ticket.
+        $purgadas = $servicio->purgar_tokens_vencidos();
+
         $dias = (int) config('services.meta_clientes.borrado_reintento_dias', 7);
         $dias = $dias > 0 ? $dias : 7;
 
@@ -38,7 +41,7 @@ class ReintentarBorradosMeta extends Command
             $servicio->ejecutar($borrado);
         }
 
-        $this->info('Borrados de Meta reintentados: ' . $pendientes->count());
+        $this->info('Borrados de Meta reintentados: ' . $pendientes->count() . '; tokens vencidos purgados: ' . $purgadas);
 
         return 0;
     }

@@ -47,6 +47,16 @@ class MetaConexion extends Model
     ];
 
     /**
+     * Scope estándar del proyecto (sin relaciones que cargar por ahora).
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder  $query
+     * @return void
+     */
+    public function scopeWithAll($query)
+    {
+    }
+
+    /**
      * Cliente dueño de la conexión.
      *
      * @return \Illuminate\Database\Eloquent\Relations\BelongsTo

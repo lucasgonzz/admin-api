@@ -25,6 +25,16 @@ class MetaBorrado extends Model
     protected $guarded = [];
 
     /**
+     * Scope estándar del proyecto (sin relaciones que cargar por ahora).
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder  $query
+     * @return void
+     */
+    public function scopeWithAll($query)
+    {
+    }
+
+    /**
      * Conexión sobre la que se ordenó el borrado.
      *
      * @return \Illuminate\Database\Eloquent\Relations\BelongsTo

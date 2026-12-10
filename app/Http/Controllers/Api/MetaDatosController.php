@@ -32,11 +32,11 @@ class MetaDatosController extends Controller
             return response()->json(['error' => 'signed_request_invalido'], 400);
         }
 
-        $borrado = $servicio->registrar('borrado_de_datos', $user_id);
+        $codigo = $servicio->registrar('borrado_de_datos', $user_id);
 
         return response()->json([
-            'url'               => rtrim((string) config('app.url'), '/') . '/api/meta/borrado-de-datos/' . $borrado->codigo,
-            'confirmation_code' => $borrado->codigo,
+            'url'               => \App\Helpers\AdminApiPublicUrl::api('meta/borrado-de-datos/' . $codigo),
+            'confirmation_code' => $codigo,
         ]);
     }
 
@@ -48,15 +48,29 @@ class MetaDatosController extends Controller
      */
     public function estado(string $codigo): JsonResponse
     {
-        $borrado = MetaBorrado::where('codigo', $codigo)->first();
-        if (! $borrado) {
+        $filas = MetaBorrado::where('codigo', $codigo)->get();
+        if ($filas->isEmpty()) {
             return response()->json(['error' => 'no_encontrado'], 404);
         }
 
+        // Un pedido puede tener una fila por conexión (misma persona en varios comercios): estado agregado.
+        $estados = $filas->pluck('estado')->all();
+        if (in_array('fallido', $estados, true)) {
+            $estado = 'fallido';
+        } elseif (in_array('recibido', $estados, true)) {
+            $estado = 'recibido';
+        } elseif (in_array('hecho', $estados, true)) {
+            $estado = 'hecho';
+        } else {
+            $estado = 'sin_conexion';
+        }
+
+        $ultima = $filas->max('updated_at');
+
         return response()->json([
-            'confirmation_code' => $borrado->codigo,
-            'estado'            => $borrado->estado,
-            'actualizado_at'    => $borrado->updated_at ? $borrado->updated_at->toIso8601String() : null,
+            'confirmation_code' => $codigo,
+            'estado'            => $estado,
+            'actualizado_at'    => $ultima ? $ultima->toIso8601String() : null,
         ]);
     }
 

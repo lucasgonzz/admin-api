@@ -32,7 +32,7 @@ class MetaSignedRequest
         }
 
         $datos = json_decode($payload, true);
-        if (! is_array($datos) || ! isset($datos['algorithm']) || strtoupper((string) $datos['algorithm']) !== 'HMAC-SHA256') {
+        if (! is_array($datos) || ! isset($datos['algorithm']) || ! is_string($datos['algorithm']) || strtoupper($datos['algorithm']) !== 'HMAC-SHA256') {
             return null;
         }
 
