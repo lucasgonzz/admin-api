@@ -167,7 +167,9 @@ class CuestionarioCatalogo
      * Clasifica unas respuestas válidas. Función pura: las mismas respuestas dan siempre lo mismo.
      *
      * El orden de las reglas fija el `motivo`: primero el presupuesto, después «solo yo»; en un tibio, primero el plazo y después el presupuesto.
-     * Sobre las 36 combinaciones de personas × plazo × presupuesto da 18 descalificados, 6 calificados y 12 tibios.
+     * Equipo de 2 o más, plazo corto (este mes o en 1 o 2 meses) y presupuesto «sí» o «necesito ver qué incluye» califica (Adenda 1 de la
+     * misión diagnosticos-admin, 10/12/2026: quien pregunta qué incluye con perfil fuerte va a la videollamada, como los clientes ganados).
+     * Sobre las 36 combinaciones de personas × plazo × presupuesto da 18 descalificados, 12 calificados y 6 tibios (todos con plazo «sin fecha»).
      *
      * @param array<string, string> $respuestas Respuestas con los slugs del catálogo (sólo cuentan `personas`, `plazo` y `presupuesto`).
      *
@@ -189,13 +191,14 @@ class CuestionarioCatalogo
             return ['resultado' => 'descalificado', 'motivo' => 'solo_yo'];
         }
 
-        /* 3. Equipo de 2 o más, quiere arrancar pronto y el monto le cierra: califica. */
+        /* 3. Equipo de 2 o más, quiere arrancar pronto y el monto le cierra o quiere ver qué incluye: califica. */
         $plazo_corto = in_array($plazo, ['este_mes', 'uno_a_dos_meses'], true);
-        if ($plazo_corto && $presupuesto === 'si') {
+        if ($plazo_corto && in_array($presupuesto, ['si', 'ver_que_incluye'], true)) {
             return ['resultado' => 'calificado', 'motivo' => null];
         }
 
-        /* 4. Todo el resto es tibio; el motivo es lo primero que falló (el plazo, y si el plazo estaba bien, el presupuesto). */
+        /* 4. Todo el resto es tibio; el motivo es lo primero que falló (el plazo, y si el plazo estaba bien, el presupuesto). Con plazo corto el
+         * presupuesto ya no puede fallar acá (`mas_barato` se descalificó arriba): en la práctica el tibio es el de plazo «sin fecha». */
         return ['resultado' => 'tibio', 'motivo' => $plazo_corto ? 'presupuesto' : 'plazo'];
     }
 }
