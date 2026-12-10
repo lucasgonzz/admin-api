@@ -10,13 +10,18 @@ use Illuminate\Database\Eloquent\Model;
  *
  * @property int         $client_id      Cliente dueño.
  * @property int         $current_stage  Etapa actual (1 a ULTIMA_ETAPA; 8 solo en las implementaciones anteriores al 15/10/2026).
- * @property string      $status         pending | in_progress | completed | paused.
+ * @property string      $status         pending | in_progress | completed | paused | cancelled.
  * @property string      $automation_mode manual | auto. Gatea los puntos de disparo automático (prompt 342).
  * @property string|null $migration_contact_phone Teléfono del responsable de migración.
  * @property string|null $form_token     UUID v4 para acceso público al formulario de configuración.
  * @property \Illuminate\Support\Carbon|null $started_at
  * @property \Illuminate\Support\Carbon|null $completed_at
  * @property \Illuminate\Support\Carbon|null $form_submitted_at Fecha/hora de envío definitivo del formulario.
+ * @property \Illuminate\Support\Carbon|null $cancelled_at Cuándo se canceló (null = no está cancelada).
+ * @property string|null $cancelled_by   Quién la canceló.
+ * @property string|null $cancel_origin  Desde dónde (claude | lucas | martin | panel).
+ * @property string|null $cancel_reason  Por qué.
+ * @property string|null $status_before_cancel Estado al que vuelve si se reabre.
  * @property \Illuminate\Support\Carbon|null $user_setup_executed_at Momento en que se aplicó el UserSetup con éxito (lock del botón, prompt 477).
  */
 class Implementation extends Model
@@ -36,6 +41,21 @@ class Implementation extends Model
      * @var int
      */
     const ULTIMA_ETAPA = 7;
+
+    /**
+     * Valor guardado del estado «cancelada» (en inglés, como el resto de `implementations.status`; en pantalla se
+     * muestra «Cancelada»). Cancelar no borra ni completa nada: sólo cambia este estado y deja la auditoría.
+     *
+     * @var string
+     */
+    const STATUS_CANCELADA = 'cancelled';
+
+    /**
+     * Desde dónde se puede cancelar o reabrir (los valores que acepta `claude/implementations/{id}/cancel|reopen`).
+     *
+     * @var array<int, string>
+     */
+    const ORIGENES_DE_LA_CANCELACION = ['claude', 'lucas', 'martin', 'panel'];
 
     /**
      * La etapa 8 que ya no existe en el flujo pero que traen las implementaciones creadas antes del
@@ -92,6 +112,7 @@ class Implementation extends Model
         'started_at'        => 'datetime',
         'completed_at'      => 'datetime',
         'form_submitted_at' => 'datetime',
+        'cancelled_at'      => 'datetime',
         'status'            => 'string',
         // Lock del botón de UserSetup (prompt 477): NULL = todavía no se aplicó con éxito.
         'user_setup_executed_at' => 'datetime',
@@ -109,6 +130,26 @@ class Implementation extends Model
         // client.client_ecommerce va precargada porque los accesores ecommerce_* del $appends de
         // Client resuelven contra ella: sin esto salia una consulta por implementacion serializada.
         $query->with(['client', 'client.client_ecommerce', 'stages', 'messages']);
+    }
+
+    /**
+     * Los eventos auditables (cancelaciones y reaperturas), el más nuevo primero.
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\HasMany
+     */
+    public function events()
+    {
+        return $this->hasMany(ImplementationEvent::class)->orderBy('id', 'desc');
+    }
+
+    /**
+     * Indica si la implementación está cancelada.
+     *
+     * @return bool
+     */
+    public function esta_cancelada(): bool
+    {
+        return (string) $this->status === self::STATUS_CANCELADA;
     }
 
     /**
