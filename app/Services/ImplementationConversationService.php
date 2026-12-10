@@ -4234,6 +4234,16 @@ class ImplementationConversationService
      */
     public function handle_form_submitted(Implementation $implementation): void
     {
+        // Defensa en profundidad: el job pudo encolarse antes de cancelar. Una cancelada está pausada:
+        // no completa etapas, no manda WhatsApp ni avanza.
+        if ($implementation->esta_cancelada()) {
+            Log::channel('daily')->info('ImplementationConversationService: handle_form_submitted sobre una implementación cancelada — sin efectos.', [
+                'implementation_id' => $implementation->id,
+            ]);
+
+            return;
+        }
+
         // Cargar el cliente y las etapas si no están cargadas.
         $implementation->loadMissing(['client', 'stages']);
 
