@@ -32,7 +32,8 @@ class ClientUpgradeMarkService
      * Alta idempotente por `external_key`: si ya existe una marca con esa clave, se devuelve sin pisarla.
      *
      * @param array<string, mixed> $data client_id, title, kind?, target?, source?, detail?, external_key?, commits?,
-     *                                   merged_at?, support_ticket_id?, support_codex_mission_id?
+     *                                   merged_at?, support_ticket_id?, support_codex_mission_id?,
+     *                                   owner_notice_title?, owner_notice_body?
      *
      * @return array{0: ClientUpgradeMark, 1: bool} La marca y si se creó ahora.
      */
@@ -58,10 +59,37 @@ class ClientUpgradeMarkService
                 'merged_at' => $data['merged_at'] ?? now(),
                 'support_ticket_id' => $data['support_ticket_id'] ?? null,
                 'support_codex_mission_id' => $data['support_codex_mission_id'] ?? null,
+                'owner_notice_title' => $data['owner_notice_title'] ?? null,
+                'owner_notice_body' => $data['owner_notice_body'] ?? null,
             ]);
             $this->sync_client_flag((int) $mark->client_id);
 
             return [$mark, true];
+        });
+    }
+
+    /**
+     * Carga (o borra, con los dos en null) el texto que se le va a mostrar al dueño en el aviso de tienda.
+     *
+     * Sólo en marcas de tienda, abiertas y que todavía no entraron en ningún aviso: lo contrario daría la falsa
+     * idea de que el texto va a salir. La fila se bloquea para que no cambie mientras se arma un aviso.
+     *
+     * @param ClientUpgradeMark $mark
+     * @param string|null       $title
+     * @param string|null       $body
+     *
+     * @return ClientUpgradeMark
+     */
+    public function set_owner_notice(ClientUpgradeMark $mark, ?string $title, ?string $body): ClientUpgradeMark
+    {
+        return DB::transaction(function () use ($mark, $title, $body) {
+            $locked = ClientUpgradeMark::whereKey($mark->id)->lockForUpdate()->firstOrFail();
+            abort_unless($locked->target === 'tienda', 422, 'El texto para el dueño es sólo de las marcas de tienda.');
+            abort_unless($locked->is_open(), 422, 'La marca ya está resuelta.');
+            abort_unless($locked->owner_notice_id === null, 422, 'La marca ya entró en un aviso al dueño.');
+            $locked->update(['owner_notice_title' => $title, 'owner_notice_body' => $body]);
+
+            return $locked;
         });
     }
 
