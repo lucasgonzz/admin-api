@@ -9,7 +9,8 @@ use Tests\TestCase;
  *
  * Lo pedido por Lucas: la calcula el BACKEND (no la página, para que no se pueda falsear) con estas reglas:
  *  - descalificado: presupuesto «busco algo más barato» O personas «solo yo»;
- *  - calificado: 2 o más personas Y plazo «este mes» o «en 1 o 2 meses» Y presupuesto «sí»;
+ *  - calificado: 2 o más personas Y plazo «este mes» o «en 1 o 2 meses» Y presupuesto «sí» o «necesito ver qué incluye»
+ *    (Adenda 1 de la misión diagnosticos-admin, 10/12/2026: «ver qué incluye» con perfil fuerte va a la videollamada);
  *  - tibio: todo el resto.
  *
  * `CuestionarioCatalogo::clasificar(array $respuestas): array{resultado, motivo}` es una función pura: se prueba sin base. El orden de
@@ -80,17 +81,18 @@ class ClasificacionDelCuestionarioTest extends TestCase
         }
 
         $plazo_corto = in_array($plazo, ['este_mes', 'uno_a_dos_meses'], true);
-        if ($plazo_corto && $presupuesto === 'si') {
+        if ($plazo_corto && in_array($presupuesto, ['si', 'ver_que_incluye'], true)) {
             return ['resultado' => 'calificado', 'motivo' => null];
         }
 
-        return ['resultado' => 'tibio', 'motivo' => $plazo_corto ? 'presupuesto' : 'plazo'];
+        /* Con plazo corto el presupuesto ya no puede fallar (`mas_barato` se descalificó arriba): el tibio que queda es plazo `sin_fecha`. */
+        return ['resultado' => 'tibio', 'motivo' => 'plazo'];
     }
 
     /**
-     * CA1. Sobre las 36 combinaciones de personas × plazo × presupuesto: exactamente 18 descalificados, 6 calificados y 12 tibios, y cada
-     * combinación da el resultado y el motivo del pedido. Los seis calificados son 2 a 3 / 4 a 10 / más de 10 personas, con plazo «este
-     * mes» o «1 o 2 meses», y presupuesto «sí».
+     * CA1. Sobre las 36 combinaciones de personas × plazo × presupuesto: exactamente 18 descalificados, 12 calificados y 6 tibios, y cada
+     * combinación da el resultado y el motivo del pedido. Los doce calificados son 2 a 3 / 4 a 10 / más de 10 personas, con plazo «este
+     * mes» o «1 o 2 meses», y presupuesto «sí» o «necesito ver qué incluye».
      *
      * @return void
      */
@@ -124,18 +126,24 @@ class ClasificacionDelCuestionarioTest extends TestCase
 
         $this->assertSame(36, $combinaciones);
         $this->assertSame(18, $cuenta['descalificado'], 'Tienen que ser 18 descalificados.');
-        $this->assertSame(6, $cuenta['calificado'], 'Tienen que ser 6 calificados.');
-        $this->assertSame(12, $cuenta['tibio'], 'Tienen que ser 12 tibios.');
+        $this->assertSame(12, $cuenta['calificado'], 'Tienen que ser 12 calificados.');
+        $this->assertSame(6, $cuenta['tibio'], 'Tienen que ser 6 tibios.');
 
         sort($calificados);
         $this->assertSame([
             'de_2_a_3 / este_mes / si',
+            'de_2_a_3 / este_mes / ver_que_incluye',
             'de_2_a_3 / uno_a_dos_meses / si',
+            'de_2_a_3 / uno_a_dos_meses / ver_que_incluye',
             'de_4_a_10 / este_mes / si',
+            'de_4_a_10 / este_mes / ver_que_incluye',
             'de_4_a_10 / uno_a_dos_meses / si',
+            'de_4_a_10 / uno_a_dos_meses / ver_que_incluye',
             'mas_de_10 / este_mes / si',
+            'mas_de_10 / este_mes / ver_que_incluye',
             'mas_de_10 / uno_a_dos_meses / si',
-        ], $calificados, 'Los seis calificados son 2+ personas, plazo corto y presupuesto «sí».');
+            'mas_de_10 / uno_a_dos_meses / ver_que_incluye',
+        ], $calificados, 'Los doce calificados son 2+ personas, plazo corto y presupuesto «sí» o «necesito ver qué incluye».');
     }
 
     /**
@@ -148,11 +156,34 @@ class ClasificacionDelCuestionarioTest extends TestCase
         $this->assertSame(['resultado' => 'calificado', 'motivo' => null], $this->clasificar('de_2_a_3', 'este_mes', 'si'));
         $this->assertSame(['resultado' => 'descalificado', 'motivo' => 'solo_yo'], $this->clasificar('solo_yo', 'este_mes', 'si'));
         $this->assertSame(['resultado' => 'tibio', 'motivo' => 'plazo'], $this->clasificar('mas_de_10', 'sin_fecha', 'si'));
-        $this->assertSame(['resultado' => 'tibio', 'motivo' => 'presupuesto'], $this->clasificar('de_4_a_10', 'este_mes', 'ver_que_incluye'));
+        $this->assertSame(['resultado' => 'calificado', 'motivo' => null], $this->clasificar('de_4_a_10', 'este_mes', 'ver_que_incluye'));
         $this->assertSame(['resultado' => 'descalificado', 'motivo' => 'presupuesto'], $this->clasificar('solo_yo', 'este_mes', 'mas_barato'));
 
         /* Dos motivos posibles en un tibio: gana el plazo (se mira primero). */
         $this->assertSame(['resultado' => 'tibio', 'motivo' => 'plazo'], $this->clasificar('de_4_a_10', 'sin_fecha', 'ver_que_incluye'));
+    }
+
+    /**
+     * CA15 (Adenda 1). «Necesito ver qué incluye» con 2 o más personas y plazo corto califica igual que «sí»; con «sin fecha» sigue tibio por
+     * plazo, y «solo yo» o «más barato» siguen descalificando aunque el resto sea fuerte.
+     *
+     * @return void
+     */
+    public function test_ver_que_incluye_con_equipo_y_plazo_corto_califica(): void
+    {
+        foreach (['de_2_a_3', 'de_4_a_10', 'mas_de_10'] as $personas) {
+            foreach (['este_mes', 'uno_a_dos_meses'] as $plazo) {
+                $this->assertSame(
+                    ['resultado' => 'calificado', 'motivo' => null],
+                    $this->clasificar($personas, $plazo, 'ver_que_incluye'),
+                    "{$personas} / {$plazo} / ver_que_incluye tiene que calificar."
+                );
+            }
+            $this->assertSame(['resultado' => 'tibio', 'motivo' => 'plazo'], $this->clasificar($personas, 'sin_fecha', 'ver_que_incluye'));
+        }
+
+        $this->assertSame(['resultado' => 'descalificado', 'motivo' => 'solo_yo'], $this->clasificar('solo_yo', 'este_mes', 'ver_que_incluye'));
+        $this->assertSame(['resultado' => 'descalificado', 'motivo' => 'presupuesto'], $this->clasificar('de_4_a_10', 'este_mes', 'mas_barato'));
     }
 
     /**
