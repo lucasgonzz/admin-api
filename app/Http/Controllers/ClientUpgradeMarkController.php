@@ -64,9 +64,10 @@ class ClientUpgradeMarkController extends BaseController
             'commits.*' => ['required', 'string', 'regex:/^[0-9a-f]{40}$/'],
             'merged_at' => 'sometimes|nullable|date',
             'support_ticket_id' => 'sometimes|nullable|integer|min:1',
-            // Texto para el dueño (aviso de tienda): los dos juntos o ninguno.
-            'owner_notice_title' => 'sometimes|nullable|string|min:3|max:120|required_with:owner_notice_body',
-            'owner_notice_body' => 'sometimes|nullable|string|min:3|max:600|required_with:owner_notice_title',
+            // Texto para el dueño (aviso de tienda): los dos juntos o ninguno. Sin `sometimes`: con él,
+            // `required_with` no correría sobre la clave que falta.
+            'owner_notice_title' => 'nullable|string|min:3|max:120|required_with:owner_notice_body',
+            'owner_notice_body' => 'nullable|string|min:3|max:600|required_with:owner_notice_title',
         ]);
         if (! empty($data['owner_notice_title']) || ! empty($data['owner_notice_body'])) {
             abort_unless(($data['target'] ?? 'sistema') === 'tienda', 422, 'El texto para el dueño es sólo de las marcas de tienda.');
