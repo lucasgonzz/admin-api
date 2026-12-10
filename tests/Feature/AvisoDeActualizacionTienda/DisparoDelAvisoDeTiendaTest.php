@@ -151,9 +151,14 @@ class DisparoDelAvisoDeTiendaTest extends BaseDelAvisoDeTienda
             {
             }
 
-            protected function support_command(...$argumentos)
-            {
-                return '';
+            /* El `support_command()` del servicio es privado: lo que se corta es la salida SSH que él usa. */
+            protected function exec_hosting_ssh(
+                string $step,
+                string $command,
+                bool $must_succeed = true,
+                bool $long_running = false
+            ): string {
+                return "CC_SUPPORT_OK\n";
             }
         };
 
