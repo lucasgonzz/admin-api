@@ -219,6 +219,20 @@ abstract class BaseDelAvisoDeTienda extends TestCase
     }
 
     /**
+     * El HTML del mail, pintado sin pasar por el mailer (que bajo `Mail::fake()` no sabe renderizar).
+     *
+     * @param \App\Mail\ClientVersionUpgradeMail $mail
+     *
+     * @return string
+     */
+    protected function html_de($mail): string
+    {
+        $mail->build();
+
+        return view($mail->view, $mail->buildViewData())->render();
+    }
+
+    /**
      * La fila de aviso de una corrida, o null.
      *
      * @param ClientEcommerceInstallation $corrida

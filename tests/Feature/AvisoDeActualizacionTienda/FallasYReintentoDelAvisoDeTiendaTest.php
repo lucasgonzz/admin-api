@@ -89,7 +89,7 @@ class FallasYReintentoDelAvisoDeTiendaTest extends BaseDelAvisoDeTienda
 
         Mail::assertSent(ClientVersionUpgradeMail::class, 1);
         Mail::assertSent(ClientVersionUpgradeMail::class, function ($mail) {
-            return strpos($mail->render(), self::CUERPO_DEL_DUENO) !== false;
+            return strpos($this->html_de($mail), self::CUERPO_DEL_DUENO) !== false;
         });
         $this->assertSame(ClientUpgradeNotice::ESTADO_ENVIADO, $aviso->fresh()->estado);
     }

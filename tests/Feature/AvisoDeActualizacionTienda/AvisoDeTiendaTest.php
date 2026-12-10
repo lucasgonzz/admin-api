@@ -34,7 +34,7 @@ class AvisoDeTiendaTest extends BaseDelAvisoDeTienda
             if (! $mail->hasTo('dueno@ejemplo.test') || $mail->mailer !== AvisoDeActualizacionService::MAILER) {
                 return false;
             }
-            $html = $mail->render();
+            $html = $this->html_de($mail);
 
             return strpos($html, self::TITULO_DEL_DUENO) !== false
                 && strpos($html, self::CUERPO_DEL_DUENO) !== false
@@ -58,7 +58,7 @@ class AvisoDeTiendaTest extends BaseDelAvisoDeTienda
         $this->correr_job($corrida);
 
         Mail::assertSent(ClientVersionUpgradeMail::class, function ($mail) {
-            return strpos($mail->render(), self::TITULO_INTERNO) === false
+            return strpos($this->html_de($mail), self::TITULO_INTERNO) === false
                 && strpos($mail->payload->subject, self::TITULO_INTERNO) === false
                 && stripos($mail->payload->subject, 'sistema') === false;
         });
@@ -219,7 +219,7 @@ class AvisoDeTiendaTest extends BaseDelAvisoDeTienda
     {
         $de_cliente = $this->crear_tienda();
         $marca = $this->crear_marca($de_cliente->client);
-        $demo = ClientEcommerce::create(['demo_id' => 987654, 'domain' => 'demo-tienda.test',
+        $demo = ClientEcommerce::create(['demo_id' => \App\Models\Demo::create(['erp_spa_url' => 'demo-aviso.test', 'erp_api_url' => 'https://api-demo-aviso.test', 'ecommerce_spa_url' => 'https://demo-tienda.test', 'ecommerce_api_url' => 'https://api.demo-tienda.test'])->id, 'domain' => 'demo-tienda.test',
             'spa_url' => 'https://demo-tienda.test', 'api_url' => 'https://api.demo-tienda.test', 'status' => 'active',
             'ecommerce_version_id' => $this->version_de_tienda(self::VERSION_NUEVA)->id]);
         $corrida = $this->crear_corrida($demo);
