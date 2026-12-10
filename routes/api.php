@@ -196,6 +196,21 @@ Route::get('mercadolibre/callback', [\App\Http\Controllers\Api\MercadoLibreOAuth
     ->middleware('throttle:60,1');
 
 /*
+| Conexión de Facebook e Instagram de los clientes (misión meta-conexion-clientes, 10/12/2026, contratos C2 y C5).
+|
+| PÚBLICAS: las pega el navegador del dueño (conectar y callback) o Meta (borrado de datos y desautorización,
+| con un `signed_request` firmado con el app secret). El destino de la redirección sale de `client_apis`, nunca
+| de la request. El canje del ticket (C4) va aparte, en `inbound/meta/canje`, con la clave del comercio.
+*/
+Route::prefix('meta')->middleware('throttle:60,1')->group(function () {
+    Route::get('conectar', [\App\Http\Controllers\Api\MetaOAuthController::class, 'conectar']);
+    Route::get('callback', [\App\Http\Controllers\Api\MetaOAuthController::class, 'callback']);
+    Route::post('borrado-de-datos', [\App\Http\Controllers\Api\MetaDatosController::class, 'borrar']);
+    Route::get('borrado-de-datos/{codigo}', [\App\Http\Controllers\Api\MetaDatosController::class, 'estado']);
+    Route::post('desautorizacion', [\App\Http\Controllers\Api\MetaDatosController::class, 'desautorizar']);
+});
+
+/*
 | Formulario público de configuración de implementación (acceso por token, sin auth).
 | El cliente accede con un link único que contiene form_token; no requiere Sanctum.
 */
@@ -303,6 +318,11 @@ Route::withoutMiddleware('throttle:api')
        sesión, uso, escaneos y respuestas del agente del negocio (lo manda la Fase 2). Mismo grupo que
        serper-usage: la clave X-Admin-Api-Key es obligatoria siempre y es lo único que dice qué cliente es. */
     Route::post('local/actividad', [\App\Http\Controllers\LocalActividadInboundController::class, 'store']);
+});
+
+/* Canje del ticket de Meta (misión meta-conexion-clientes, contrato C4): el ERP retira el token que el admin guardó. */
+Route::middleware(['admin.inbound.strict', 'throttle:60,1'])->prefix('inbound/meta')->group(function () {
+    Route::post('canje', [\App\Http\Controllers\Api\MetaCanjeController::class, 'canjear']);
 });
 
 Route::middleware('admin.inbound.strict')->prefix('inbound/agentes')->group(function () {
