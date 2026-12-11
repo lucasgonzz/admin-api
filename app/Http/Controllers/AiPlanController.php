@@ -75,6 +75,11 @@ class AiPlanController extends Controller
 
         $plan->update($datos);
 
+        // Un mes impago no debe caer al precio o nombre viejo al pasar a mes pasado.
+        if ($plan->wasChanged('nombre') || $plan->wasChanged('precio_usd')) {
+            app(\App\Services\ClientMensualidadIaService::class)->registrar_cambio_de_plan($plan);
+        }
+
         return response()->json(['ai_plan' => $plan]);
     }
 

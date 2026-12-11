@@ -334,14 +334,74 @@ class MensualidadFacturaPdf extends fpdf
         $this->Cell(50, 6, 'Subtotal', 1, 1, 'C');
 
         $total = (float) $this->invoice->importe_total;
+
+        /* Desglose guardado en la factura: con paquete de IA, la base es el total menos el cargo y el
+         * paquete va en su propio renglón. Sin desglose (facturas históricas) queda el renglón único. */
+        $paquete = $this->paquete_ia_guardado();
+        $base = $paquete !== null ? round($total - $paquete['importe'], 2) : $total;
+
         $this->SetX(5);
         $this->SetFont('Arial', '', 9);
         $this->Cell(90, 6, 'Mantenimiento e infraestructura de plataforma de gestión', 1, 0, 'L');
         $this->Cell(20, 6, '1', 1, 0, 'C');
-        $this->Cell(40, 6, '$'.$this->format_price($total), 1, 0, 'R');
-        $this->Cell(50, 6, '$'.$this->format_price($total), 1, 1, 'R');
+        $this->Cell(40, 6, '$'.$this->format_price($base), 1, 0, 'R');
+        $this->Cell(50, 6, '$'.$this->format_price($base), 1, 1, 'R');
+
+        if ($paquete !== null) {
+            $this->SetX(5);
+            $this->Cell(90, 6, $this->etiqueta_ajustada('Paquete de IA - '.mb_substr($paquete['nombre'], 0, 40), 88), 1, 0, 'L');
+            $this->Cell(20, 6, '1', 1, 0, 'C');
+            $this->Cell(40, 6, '$'.$this->format_price($paquete['importe']), 1, 0, 'R');
+            $this->Cell(50, 6, '$'.$this->format_price($paquete['importe']), 1, 1, 'R');
+        }
 
         $this->y += 5;
+    }
+
+    /**
+     * Recorta una etiqueta, con puntos suspensivos, hasta que entre en el ancho útil con la fuente actual
+     * (mide el texto ya decodificado, igual que `print_valor_ajustado()`). Si entra, la devuelve igual.
+     *
+     * @param string $texto
+     * @param float  $ancho_util Ancho en mm (la celda menos el margen interno).
+     *
+     * @return string
+     */
+    protected function etiqueta_ajustada($texto, $ancho_util)
+    {
+        if ($this->GetStringWidth(utf8_decode($texto)) <= $ancho_util) {
+            return $texto;
+        }
+
+        while ($texto !== '' && $this->GetStringWidth(utf8_decode($texto.'...')) > $ancho_util) {
+            $texto = mb_substr($texto, 0, mb_strlen($texto) - 1);
+        }
+
+        return $texto.'...';
+    }
+
+    /**
+     * El paquete de IA guardado en el desglose de la factura, si lo hay y es coherente.
+     *
+     * @return array{nombre: string, importe: float}|null null si la factura no trae paquete (o su
+     *         importe es inválido o supera el total).
+     */
+    protected function paquete_ia_guardado()
+    {
+        $detalle = $this->invoice->getAttribute('detalle');
+
+        if (is_string($detalle)) {
+            $detalle = json_decode($detalle, true);
+        }
+
+        $paquete = is_array($detalle) && isset($detalle['paquete_ia']) && is_array($detalle['paquete_ia']) ? $detalle['paquete_ia'] : null;
+
+        if ($paquete === null || ! isset($paquete['importe']) || ! is_numeric($paquete['importe'])
+            || (float) $paquete['importe'] <= 0 || (float) $paquete['importe'] > (float) $this->invoice->importe_total) {
+            return null;
+        }
+
+        return ['nombre' => (string) ($paquete['nombre'] ?? ''), 'importe' => round((float) $paquete['importe'], 2)];
     }
 
     /**

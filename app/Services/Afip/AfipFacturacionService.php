@@ -5,6 +5,7 @@ namespace App\Services\Afip;
 use App\Models\Client;
 use App\Models\ComerciocityAfipConfig;
 use App\Models\MensualidadInvoice;
+use App\Services\ClientMensualidadIaService;
 use App\Services\CuotaFacturacionService;
 use Illuminate\Support\Facades\Log;
 
@@ -90,8 +91,16 @@ class AfipFacturacionService
             return $this->respuesta_error($receptor['error']);
         }
 
-        // 4. Monto a facturar: el total de mensualidad ya calculado en admin (prompts 328/329).
-        $total = round((float) $client->total_mensualidad, 2);
+        // 4. Monto a facturar: el total de mensualidad calculado en admin (prompts 328/329) más el paquete de
+        // IA pesificado, o el importe congelado si el mes ya tenía pagos. Sin cotización para un cliente con
+        // paquete no se factura (ni sin el paquete ni por menos).
+        $calculo = app(ClientMensualidadIaService::class)->importe_a_facturar($client, $periodo);
+
+        if ($calculo['error'] !== null) {
+            return $this->respuesta_error($calculo['error']);
+        }
+
+        $total = round((float) $calculo['total'], 2);
 
         if ($total <= 0) {
             return $this->respuesta_error('El total de la mensualidad debe ser mayor a 0 para poder facturar.');
@@ -147,13 +156,26 @@ class AfipFacturacionService
             return $this->respuesta_error('La '.$traba->nombre_del_comprobante().' de una cuota quedó sin confirmar con ARCA: verificala antes de facturar la mensualidad.');
         }
 
+        // El paquete, el importe congelado o la cotización pudieron cambiar mientras se esperaba el lock: se
+        // recalcula con el cliente de hoy y el importe y el desglose que se persisten son los mismos que viajan a ARCA.
+        $cliente_vigente = Client::find($client->id) ?: $client;
+        $calculo = app(ClientMensualidadIaService::class)->importe_a_facturar($cliente_vigente, $periodo);
+
+        if ($calculo['error'] !== null) {
+            return $this->respuesta_error($calculo['error']);
+        }
+
+        $total = round((float) $calculo['total'], 2);
+
+        if ($total <= 0) {
+            return $this->respuesta_error('El total de la mensualidad debe ser mayor a 0 para poder facturar.');
+        }
+
+        $detalle = $calculo['detalle'];
+
         // 5. Asegura un TA (Ticket de Acceso) vigente y arma el cliente WSFE autenticado con él.
         try {
-            $wsaa = new AfipWsaaService('wsfe', (bool) $config->afip_produccion);
-            $wsaa->check_wsaa();
-
-            $wsfe = new AfipWsfeService(! $config->afip_produccion, $config->cuit);
-            $wsfe->set_xml_ta(file_get_contents($wsaa->ta_file_path()));
+            $wsfe = $this->abrir_wsfe($config);
         } catch (\Throwable $e) {
             Log::error('AfipFacturacionService: error obteniendo TA/WSFE - '.$e->getMessage());
 
@@ -228,6 +250,11 @@ class AfipFacturacionService
             'response' => $result['response'],
         ];
 
+        // Desglose del paquete de IA, sólo si hay (y si la columna ya existe: deploy antes que la migración).
+        if ($detalle !== null && ClientMensualidadIaService::columnas_listas()) {
+            $datos_invoice['detalle'] = $detalle;
+        }
+
         if ($result['hubo_un_error']) {
             // Error de red/SOAP: no hubo respuesta interpretable de AFIP.
             $datos_invoice['resultado'] = 'R';
@@ -255,6 +282,28 @@ class AfipFacturacionService
         $invoice = MensualidadInvoice::create($datos_invoice);
 
         return $this->respuesta($invoice, false);
+    }
+
+    /**
+     * Abre el cliente WSFE autenticado: asegura un TA vigente (WSAA) y arma el `AfipWsfeService` con él.
+     * Es la única costura de red de la emisión: las pruebas la reemplazan para emitir sin ARCA.
+     *
+     * Sin tipo de retorno a propósito (un doble de prueba puede devolver una subclase).
+     *
+     * @param  ComerciocityAfipConfig $config Config fiscal del emisor.
+     * @return AfipWsfeService
+     *
+     * @throws \Throwable Si no se pudo obtener el TA.
+     */
+    protected function abrir_wsfe($config)
+    {
+        $wsaa = new AfipWsaaService('wsfe', (bool) $config->afip_produccion);
+        $wsaa->check_wsaa();
+
+        $wsfe = new AfipWsfeService(! $config->afip_produccion, $config->cuit);
+        $wsfe->set_xml_ta(file_get_contents($wsaa->ta_file_path()));
+
+        return $wsfe;
     }
 
     /**

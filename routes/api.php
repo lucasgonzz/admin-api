@@ -1492,6 +1492,8 @@ Route::prefix('admin')->group(function () {
            1. El módulo Cobranzas: las dos tablas de todos los clientes y las preferencias de vista
               del admin autenticado. `cobranzas/...` no colisiona con nada del grupo `client/...`. */
         Route::get('cobranzas/mensualidades', [CobranzasController::class, 'mensualidades_json']);
+        // Cotización manual del dólar para pesificar el paquete de IA (`valor: null` vuelve a la API).
+        Route::put('cobranzas/cotizacion-ia', [CobranzasController::class, 'guardar_cotizacion_ia_json']);
         Route::get('cobranzas/licencias', [CobranzasController::class, 'licencias_json']);
         Route::get('cobranzas/preferencias', [CobranzasController::class, 'preferencias_json']);
         Route::put('cobranzas/preferencias', [CobranzasController::class, 'guardar_preferencias_json']);
