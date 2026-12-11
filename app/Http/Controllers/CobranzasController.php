@@ -241,7 +241,7 @@ class CobranzasController extends Controller
         $valor = array_key_exists('valor', $entrada) ? $entrada['valor'] : false;
 
         $valido = $valor === null
-            || (is_numeric($valor) && ! is_bool($valor) && (float) $valor > 0 && (float) $valor <= 99999999.99);
+            || (is_numeric($valor) && ! is_bool($valor) && is_finite((float) $valor) && round((float) $valor, 2) > 0 && (float) $valor <= 99999999.99);
 
         if ($valor === false || ! $valido) {
             return response()->json([

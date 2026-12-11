@@ -182,13 +182,17 @@ class ClientMensualidadIaService
         $venta = is_array($json) && isset($json['venta']) ? $json['venta'] : null;
 
         // Los dos extremos tienen que ser números positivos: con uno solo no se promedia ni se cae a la venta.
-        if (! is_numeric($compra) || ! is_numeric($venta) || (float) $compra <= 0 || (float) $venta <= 0) {
+        $valor = is_numeric($compra) && is_numeric($venta) && (float) $compra > 0 && (float) $venta > 0
+            ? round(((float) $compra + (float) $venta) / 2, 2)
+            : 0.0;
+
+        // Además tiene que ser finito, de al menos un centavo y entrar en el tope del campo (el mismo de la cotización manual).
+        if (! is_finite($valor) || $valor < 0.01 || $valor > 99999999.99) {
             Cache::put(self::CACHE_FALLA_API, true, self::SEGUNDOS_FALLA);
 
             return null;
         }
 
-        $valor = round(((float) $compra + (float) $venta) / 2, 2);
         $fecha = isset($json['fechaActualizacion']) && is_string($json['fechaActualizacion']) ? $json['fechaActualizacion'] : null;
 
         Cache::put(self::CACHE_COTIZACION_API, ['valor' => $valor, 'fecha' => $fecha], self::SEGUNDOS_CACHE);

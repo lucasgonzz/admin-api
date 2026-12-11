@@ -349,13 +349,35 @@ class MensualidadFacturaPdf extends fpdf
 
         if ($paquete !== null) {
             $this->SetX(5);
-            $this->Cell(90, 6, 'Paquete de IA - '.mb_substr($paquete['nombre'], 0, 40), 1, 0, 'L');
+            $this->Cell(90, 6, $this->etiqueta_ajustada('Paquete de IA - '.mb_substr($paquete['nombre'], 0, 40), 88), 1, 0, 'L');
             $this->Cell(20, 6, '1', 1, 0, 'C');
             $this->Cell(40, 6, '$'.$this->format_price($paquete['importe']), 1, 0, 'R');
             $this->Cell(50, 6, '$'.$this->format_price($paquete['importe']), 1, 1, 'R');
         }
 
         $this->y += 5;
+    }
+
+    /**
+     * Recorta una etiqueta, con puntos suspensivos, hasta que entre en el ancho útil con la fuente actual
+     * (mide el texto ya decodificado, igual que `print_valor_ajustado()`). Si entra, la devuelve igual.
+     *
+     * @param string $texto
+     * @param float  $ancho_util Ancho en mm (la celda menos el margen interno).
+     *
+     * @return string
+     */
+    protected function etiqueta_ajustada($texto, $ancho_util)
+    {
+        if ($this->GetStringWidth(utf8_decode($texto)) <= $ancho_util) {
+            return $texto;
+        }
+
+        while ($texto !== '' && $this->GetStringWidth(utf8_decode($texto.'...')) > $ancho_util) {
+            $texto = mb_substr($texto, 0, mb_strlen($texto) - 1);
+        }
+
+        return $texto.'...';
     }
 
     /**

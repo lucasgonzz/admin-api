@@ -13,6 +13,7 @@ use App\Models\MensualidadPeriodo;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 /**
  * El seguimiento de la mensualidad mes a mes: el Excel de Lucas, pero calculado (misión
@@ -458,6 +459,19 @@ class CobranzasMensualidadService
             ? true
             : filter_var($datos['cerrar_periodo'], FILTER_VALIDATE_BOOLEAN);
 
+        /* Cerrar el mes sin cotización para un paquete de IA lo dejaría pagado sin esperado: se rechaza.
+         * Un pago parcial real (sin cerrar) sí se registra y el mes queda parcial sin esperado. */
+        if ($cerrar) {
+            $fila_actual = MensualidadPeriodo::where('client_id', $client->id)->where('periodo', $periodo)->first();
+            $esperado = $this->ia()->esperado_del_mes($client, $periodo, $this->mes_corriente(), $fila_actual, $this->factura_autorizada_de($client->id, $periodo));
+
+            if ($esperado['monto'] === null && isset($esperado['detalle']['paquete_ia'])) {
+                throw ValidationException::withMessages([
+                    'cerrar_periodo' => ['No hay cotización del dólar para pesificar el paquete de IA de este cliente: no se puede cerrar el mes como pagado. Cargá una cotización manual en Cobranzas, o registrá el pago como parcial (sin cerrar el mes).'],
+                ]);
+            }
+        }
+
         // Todo lo de acá adentro es escritura en la base propia: ver el 🔴 del docblock.
         $avance = DB::transaction(function () use ($client, $datos, $admin, $periodo, $cerrar) {
             MensualidadPago::create([
@@ -829,7 +843,8 @@ class CobranzasMensualidadService
             $paquete = $referencia !== null ? ($por_mes[$referencia]['paquete_ia'] ?? null) : null;
             $total_fila = $client->total_mensualidad !== null ? (float) $client->total_mensualidad : null;
             if ($paquete !== null) {
-                $total_fila = $paquete['importe'] === null ? null : round((float) $total_fila + $paquete['importe'], 2);
+                // Con paquete manda el esperado completo del mes (congelado, facturado o vivo): recomponerlo con la base de hoy lo desalinea.
+                $total_fila = $paquete['importe'] === null ? null : $por_mes[$referencia]['monto_esperado'];
             }
 
             $tabla[] = [
