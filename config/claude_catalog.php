@@ -2492,13 +2492,13 @@ return [
         /* ---------------------------------------------------------- Tiendas (ecommerce) */
 
         'GET api/claude/ecommerce/stores' => [
-            'para_que'     => 'Tiendas configuradas de los clientes, con su última corrida, la versión de ecommerce que tienen instalada (ecommerce_version: {id, version} o null si se instalaron por la vía vieja) y si se pueden actualizar ahora mismo (y el motivo cuando no). Es lo que hay que mirar antes de disparar una actualización.',
+            'para_que'     => 'Tiendas configuradas de los clientes, con su última corrida, la versión de ecommerce que tienen instalada (ecommerce_version: {id, version} o null si se instalaron por la vía vieja) y si se pueden actualizar ahora mismo (y el motivo cuando no). carril dice quién la actualiza: admin (el pipeline), tienda_vps (el carril de tiendas VPS, con su vps_ficha), prueba o vps_sin_ficha (nadie solo). puede_actualizarse habla sólo del pipeline del admin. Es lo que hay que mirar antes de disparar una actualización.',
             'escribe'      => false,
             'peligrosidad' => 'lectura',
             'frenos'       => [],
         ],
         'POST api/claude/ecommerce/stores' => [
-            'para_que'     => '🔴 REGISTRA la tienda de un cliente (dominio + las dos URLs) y nada más: no instala código, no toca DNS ni servidores, y no prende clients.tiene_ecommerce. Es el paso que antes sólo se podía hacer desde el modal del cliente en el panel, y que frenaba a la mitad una instalación llevada desde la raíz del pool.',
+            'para_que'     => '🔴 REGISTRA la tienda de un cliente (dominio + las dos URLs) y nada más: no instala código, no toca DNS ni servidores, y no prende clients.tiene_ecommerce. Es el paso que antes sólo se podía hacer desde el modal del cliente en el panel, y que frenaba a la mitad una instalación llevada desde la raíz del pool. Con hosting_type=vps registra una tienda que YA vive en el VPS: nace activa, con su ficha del carril y su versión instalada.',
             'escribe'      => true,
             'peligrosidad' => 'media',
             'frenos'       => [
@@ -2517,6 +2517,62 @@ return [
                 ['nombre' => 'spa_url', 'obligatorio' => false, 'validacion' => 'nullable|string|max:190', 'que_es' => 'Default https://{domain}. Se manda explícita sólo si la tienda no vive en la raíz del dominio.'],
                 ['nombre' => 'api_url', 'obligatorio' => false, 'validacion' => 'nullable|string|max:190', 'que_es' => '🔴 Default https://api.{domain}, que es la convención de las tiendas nuevas del shared. El modal del panel, si la dejan vacía, usa la convención VIEJA {spa_url}/api y eso rompe todo lo que sigue sin un solo error visible.'],
                 ['nombre' => 'dry_run', 'obligatorio' => false, 'validacion' => 'nullable|boolean', 'que_es' => 'Default true. Con false escribe la fila y devuelve 201.'],
+                ['nombre' => 'hosting_type', 'obligatorio' => false, 'validacion' => 'nullable|string|in:vps', 'que_es' => 'Sólo para una tienda que ya vive en el VPS. Sin él, el alta es la de siempre.'],
+                ['nombre' => 'vps_ficha', 'obligatorio' => false, 'validacion' => 'nullable|string|max:40; obligatoria con hosting_type=vps', 'que_es' => 'Nombre de la ficha de la tienda en el carril de tiendas VPS (minúsculas, números y guiones).'],
+                ['nombre' => 'version_instalada', 'obligatorio' => false, 'validacion' => 'nullable|string|max:40; obligatoria con hosting_type=vps', 'que_es' => 'Código de la versión publicada que la tienda ya tiene instalada.'],
+            ],
+        ],
+        'POST api/claude/ecommerce/stores/{id}/vps-ficha' => [
+            'para_que'     => 'Ata una tienda VPS ya cargada a su ficha del carril (y le carga la versión instalada si no tenía ninguna). Con hosting_type=vps además marca como del VPS una tienda cargada como shared que se mudó (le saca /public a api_url). No toca ningún servidor.',
+            'escribe'      => true,
+            'peligrosidad' => 'media',
+            'frenos'       => [
+                'Lista blanca de parámetros y confirm_client_name exacto.',
+                'Sólo tiendas de un cliente que no sean de prueba; del VPS, o shared con hosting_type=vps explícito y sin corrida en curso (409).',
+                'No pisa la versión instalada que ya figura.',
+                'dry_run por defecto true.',
+            ],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; client_ecommerce_id', 'que_es' => 'La tienda.'],
+                ['nombre' => 'confirm_client_name', 'obligatorio' => true, 'validacion' => 'required|string|max:190', 'que_es' => 'El nombre exacto del cliente dueño de la tienda.'],
+                ['nombre' => 'ficha', 'obligatorio' => true, 'validacion' => 'required|string|max:40; minúsculas, números y guiones', 'que_es' => 'Nombre de la ficha del carril.'],
+                ['nombre' => 'version_instalada', 'obligatorio' => false, 'validacion' => 'nullable|string|max:40; versión publicada', 'que_es' => 'Versión que la tienda ya tiene; sólo se escribe si no figuraba ninguna.'],
+                ['nombre' => 'hosting_type', 'obligatorio' => false, 'validacion' => 'nullable|string|in:vps', 'que_es' => 'Sólo para una tienda cargada como shared que se mudó al VPS: la convierte.'],
+                ['nombre' => 'dry_run', 'obligatorio' => false, 'validacion' => 'nullable|boolean', 'que_es' => 'Default true.'],
+            ],
+        ],
+        'POST api/claude/ecommerce/vps-runs' => [
+            'para_que'     => 'Registra el INICIO de una corrida del carril de tiendas VPS. No encola nada ni toca servidores: la corrida nace instalando (created_via=tienda_vps) y ocupa la tienda hasta que se cierre con vps-runs/{id}/finish. La llama tienda-vps.py antes del corte.',
+            'escribe'      => true,
+            'peligrosidad' => 'media',
+            'frenos'       => [
+                'Lista blanca de parámetros y confirm_client_name exacto.',
+                'La tienda tiene que ser del carril (VPS, con ficha, no de prueba) y la ficha mandada ser la suya.',
+                'La versión tiene que estar publicada y no ser la que ya figura instalada (409).',
+                'Una sola corrida abierta por tienda (409).',
+            ],
+            'parametros'   => [
+                ['nombre' => 'client_id', 'obligatorio' => true, 'validacion' => 'required|integer|min:1', 'que_es' => 'El cliente dueño de la tienda.'],
+                ['nombre' => 'confirm_client_name', 'obligatorio' => true, 'validacion' => 'required|string|max:190', 'que_es' => 'El nombre exacto del cliente.'],
+                ['nombre' => 'version', 'obligatorio' => true, 'validacion' => 'required|string|max:40', 'que_es' => 'Código de la versión publicada que se va a desplegar.'],
+                ['nombre' => 'ficha', 'obligatorio' => true, 'validacion' => 'required|string|max:40', 'que_es' => 'La ficha con la que corre el carril; tiene que ser la de la tienda.'],
+                ['nombre' => 'operacion', 'obligatorio' => true, 'validacion' => 'required|string|max:60', 'que_es' => 'Id de la operación del carril; queda en el log de la corrida.'],
+            ],
+        ],
+        'POST api/claude/ecommerce/vps-runs/{id}/finish' => [
+            'para_que'     => 'Cierra una corrida del carril de tiendas VPS. completada actualiza la versión instalada de la tienda y ENCOLA EL AVISO AL DUEÑO; fallida deja la tienda como estaba y no avisa.',
+            'escribe'      => true,
+            'peligrosidad' => 'media',
+            'frenos'       => [
+                'Sólo corridas created_via=tienda_vps que sigan instalando (si no, 409): no se cierra dos veces ni se avisa dos veces.',
+                'completada exige version_servida igual a la de la corrida; fallida exige failure_reason.',
+            ],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico o uuid', 'que_es' => 'La corrida abierta con vps-runs.'],
+                ['nombre' => 'resultado', 'obligatorio' => true, 'validacion' => 'required|in:completada,fallida', 'que_es' => 'Cómo terminó.'],
+                ['nombre' => 'version_servida', 'obligatorio' => false, 'validacion' => 'obligatoria con completada; string|max:40', 'que_es' => 'La versión que la tienda quedó sirviendo (version.json público).'],
+                ['nombre' => 'failure_reason', 'obligatorio' => false, 'validacion' => 'obligatoria con fallida; string|max:2000', 'que_es' => 'Por qué falló.'],
+                ['nombre' => 'resumen', 'obligatorio' => false, 'validacion' => 'nullable|string|max:4000', 'que_es' => 'Resumen de la verificación; queda como línea de log.'],
             ],
         ],
         'GET api/claude/ecommerce/installations' => [

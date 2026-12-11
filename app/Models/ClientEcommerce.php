@@ -33,6 +33,17 @@ class ClientEcommerce extends Model
     public const CLIENTE_VPS_NO_SOPORTADO = 'La tienda está migrada al VPS. Actualizala por el procedimiento de tiendas VPS; este pipeline sólo despliega al hosting compartido.';
 
     /**
+     * Forma de una ficha del carril de tiendas VPS (`fichas/<ficha>.json` del repo de conocimiento).
+     */
+    public const PATRON_DE_FICHA = '/^[a-z0-9][a-z0-9-]{1,39}$/';
+
+    /** Carriles por los que se actualiza una tienda (ver `carril()`). */
+    public const CARRIL_ADMIN         = 'admin';
+    public const CARRIL_PRUEBA        = 'prueba';
+    public const CARRIL_TIENDA_VPS    = 'tienda_vps';
+    public const CARRIL_VPS_SIN_FICHA = 'vps_sin_ficha';
+
+    /**
      * El ERP puede estar en VPS y su tienda seguir en shared: manda la metadata de ESTA tienda.
      * Sin el dato se conserva el alojamiento histórico, para no bloquear tiendas existentes.
      */
@@ -44,6 +55,57 @@ class ClientEcommerce extends Model
             && isset($datos['hosting_type'])
             && is_string($datos['hosting_type'])
             && strtolower(trim($datos['hosting_type'])) === 'vps';
+    }
+
+    /**
+     * Nombre de la ficha del carril de tiendas VPS (`ecommerce_setup_data.vps.ficha`).
+     *
+     * @return string '' si la tienda no tiene ficha cargada.
+     */
+    public function vps_ficha(): string
+    {
+        $datos = $this->ecommerce_setup_data;
+
+        if (! is_array($datos) || ! isset($datos['vps']['ficha']) || ! is_string($datos['vps']['ficha'])) {
+            return '';
+        }
+
+        return trim($datos['vps']['ficha']);
+    }
+
+    /**
+     * ¿Es una tienda del pool de pruebas? (`ecommerce_setup_data.prueba`, la escribe el alta de prueba).
+     *
+     * @return bool
+     */
+    public function is_prueba(): bool
+    {
+        $datos = $this->ecommerce_setup_data;
+
+        return is_array($datos) && isset($datos['prueba']) && $datos['prueba'] === true;
+    }
+
+    /**
+     * Quién actualiza esta tienda.
+     *
+     * `admin`: el pipeline del admin (hosting compartido). `tienda_vps`: el carril B del repo de
+     * conocimiento, que sólo puede si la tienda tiene ficha. `prueba` y `vps_sin_ficha` no los
+     * actualiza nadie solo. `prueba` se mira antes que la ficha: una tienda de prueba nunca entra a
+     * una tanda de clientes.
+     *
+     * @return string Una de las cuatro constantes `CARRIL_*`.
+     */
+    public function carril(): string
+    {
+        if (! $this->is_vps()) {
+            return self::CARRIL_ADMIN;
+        }
+
+        if ($this->is_prueba()) {
+            return self::CARRIL_PRUEBA;
+        }
+
+        return $this->vps_ficha() === '' ? self::CARRIL_VPS_SIN_FICHA : self::CARRIL_TIENDA_VPS;
     }
 
     /**

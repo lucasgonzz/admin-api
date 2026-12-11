@@ -988,6 +988,12 @@ Route::middleware('claude.task.key')
            primero stores (registra) y después installs (instala). */
         Route::get('ecommerce/stores', 'Api\ClaudeEcommerceOpsController@stores_json');
         Route::post('ecommerce/stores', 'Api\ClaudeEcommerceOpsController@stores_store_json');
+        /* Tiendas del VPS (misión tiendas-vps-aviso-config): el admin registra la tienda y sus
+           corridas y avisa al dueño; el despliegue lo hace el carril del repo de conocimiento.
+           Ninguna de las tres toca un servidor ni encola el pipeline. */
+        Route::post('ecommerce/stores/{id}/vps-ficha', 'Api\ClaudeEcommerceOpsController@stores_vps_ficha_json');
+        Route::post('ecommerce/vps-runs', 'Api\ClaudeEcommerceOpsController@vps_run_start_json');
+        Route::post('ecommerce/vps-runs/{id}/finish', 'Api\ClaudeEcommerceOpsController@vps_run_finish_json');
         Route::get('ecommerce/installations', 'Api\ClaudeEcommerceOpsController@installations_json');
         Route::get('ecommerce/installations/{id}', 'Api\ClaudeEcommerceOpsController@installation_json');
         Route::get('ecommerce/installations/{id}/logs', 'Api\ClaudeEcommerceOpsController@installation_logs_json');
