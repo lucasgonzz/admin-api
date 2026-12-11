@@ -70,6 +70,8 @@ class MensualidadPeriodo extends Model
         'monto_esperado'           => 'decimal:2',
         'importado'                => 'boolean',
         'vencimiento_avanzado_en'  => 'datetime',
+        // Desglose congelado del mes (paquete de IA incluido); null = mes sin desglose.
+        'detalle'                  => 'array',
     ];
 
     /**

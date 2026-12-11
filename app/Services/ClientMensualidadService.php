@@ -246,6 +246,9 @@ class ClientMensualidadService
             ? (float) $client->precio_tienda_nube
             : $precio_por_cuenta;
 
+        // Cargo del paquete de IA pesificado, si corresponde cobrarlo (null = no se cobra).
+        $paquete_ia = app(ClientMensualidadIaService::class)->cargo_de($client);
+
         // Desglose por línea: solo suma el subtotal del módulo si está activo.
         $desglose = [
             'plan' => round($precio_plan, 2),
@@ -266,6 +269,12 @@ class ClientMensualidadService
             'precio_mercado_libre' => $client->precio_mercado_libre,
             'precio_tienda_nube' => $client->precio_tienda_nube,
             'total_mensualidad' => $client->total_mensualidad,
+            // Paquete de IA que se cobra hoy sobre la base ERP ({nombre, precio_usd, cotizacion, importe}; importe null = sin
+            // cotización) y el total compuesto. Claves nuevas y opcionales: un front anterior las ignora.
+            'paquete_ia' => $paquete_ia,
+            'total_con_paquete_ia' => $paquete_ia === null
+                ? $client->total_mensualidad
+                : ($paquete_ia['importe'] === null ? null : round((float) $client->total_mensualidad + $paquete_ia['importe'], 2)),
             'payment_expired_at' => $client->payment_expired_at,
             'afip_cuit' => $client->afip_cuit,
             'afip_razon_social' => $client->afip_razon_social,
