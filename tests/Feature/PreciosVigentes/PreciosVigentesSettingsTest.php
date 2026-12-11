@@ -84,9 +84,9 @@ class PreciosVigentesSettingsTest extends TestCase
                 'items'               => [
                     ['clave' => 'gestion', 'nombre' => 'Sistema de gestión', 'precio' => 628400],
                     ['clave' => 'tienda', 'nombre' => 'Tienda online', 'precio' => 628400],
-                    ['clave' => 'agentes', 'nombre' => 'Agentes', 'precio' => 628400],
+                    ['clave' => 'agentes', 'nombre' => 'Agente personal', 'precio' => 628400],
                     /* Misión embudo-prueba-y-reunion-lucas (D1): cuarto item, el paquete de agentes full (el que incluye al agente de WhatsApp). */
-                    ['clave' => 'agentes_full', 'nombre' => 'Agentes Full (con el agente que contesta tu WhatsApp)', 'precio' => 628400],
+                    ['clave' => 'agentes_full', 'nombre' => 'Agente de WhatsApp', 'precio' => 628400],
                 ],
                 'tres_juntos'         => ['descuento_porcentaje' => 30, 'precio_lista' => 1885200, 'precio' => 1319640],
                 /* Misión embudo-prueba-y-reunion-lucas (D2): monto fijo «para arrancar» en pesos; null = rige el porcentaje de anticipo. */
