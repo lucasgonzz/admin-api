@@ -33,6 +33,12 @@ use Illuminate\Support\Facades\Log;
 class ClaudeVersionItemsIngestController extends Controller
 {
     /**
+     * Zona horaria con la que se decide el mes de una versión: la de Argentina, sea cual sea la
+     * del servidor o la de la app.
+     */
+    const RELEASE_MONTH_TIMEZONE = 'America/Argentina/Buenos_Aires';
+
+    /**
      * Devuelve la versión en estado draft de id más alto (si hay alguna), junto
      * con la cantidad de ítems que ya tiene cargados por tipo. No crea ni
      * modifica nada: sirve para que el loop diagnostique el estado antes de
@@ -209,7 +215,7 @@ class ClaudeVersionItemsIngestController extends Controller
 
     /**
      * Crea una nueva versión borrador cuando no hay ninguna en curso. El número
-     * de versión es el siguiente patch sobre la última publicada (o "0.0.1" si
+     * de versión sale de la regla mensual sobre la última publicada (o "0.0.1" si
      * no hay ninguna publicada, o si su formato no matchea major.minor.patch).
      *
      * @return Version
@@ -236,9 +242,14 @@ class ClaudeVersionItemsIngestController extends Controller
     }
 
     /**
-     * Calcula el siguiente número de versión (patch + 1 sobre la última
-     * publicada), evitando colisiones con cualquier `version` ya existente en
-     * la tabla (la columna es unique, en cualquier estado: draft/published/archived).
+     * Calcula el siguiente número de versión sobre la última publicada X.Y.Z (Lucas,
+     * 11/12/2026): la primera versión de cada mes sube el número del medio (X.(Y+1).0) y las
+     * demás del mes suman el último (X.Y.(Z+1)). El primer número sólo lo cambia Lucas, a mano.
+     * Es la gemela de `herramientas/numeracion_versiones.py` del repo de conocimiento: si cambia
+     * la regla, cambian las dos.
+     *
+     * Evita colisiones con cualquier `version` ya existente en la tabla (la columna es unique,
+     * en cualquier estado: draft/published/archived).
      *
      * @return string
      */
@@ -259,6 +270,12 @@ class ClaudeVersionItemsIngestController extends Controller
             $major = (int) $matches[1];
             $minor = (int) $matches[2];
             $patch = (int) $matches[3] + 1;
+
+            // La línea X.Y ya tuvo su mes: la primera del mes nuevo abre X.(Y+1).0.
+            if ($this->line_started_in_a_previous_month($major, $minor)) {
+                $minor++;
+                $patch = 0;
+            }
         }
         // Si no hay ninguna publicada, o el formato no parsea, se usan los
         // defaults de arriba (0.0.1).
@@ -277,6 +294,47 @@ class ClaudeVersionItemsIngestController extends Controller
         // No debería llegar acá en la práctica; devuelve el último candidato
         // probado como última opción razonable.
         return $major . '.' . $minor . '.' . $patch;
+    }
+
+    /**
+     * Indica si alguna versión publicada de la línea X.Y se publicó en un mes (argentino)
+     * anterior al actual. Sólo cuentan los códigos de tres partes con fecha de publicación.
+     *
+     * @param  int  $major  Primer número de la línea.
+     * @param  int  $minor  Número del medio de la línea.
+     * @return bool
+     */
+    protected function line_started_in_a_previous_month(int $major, int $minor): bool
+    {
+        // Mes en curso como "AAAA-MM": con ese formato, comparar texto es comparar fechas.
+        $current_month = now()->setTimezone(self::RELEASE_MONTH_TIMEZONE)->format('Y-m');
+
+        // Publicadas de la línea. El LIKE acota la consulta; el regex de abajo descarta los
+        // códigos que no sean de tres partes (por ejemplo un X.Y.Z.1).
+        $line_versions = Version::where('status', 'published')
+            ->where('version', 'like', $major . '.' . $minor . '.%')
+            ->whereNotNull('published_at')
+            ->get(['version', 'published_at']);
+
+        // Patrón exacto de un código de esta línea.
+        $line_pattern = '/^' . $major . '\.' . $minor . '\.\d+$/';
+
+        foreach ($line_versions as $line_version) {
+            if (!preg_match($line_pattern, (string) $line_version->version)) {
+                continue;
+            }
+
+            // copy(): no mutar el atributo del modelo al cambiarle la zona.
+            $published_month = $line_version->published_at->copy()
+                ->setTimezone(self::RELEASE_MONTH_TIMEZONE)
+                ->format('Y-m');
+
+            if ($published_month < $current_month) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
