@@ -409,6 +409,12 @@ class VentaService
             if (array_key_exists('moneda', $datos) && $datos['moneda'] !== null && $datos['moneda'] !== '') {
                 $moneda = $this->moneda($datos['moneda']);
                 if ($moneda !== $venta->moneda) {
+                    // Con una cuota facturada la moneda de la venta no cambia (misión arca-cuotas-ventas).
+                    $this->cuotas->frenar_si_tiene_factura(
+                        LicenciaCuota::where('venta_id', $venta->id)->pluck('id')->all(),
+                        'cambiar la moneda de esta venta'
+                    );
+
                     $venta->moneda = $moneda;
                     LicenciaCuota::where('venta_id', $venta->id)->update(['moneda' => $moneda]);
                 }
@@ -467,6 +473,12 @@ class VentaService
         }
 
         DB::transaction(function () use ($venta) {
+            // Las cuotas con factura vigente se conservan, y con ellas la venta (misión arca-cuotas-ventas).
+            $this->cuotas->frenar_si_tiene_factura(
+                LicenciaCuota::where('venta_id', $venta->id)->pluck('id')->all(),
+                'borrar esta venta'
+            );
+
             LicenciaCuota::where('venta_id', $venta->id)->delete();
             ComisionPago::where('venta_id', $venta->id)->delete();
             // Las señas de la venta (misión senas-en-ventas) se borran con ella: sus pagos eran de
@@ -712,6 +724,8 @@ class VentaService
         }
 
         $cuotas = $venta->cuotas;
+        // Factura de cada cuota (misión arca-cuotas-ventas): una consulta por venta como mucho, ninguna si ya vino precargada.
+        $this->cuotas->precargar_facturas($cuotas);
         $cobrado = $this->cobrado_de($venta);
         $pendiente = round((float) $cuotas->sum(function (LicenciaCuota $cuota) {
             return $cuota->monto_pendiente();
@@ -790,6 +804,14 @@ class VentaService
             ->whereNull('venta_id')
             ->orderBy('numero')->orderBy('id')
             ->get();
+
+        /* Las facturas de todas las cuotas del cliente (de sus ventas y sueltas) en una sola
+           consulta (misión arca-cuotas-ventas). */
+        $todas = $sueltas->values();
+        foreach ($ventas as $venta) {
+            $todas = $todas->merge($venta->cuotas->all());
+        }
+        $this->cuotas->precargar_facturas($todas);
 
         return [
             'ventas'                 => $ventas->map(function (Venta $venta) {

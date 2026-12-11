@@ -14,6 +14,7 @@ use App\Http\Controllers\ClientApiController;
 use App\Http\Controllers\ClientEmployeeController;
 use App\Http\Controllers\ClientController;
 use App\Http\Controllers\ClientContratoController;
+use App\Http\Controllers\ClientCuotaFacturaController;
 use App\Http\Controllers\ClientImagenesController;
 use App\Http\Controllers\ClientModelosIaController;
 use App\Http\Controllers\ClientLicenciaController;
@@ -1519,6 +1520,15 @@ Route::prefix('admin')->group(function () {
             ->where('cuotaId', '[0-9]+');
         Route::post('client/{clientId}/licencias/{cuotaId}/pago', [ClientLicenciaController::class, 'registrar_pago_json'])
             ->where('cuotaId', '[0-9]+');
+
+        /* Factura C de ARCA por cuota de venta (misión arca-cuotas-ventas, 9/12/2026). 404 si la cuota o la
+           factura no son de ese cliente. El PDF es autenticado y sin vencimiento (la SPA lo abre como blob). */
+        Route::post('client/{clientId}/licencias/{cuotaId}/factura', [ClientCuotaFacturaController::class, 'emitir_json'])
+            ->where('cuotaId', '[0-9]+');
+        Route::post('client/{clientId}/cuota-factura/{invoiceId}/reconciliar', [ClientCuotaFacturaController::class, 'reconciliar_json'])
+            ->where('invoiceId', '[0-9]+');
+        Route::get('client/{clientId}/cuota-factura/{invoiceId}/pdf', [ClientCuotaFacturaController::class, 'pdf'])
+            ->where('invoiceId', '[0-9]+');
         Route::delete('client/{clientId}/licencias/{cuotaId}', [ClientLicenciaController::class, 'destroy_json'])
             ->where('cuotaId', '[0-9]+');
 
