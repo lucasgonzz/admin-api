@@ -62,6 +62,19 @@ class MensualidadPaqueteIaBordesTest extends BaseDeCobranzas
             ->assertJsonPath('periodo.monto_esperado', null);
     }
 
+    public function test_la_factura_autorizada_del_mes_expone_su_importe_total_como_float(): void
+    {
+        $client = $this->cliente_con_paquete();
+        $this->sembrar_factura($client, self::MES_CORRIENTE);
+
+        $respuesta = $this->getJson('/api/admin/cobranzas/mensualidades?meses=' . self::MES_CORRIENTE);
+        $respuesta->assertStatus(200);
+
+        $celda = json_encode($respuesta->json());
+        $this->assertStringContainsString('"importe_total":12000', $celda);
+        $this->assertStringContainsString('"cbte_numero":123', $celda);
+    }
+
     public function test_el_total_de_la_fila_con_paquete_congelado_es_el_esperado_del_mes(): void
     {
         $client = $this->cliente_con_paquete();

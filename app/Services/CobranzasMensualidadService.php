@@ -256,6 +256,7 @@ class CobranzasMensualidadService
                 'cbte_numero' => $factura->cbte_numero,
                 'punto_venta' => $factura->punto_venta,
                 'cae'         => $factura->cae,
+                'importe_total' => $factura->importe_total !== null ? (float) $factura->importe_total : null,
             ] : null,
             'pagos'          => array_map(function (MensualidadPago $pago) {
                 return $this->pago_para_json($pago);
