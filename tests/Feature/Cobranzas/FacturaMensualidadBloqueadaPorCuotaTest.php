@@ -5,8 +5,10 @@ namespace Tests\Feature\Cobranzas;
 use App\Models\Client;
 use App\Models\ComerciocityAfipConfig;
 use App\Models\MensualidadInvoice;
+use App\Services\Afip\AfipEmisionLock;
 use App\Services\Afip\AfipFacturacionService;
 use Illuminate\Support\Facades\DB;
+use Mockery;
 
 /**
  * La mensualidad comparte el lock de la serie con la factura de cuota (misión arca-cuotas-ventas,
@@ -69,6 +71,34 @@ class FacturaMensualidadBloqueadaPorCuotaTest extends BaseDeCobranzas
         $this->assertFalse($resultado['ya_facturado']);
         $this->assertNull($resultado['invoice_id']);
         $this->assertStringContainsString('de una cuota quedó sin confirmar con ARCA', $resultado['error_message']);
+        $this->assertStringNotContainsString('WSAA', $resultado['error_message']);
+        $this->assertSame(0, MensualidadInvoice::where('client_id', $client->id)->count());
+    }
+
+    /**
+     * @return void
+     */
+    public function test_un_cambio_de_serie_mientras_espera_el_lock_corta_antes_de_arca(): void
+    {
+        $client = $this->cliente_facturable();
+
+        // El lock "se toma" y, ya adentro, la config fiscal cambia de punto de venta.
+        $lock = Mockery::mock(AfipEmisionLock::class);
+        $lock->shouldReceive('con_lock')->once()->andReturnUsing(function ($nombre, $trabajo) {
+            $config              = ComerciocityAfipConfig::current();
+            $config->punto_venta = 2;
+            $config->save();
+
+            return ['tomado' => true, 'resultado' => $trabajo()];
+        });
+        $this->app->instance(AfipEmisionLock::class, $lock);
+
+        $resultado = (new AfipFacturacionService())->emitir($client, self::MES_CORRIENTE);
+
+        $this->assertFalse($resultado['ok']);
+        $this->assertFalse($resultado['ya_facturado']);
+        $this->assertNull($resultado['invoice_id']);
+        $this->assertStringContainsString('cambió mientras se esperaba', $resultado['error_message']);
         $this->assertStringNotContainsString('WSAA', $resultado['error_message']);
         $this->assertSame(0, MensualidadInvoice::where('client_id', $client->id)->count());
     }

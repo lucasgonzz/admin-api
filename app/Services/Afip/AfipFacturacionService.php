@@ -131,6 +131,16 @@ class AfipFacturacionService
             return $this->respuesta($invoice_ya_autorizada, true);
         }
 
+        // La config fiscal pudo cambiar mientras se esperaba el lock: si la serie ya no es la
+        // adquirida (ambiente/CUIT/punto de venta), se corta antes del WSAA sin emitir en otra serie.
+        $vigente = ComerciocityAfipConfig::current();
+        $serie_adquirida = AfipEmisionLock::nombre_de_serie($config->cuit, (int) $config->punto_venta, self::CBTE_TIPO_FACTURA_C, (bool) $config->afip_produccion);
+        $serie_vigente = AfipEmisionLock::nombre_de_serie($vigente->cuit, (int) $vigente->punto_venta, self::CBTE_TIPO_FACTURA_C, (bool) $vigente->afip_produccion);
+
+        if ($serie_vigente !== $serie_adquirida) {
+            return $this->respuesta_error('La configuración fiscal (ambiente, CUIT o punto de venta) cambió mientras se esperaba el turno de emisión. No se emitió nada: reintentá la facturación.');
+        }
+
         $traba = app(CuotaFacturacionService::class)->intento_sin_confirmar_en_serie($config->cuit, (int) $config->punto_venta, self::CBTE_TIPO_FACTURA_C, (bool) $config->afip_produccion);
 
         if ($traba !== null) {
@@ -139,7 +149,7 @@ class AfipFacturacionService
 
         // 5. Asegura un TA (Ticket de Acceso) vigente y arma el cliente WSFE autenticado con él.
         try {
-            $wsaa = new AfipWsaaService('wsfe');
+            $wsaa = new AfipWsaaService('wsfe', (bool) $config->afip_produccion);
             $wsaa->check_wsaa();
 
             $wsfe = new AfipWsfeService(! $config->afip_produccion, $config->cuit);
