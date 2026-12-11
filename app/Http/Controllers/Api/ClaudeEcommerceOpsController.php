@@ -13,6 +13,7 @@ use App\Models\EcommerceVersion;
 use App\Services\ClaudeQueryService;
 use App\Services\EcommerceInstallPrerequisites;
 use App\Services\EcommerceVersionService;
+use App\Services\EcommerceVpsRunService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -235,7 +236,20 @@ class ClaudeEcommerceOpsController extends Controller
      * 🔴 Los paths de instalación NO están y es deliberado: el modelo los deriva del dominio. Ver
      * el docblock de `stores_store_json()`.
      */
-    const PARAMETROS_DEL_ALTA = ['client_id', 'confirm_client_name', 'domain', 'spa_url', 'api_url', 'dry_run'];
+    const PARAMETROS_DEL_ALTA = [
+        'client_id', 'confirm_client_name', 'domain', 'spa_url', 'api_url', 'dry_run',
+        /* Sólo para registrar una tienda que YA vive en el VPS (misión tiendas-vps-aviso-config). */
+        'hosting_type', 'vps_ficha', 'version_instalada',
+    ];
+
+    /** Lista blanca de POST claude/ecommerce/stores/{id}/vps-ficha. */
+    const PARAMETROS_DE_LA_FICHA = ['confirm_client_name', 'ficha', 'version_instalada', 'dry_run'];
+
+    /** Lista blanca de POST claude/ecommerce/vps-runs (inicio de una corrida del carril). */
+    const PARAMETROS_DE_LA_CORRIDA_VPS = ['client_id', 'confirm_client_name', 'version', 'ficha', 'operacion'];
+
+    /** Resultados con los que se cierra una corrida del carril. */
+    const RESULTADOS_DE_LA_CORRIDA_VPS = ['completada', 'fallida'];
 
     /**
      * Estado con el que nace una tienda recién registrada, antes de que exista una sola línea de
@@ -354,6 +368,9 @@ class ClaudeEcommerceOpsController extends Controller
                 // Versión de ecommerce instalada hoy ({id, version}), o null si no se sabe: la
                 // tienda se instaló/actualizó por la vía vieja (compilando master en el VPS).
                 'ecommerce_version'    => $tienda->ecommerce_version === null ? null : $tienda->ecommerce_version->compact_payload(),
+                // Quién actualiza la tienda: admin | tienda_vps | prueba | vps_sin_ficha.
+                'carril'               => $tienda->carril(),
+                'vps_ficha'            => $tienda->vps_ficha() === '' ? null : $tienda->vps_ficha(),
             ];
         }
 
@@ -1445,9 +1462,47 @@ class ClaudeEcommerceOpsController extends Controller
             'spa_url'             => 'nullable|string|max:190',
             'api_url'             => 'nullable|string|max:190',
             'dry_run'             => 'nullable|boolean',
+            'hosting_type'        => 'nullable|string|in:vps',
+            'vps_ficha'           => 'nullable|string|max:40',
+            'version_instalada'   => 'nullable|string|max:40',
         ]);
         if ($invalido !== null) {
             return $invalido;
+        }
+
+        /* --- Alta de una tienda que ya vive en el VPS. Se resuelve ANTES de mirar la base: con
+           ficha y versión mal puestas no hay nada que escribir. */
+        $es_vps  = $this->texto_o_null($request->input('hosting_type')) === 'vps';
+        $ficha   = $this->texto_o_null($request->input('vps_ficha'));
+        $codigo  = $this->texto_o_null($request->input('version_instalada'));
+        $version = null;
+
+        if (! $es_vps && ($ficha !== null || $codigo !== null)) {
+            return $this->error_422(
+                'vps_ficha y version_instalada sólo van en el alta de una tienda del VPS (hosting_type="vps"). '
+                    . 'No se creó nada.'
+            );
+        }
+
+        if ($es_vps) {
+            if ($ficha === null || ! preg_match(ClientEcommerce::PATRON_DE_FICHA, $ficha)) {
+                return $this->error_422(
+                    'Una tienda del VPS necesita vps_ficha: el nombre de su ficha del carril, en minúsculas, '
+                        . 'números y guiones. No se creó nada.'
+                );
+            }
+            if ($codigo === null) {
+                return $this->error_422(
+                    'Una tienda del VPS necesita version_instalada: la tienda ya está instalada y el admin tiene '
+                        . 'que saber en qué versión. No se creó nada.'
+                );
+            }
+
+            $resuelta = (new EcommerceVersionService())->resolve_for_run(null, $codigo);
+            if ($resuelta['error'] !== null) {
+                return $this->error_422($resuelta['error'] . ' No se creó nada.');
+            }
+            $version = $resuelta['version'];
         }
 
         /* --- Freno 2: el cliente. */
@@ -1563,9 +1618,20 @@ class ClaudeEcommerceOpsController extends Controller
             'status'    => self::ESTADO_TIENDA_NUEVA,
         ];
 
+        /* Una tienda del VPS nace ya como VPS, activa y con su versión, en el mismo INSERT: así no
+           existe ni un instante una fila "de hosting compartido" que el pipeline pueda tomar. */
+        if ($es_vps) {
+            $atributos['status']               = 'active';
+            $atributos['ecommerce_version_id'] = (int) $version->id;
+            $atributos['ecommerce_setup_data'] = [
+                'hosting_type' => 'vps',
+                'vps'          => $this->datos_de_la_ficha($ficha),
+            ];
+        }
+
         if ($dry_run) {
             $simulada = new ClientEcommerce($atributos);
-            $simulada->status = self::ESTADO_TIENDA_NUEVA;
+            $simulada->status = $atributos['status'];
 
             return response()->json([
                 'dry_run'      => true,
@@ -1598,10 +1664,351 @@ class ClaudeEcommerceOpsController extends Controller
                 'api' => $tienda->derived_api_path(),
             ],
             'tiene_ecommerce'     => (bool) $client->tiene_ecommerce,
-            'nota'                => '🔴 La tienda quedó REGISTRADA, no instalada: no se subió código, no se tocó DNS '
+            'carril'              => $tienda->carril(),
+            'nota'                => $es_vps ? 'La tienda del VPS quedó registrada con su ficha y su versión. No se '
+                . 'tocó ningún servidor: se actualiza con el carril de tiendas VPS del repo de conocimiento.'
+                : '🔴 La tienda quedó REGISTRADA, no instalada: no se subió código, no se tocó DNS '
                 . 'y clients.tiene_ecommerce sigue como estaba (se prende cuando la tienda ya funciona). Para '
                 . 'instalarla: POST claude/ecommerce/installs (dry_run por defecto).',
         ], 201);
+    }
+
+    /* ==============================================================================================
+     | Tiendas del VPS (misión tiendas-vps-aviso-config): el admin registra y avisa; despliega el
+     | carril del repo de conocimiento.
+     |============================================================================================= */
+
+    /**
+     * POST claude/ecommerce/stores/{id}/vps-ficha — ata una tienda VPS ya cargada a su ficha del
+     * carril y, si no tenía versión instalada, se la carga.
+     *
+     * @param Request    $request Body: confirm_client_name, ficha, version_instalada?, dry_run?.
+     * @param int|string $id      Id de `client_ecommerces`.
+     *
+     * @return \Illuminate\Http\JsonResponse
+     */
+    public function stores_vps_ficha_json(Request $request, $id)
+    {
+        $rechazo = $this->rechazar_parametros_de_mas($request, self::PARAMETROS_DE_LA_FICHA, 'No se escribió nada.');
+        if ($rechazo !== null) {
+            return $rechazo;
+        }
+
+        $invalido = $this->validar_o_422($request, [
+            'confirm_client_name' => 'required|string|max:190',
+            'ficha'               => 'required|string|max:40',
+            'version_instalada'   => 'nullable|string|max:40',
+            'dry_run'             => 'nullable|boolean',
+        ]);
+        if ($invalido !== null) {
+            return $invalido;
+        }
+
+        $tienda = ctype_digit((string) $id) ? ClientEcommerce::find((int) $id) : null;
+        if ($tienda === null) {
+            return $this->error_404('no existe la tienda ' . $id);
+        }
+
+        $client = $tienda->client;
+        if ($client === null) {
+            return $this->error_422('La tienda no es de un cliente (es de una demo). No se escribió nada.');
+        }
+
+        $rechazo = $this->rechazar_si_el_nombre_del_cliente_no_confirma($request, $client, 'No se escribió nada.');
+        if ($rechazo !== null) {
+            return $rechazo;
+        }
+
+        if (! $tienda->is_vps()) {
+            return $this->error_422('La tienda no está en el VPS: no lleva ficha del carril. No se escribió nada.');
+        }
+
+        if ($tienda->is_prueba()) {
+            return $this->error_422('Las tiendas de prueba no entran al carril de actualización. No se escribió nada.');
+        }
+
+        $ficha = trim((string) $request->input('ficha'));
+        if (! preg_match(ClientEcommerce::PATRON_DE_FICHA, $ficha)) {
+            return $this->error_422('La ficha va en minúsculas, números y guiones. No se escribió nada.');
+        }
+
+        /* La versión pedida tiene que estar publicada aunque no se vaya a usar: un código mal escrito
+           no puede pasar en silencio. */
+        $version = null;
+        $codigo  = $this->texto_o_null($request->input('version_instalada'));
+        if ($codigo !== null) {
+            $resuelta = (new EcommerceVersionService())->resolve_for_run(null, $codigo);
+            if ($resuelta['error'] !== null) {
+                return $this->error_422($resuelta['error'] . ' No se escribió nada.');
+            }
+            $version = $resuelta['version'];
+        }
+
+        /* Se agrega sobre lo que ya había: la metadata de la tienda puede traer otras claves. */
+        $datos        = (array) $tienda->ecommerce_setup_data;
+        $vps          = isset($datos['vps']) && is_array($datos['vps']) ? $datos['vps'] : [];
+        $datos['vps'] = array_merge($vps, $this->datos_de_la_ficha($ficha));
+
+        /* La versión sólo se carga si la tienda no tenía: la que ya figura la escribió una corrida. */
+        $carga_version = $version !== null && $tienda->ecommerce_version_id === null;
+
+        $dry_run = $this->booleano_o_null($request, 'dry_run');
+        if ($dry_run === null) {
+            $dry_run = true;
+        }
+
+        if (! $dry_run) {
+            $tienda->ecommerce_setup_data = $datos;
+            if ($carga_version) {
+                $tienda->ecommerce_version_id = (int) $version->id;
+            }
+            $tienda->save();
+        }
+
+        return response()->json([
+            'dry_run'             => $dry_run,
+            'client_ecommerce_id' => (int) $tienda->id,
+            'client_id'           => (int) $client->id,
+            'client_name'         => $client->name,
+            'ficha'               => $ficha,
+            'carga_la_version'    => $carga_version,
+            'version_instalada'   => $carga_version ? $version->compact_payload() : null,
+            'nota'                => $dry_run
+                ? 'Simulacro: no se escribió nada. Repetí con dry_run=false para vincular la ficha.'
+                : 'Ficha vinculada. No se tocó ningún servidor.',
+        ], 200);
+    }
+
+    /**
+     * POST claude/ecommerce/vps-runs — registra el inicio de una corrida del carril de tiendas VPS.
+     *
+     * NO encola nada: la corrida nace `instalando` y la cierra `vps_run_finish_json()`. Mientras
+     * esté abierta, ocupa la tienda igual que una corrida del pipeline.
+     *
+     * @param Request $request Body: client_id, confirm_client_name, version, ficha, operacion.
+     *
+     * @return \Illuminate\Http\JsonResponse
+     */
+    public function vps_run_start_json(Request $request)
+    {
+        $cierre  = 'No se creó nada.';
+        $rechazo = $this->rechazar_parametros_de_mas($request, self::PARAMETROS_DE_LA_CORRIDA_VPS, $cierre);
+        if ($rechazo !== null) {
+            return $rechazo;
+        }
+
+        $invalido = $this->validar_o_422($request, [
+            'client_id'           => 'required|integer|min:1',
+            'confirm_client_name' => 'required|string|max:190',
+            'version'             => 'required|string|max:40',
+            'ficha'               => 'required|string|max:40',
+            'operacion'           => 'required|string|max:60',
+        ]);
+        if ($invalido !== null) {
+            return $invalido;
+        }
+
+        $client = Client::find((int) $request->input('client_id'));
+        if ($client === null) {
+            return $this->error_404('no existe el cliente ' . (int) $request->input('client_id'));
+        }
+
+        $rechazo = $this->rechazar_si_el_nombre_del_cliente_no_confirma($request, $client, $cierre);
+        if ($rechazo !== null) {
+            return $rechazo;
+        }
+
+        $tienda = $client->client_ecommerce()->first();
+        if ($tienda === null) {
+            return $this->error_422('El cliente no tiene una tienda cargada. ' . $cierre);
+        }
+
+        if ($tienda->carril() !== ClientEcommerce::CARRIL_TIENDA_VPS) {
+            return $this->error_422(
+                'La tienda no se actualiza por el carril de tiendas VPS. ' . $cierre,
+                ['carril' => $tienda->carril()]
+            );
+        }
+
+        /* La ficha que se está desplegando tiene que ser la de ESTA tienda. */
+        if (trim((string) $request->input('ficha')) !== $tienda->vps_ficha()) {
+            return $this->error_422(
+                'La ficha no es la de esta tienda. ' . $cierre,
+                ['ficha_de_la_tienda' => $tienda->vps_ficha()]
+            );
+        }
+
+        $resuelta = (new EcommerceVersionService())->resolve_for_run(null, $request->input('version'));
+        if ($resuelta['error'] !== null) {
+            return $this->error_422($resuelta['error'] . ' ' . $cierre);
+        }
+        $version   = $resuelta['version'];
+        $operacion = trim((string) $request->input('operacion'));
+
+        /* Todo lo que depende del estado de la tienda se mira con la fila bloqueada: dos inicios
+           simultáneos no pueden abrir dos corridas. */
+        $resultado = DB::transaction(function () use ($tienda, $version, $operacion) {
+            $bloqueada = ClientEcommerce::query()->whereKey($tienda->id)->lockForUpdate()->first();
+
+            if ((int) $bloqueada->ecommerce_version_id === (int) $version->id) {
+                return ['conflicto' => 'La tienda ya está en la versión ' . $version->version . '.'];
+            }
+
+            $ocupada = $bloqueada->installations()
+                ->whereIn('status', self::ESTADOS_QUE_OCUPAN_LA_TIENDA)
+                ->orderByDesc('id')
+                ->first();
+            if ($ocupada !== null) {
+                return ['conflicto' => 'Ya hay una corrida en curso para esta tienda (#' . $ocupada->id . ').'];
+            }
+
+            $desde   = $bloqueada->ecommerce_version;
+            $corrida = $this->crear_corrida(
+                $bloqueada,
+                self::MODO_ACTUALIZACION,
+                (int) $version->id,
+                true,
+                ClientEcommerceInstallation::CREATED_VIA_TIENDA_VPS
+            );
+
+            /* La ejecuta el carril, no el job: nace en curso para que ningún worker la tome. */
+            $corrida->status     = self::ESTADO_EN_CURSO;
+            $corrida->started_at = now();
+            $corrida->save();
+            $corrida->add_log('tienda_vps', 'Corrida iniciada por el carril de tiendas VPS, operación ' . $operacion . '.');
+
+            return ['corrida' => $corrida, 'desde' => $desde];
+        });
+
+        if (isset($resultado['conflicto'])) {
+            return response()->json(['error' => $resultado['conflicto'] . ' ' . $cierre], 409);
+        }
+
+        return response()->json([
+            'installation_id'   => (int) $resultado['corrida']->id,
+            'uuid'              => (string) $resultado['corrida']->uuid,
+            'ecommerce_version' => $version->compact_payload(),
+            'desde_version'     => $resultado['desde'] === null ? null : $resultado['desde']->compact_payload(),
+        ], 201);
+    }
+
+    /**
+     * POST claude/ecommerce/vps-runs/{id}/finish — cierra una corrida del carril.
+     *
+     * `completada` exige la versión que la tienda quedó sirviendo: actualiza la versión instalada y
+     * encola el aviso al dueño. `fallida` exige el motivo y no cambia la tienda.
+     *
+     * @param Request    $request Body: resultado, version_servida?, failure_reason?, resumen?.
+     * @param int|string $id      Id o uuid de la corrida.
+     *
+     * @return \Illuminate\Http\JsonResponse
+     */
+    public function vps_run_finish_json(Request $request, $id)
+    {
+        $invalido = $this->validar_o_422($request, [
+            'resultado'       => 'required|string|in:' . implode(',', self::RESULTADOS_DE_LA_CORRIDA_VPS),
+            'version_servida' => 'required_if:resultado,completada|nullable|string|max:40',
+            'failure_reason'  => 'required_if:resultado,fallida|nullable|string|max:2000',
+            'resumen'         => 'nullable|string|max:4000',
+        ]);
+        if ($invalido !== null) {
+            return $invalido;
+        }
+
+        $corrida = $this->buscar_corrida($id);
+        if ($corrida === null) {
+            return $this->error_404('no existe la corrida ' . $id);
+        }
+
+        $servicio = new EcommerceVpsRunService();
+        if (! $servicio->is_open($corrida)) {
+            return $this->respuesta_de_corrida_no_abierta($corrida);
+        }
+
+        $completada = $request->input('resultado') === 'completada';
+        $resumen    = $this->texto_o_null($request->input('resumen'));
+
+        if ($completada) {
+            $esperada = $corrida->ecommerce_version;
+            $servida  = trim((string) $request->input('version_servida'));
+            if ($esperada === null || $servida !== (string) $esperada->version) {
+                return $this->error_422(
+                    'La versión servida no es la de la corrida: no se cerró. Si la tienda no quedó en la versión '
+                        . 'pedida, cerrala como fallida.',
+                    ['version_de_la_corrida' => $esperada === null ? null : (string) $esperada->version]
+                );
+            }
+            $cerrada = $servicio->complete($corrida, $resumen);
+        } else {
+            $cerrada = $servicio->fail($corrida, trim((string) $request->input('failure_reason')), $resumen);
+        }
+
+        /* Otro `finish` la cerró entre la lectura y el bloqueo. */
+        if ($cerrada === null) {
+            return $this->respuesta_de_corrida_no_abierta($corrida->fresh());
+        }
+
+        return response()->json([
+            'installation_id'   => (int) $cerrada->id,
+            'status'            => (string) $cerrada->status,
+            'ecommerce_version' => $cerrada->ecommerce_version === null ? null : $cerrada->ecommerce_version->compact_payload(),
+            'aviso_encolado'    => $completada,
+        ], 200);
+    }
+
+    /**
+     * 409 de `finish`: la corrida no es del carril o ya no está en curso.
+     *
+     * @param ClientEcommerceInstallation $corrida Corrida consultada.
+     *
+     * @return \Illuminate\Http\JsonResponse
+     */
+    private function respuesta_de_corrida_no_abierta(ClientEcommerceInstallation $corrida)
+    {
+        return response()->json([
+            'error'       => 'Sólo se cierra una corrida del carril de tiendas VPS que siga en curso.',
+            'status'      => (string) $corrida->status,
+            'created_via' => $corrida->created_via,
+        ], 409);
+    }
+
+    /**
+     * Metadata que se guarda en `ecommerce_setup_data.vps` al registrar la ficha de una tienda.
+     *
+     * @param string $ficha Nombre de la ficha, ya validado.
+     *
+     * @return array<string, string>
+     */
+    private function datos_de_la_ficha($ficha)
+    {
+        return [
+            'ficha'          => $ficha,
+            'registrada_por' => 'claude',
+            'registrada_en'  => now()->toIso8601String(),
+        ];
+    }
+
+    /**
+     * Lista blanca de los endpoints de tiendas VPS: un parámetro desconocido rechaza la llamada.
+     *
+     * @param Request            $request   Request entrante.
+     * @param array<int, string> $aceptados Parámetros válidos.
+     * @param string             $cierre    Frase final del mensaje ("No se creó nada.").
+     *
+     * @return \Illuminate\Http\JsonResponse|null
+     */
+    private function rechazar_parametros_de_mas(Request $request, array $aceptados, $cierre)
+    {
+        /* El {id} de la ruta no viaja en `all()`, así que no hace falta exceptuarlo. */
+        $de_mas = array_diff(array_keys($request->all()), $aceptados);
+        if (count($de_mas) === 0) {
+            return null;
+        }
+
+        return $this->error_422(
+            'Parámetros que este endpoint no acepta: ' . implode(', ', $de_mas) . '. ' . $cierre,
+            ['parametros_aceptados' => $aceptados]
+        );
     }
 
     /* ==============================================================================================
@@ -1839,7 +2246,7 @@ class ClaudeEcommerceOpsController extends Controller
     }
 
     /**
-     * Crea la fila de la corrida, siempre marcada como de Claude. 🔴 Es el ÚNICO lugar del
+     * Crea la fila de la corrida, marcada como de Claude o del carril de tiendas VPS. 🔴 Es el ÚNICO lugar del
      * controlador que crea corridas (hay un test que lo cuenta), y el `mode` sólo puede ser una de
      * las dos constantes: `MODO_ACTUALIZACION` (updates y su lote) o `MODO_INSTALACION`, que sólo
      * pasa `installs_json()` con sus frenos.
@@ -1850,23 +2257,35 @@ class ClaudeEcommerceOpsController extends Controller
      *                                              publicada); null si no hay ninguna publicada.
      * @param bool            $version_pedida       Si la versión la pidió quien llamó (una pedida
      *                                              no cae nunca a compilar master: ver el pipeline).
+     * @param string          $origen               `created_via`: Claude (el pipeline del admin) o el
+     *                                              carril de tiendas VPS (que no encola nada).
      *
      * @return ClientEcommerceInstallation
      *
-     * @throws \InvalidArgumentException Si el modo no es uno de los dos.
+     * @throws \InvalidArgumentException Si el modo o el origen no son de la lista.
      */
-    private function crear_corrida(ClientEcommerce $tienda, $modo, $ecommerce_version_id = null, $version_pedida = false)
-    {
+    private function crear_corrida(
+        ClientEcommerce $tienda,
+        $modo,
+        $ecommerce_version_id = null,
+        $version_pedida = false,
+        $origen = ClientEcommerceInstallation::CREATED_VIA_CLAUDE
+    ) {
         // MODES es la lista de modos válidos de la tabla (la misma que usan los filtros de lectura).
         if (! in_array($modo, self::MODES, true)) {
             throw new \InvalidArgumentException('Modo de corrida desconocido: ' . $modo);
+        }
+
+        $origenes = [ClientEcommerceInstallation::CREATED_VIA_CLAUDE, ClientEcommerceInstallation::CREATED_VIA_TIENDA_VPS];
+        if (! in_array($origen, $origenes, true)) {
+            throw new \InvalidArgumentException('Origen de corrida desconocido: ' . $origen);
         }
 
         return ClientEcommerceInstallation::create([
             'client_ecommerce_id'         => $tienda->id,
             'mode'                        => $modo,
             'status'                      => self::ESTADO_INICIAL,
-            'created_via'                 => ClientEcommerceInstallation::CREATED_VIA_CLAUDE,
+            'created_via'                 => $origen,
             'ecommerce_version_id'        => $ecommerce_version_id,
             'ecommerce_version_requested' => $ecommerce_version_id !== null && (bool) $version_pedida,
         ]);
