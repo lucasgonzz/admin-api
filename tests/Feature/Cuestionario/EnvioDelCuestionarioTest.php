@@ -16,7 +16,7 @@ use Illuminate\Support\Facades\DB;
  *
  * Lo pedido por Lucas, según el resultado que calcula el servidor:
  *  - calificado: entra al pipeline «Leads», columna «Calificados» (clave `interesados`) con dueño Lucas, con sus respuestas visibles;
- *  - tibio: se guarda el lead con sus respuestas pero NO entra a «Calificados» ni recibe mensajes (decisión D1 del plan);
+ *  - tibio: se guarda el lead con sus respuestas (sin auto-respuesta de Martín) pero NO entra a «Calificados» ni recibe mensajes (decisión D1 del plan);
  *  - descalificado: se guarda sólo el registro para medir: sin lead, sin pipeline, sin mensajes.
  * Las UTM y los ids de Meta de la URL se guardan con el lead.
  *
@@ -191,7 +191,7 @@ class EnvioDelCuestionarioTest extends BaseDelCuestionario
 
     /**
      * CA4. Un tibio (sin fecha de arranque): 201 `tibio`, el lead se crea `nuevo` con el resumen en `contexto_previo` y la auto-respuesta
-     * de Martín como siempre; NINGUNA tarjeta en el pipeline «Leads» (con el modo prendido o apagado, y también con más de 10 personas);
+     * de Martín apagada (lo contacta Lucas, 11/12/2026); NINGUNA tarjeta en el pipeline «Leads» (con el modo prendido o apagado, y también con más de 10 personas);
      * 0 filas de eventos de Meta; y ningún mensaje saliente ni paso programado.
      *
      * @dataProvider tibios_sin_tarjeta
@@ -223,7 +223,7 @@ class EnvioDelCuestionarioTest extends BaseDelCuestionario
         $this->assertSame((int) $lead->id, (int) $fila->lead_id);
         $this->assertSame('nuevo', (string) $lead->status);
         $this->assertSame('landing', (string) $lead->origen);
-        $this->assertTrue((bool) $lead->claude_auto_reply, 'El tibio sigue con la auto-respuesta de siempre.');
+        $this->assertFalse((bool) $lead->claude_auto_reply, 'Al tibio nuevo lo contacta Lucas: Martín no contesta solo.');
         $this->assertStringContainsStringIgnoringCase('diagnóstico', (string) $lead->contexto_previo, 'Si escribe, Martín ya tiene sus respuestas.');
 
         $this->assertSame(0, PipelineOpportunity::query()->where('lead_id', $lead->id)->count(), 'Un tibio NO entra al pipeline Leads, en ninguna columna.');

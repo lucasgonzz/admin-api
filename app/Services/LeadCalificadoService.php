@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\AdminSetting;
 use App\Models\Lead;
+use App\Models\LeadCuestionario;
 use App\Services\Pipelines\TableroDeJuanService;
 use App\Services\Prueba\PruebaSettings;
 use Illuminate\Support\Facades\DB;
@@ -27,7 +28,7 @@ use Illuminate\Support\Facades\Log;
  *  2. guarda en la ficha del lead (`ficha_vendedor`) lo que contó y SELLA `calificado_at` (así no se repite nada);
  *  3. da de alta la tarjeta en «Calificados» del pipeline de leads con Lucas de responsable y una nota con lo que contó;
  *  4. le agrega al mensaje el aviso de que lo vamos a contactar lo antes posible para pasarle el acceso a la prueba gratuita (o a la demo, si
- *     la pidió): Martín NO escribe ese aviso, lo pone el sistema para que no se prometa lo que nadie va a cumplir;
+ *     la pidió; a quien ya hizo el diagnóstico web, en vez del de la prueba va {@see AVISO_CON_DIAGNOSTICO}): Martín NO escribe ese aviso, lo pone el sistema para que no se prometa lo que nadie va a cumplir;
  *  5. cancela los seguimientos automáticos del embudo (ya lo contacta Lucas).
  * Si no cumple (P1, opción A) vuelve el estado al actual y se saca del mensaje cualquier promesa de contacto.
  *
@@ -41,6 +42,9 @@ class LeadCalificadoService
 
     /** Clave de `admin_settings` que pisa el aviso de la demo. */
     public const KEY_AVISO_DEMO = 'lead_pyr_aviso_calificado_demo';
+
+    /** El aviso a quien ya completó el diagnóstico web: a ése no se le ofrece la prueba, lo contacta Lucas (11/12/2026). */
+    public const AVISO_CON_DIAGNOSTICO = 'Te vamos a escribir por WhatsApp lo antes posible para ver tu caso.';
 
     /** Máximo de semanas del tercer criterio (de 0, «ya», a 6). */
     public const PLAZO_MAXIMO_EN_SEMANAS = 6;
@@ -255,7 +259,14 @@ class LeadCalificadoService
                 /* Primera vez: tarjeta con lo que contó, seguimientos cortados y aviso al lead. */
                 app(TableroDeJuanService::class)->entrar_en_calificados($lead, self::nota_de_la_tarjeta($datos, $pidio_demo_ahora));
                 LeadEmbudoSeguimientosService::cancelar_pendientes_del_embudo($lead);
-                $parsed = self::con_el_aviso($parsed, $pidio_demo_ahora ? self::aviso_de_la_demo() : self::aviso_de_la_prueba());
+                if ($pidio_demo_ahora) {
+                    $parsed = self::con_el_aviso($parsed, self::aviso_de_la_demo());
+                } elseif (self::tiene_diagnostico_web($lead)) {
+                    /* Primero se saca lo que haya prometido Martín (podría ofrecer la prueba, o repetir el aviso) y recién ahí va el aviso. */
+                    $parsed = self::con_el_aviso(self::sin_promesa_de_contacto($parsed, ''), self::AVISO_CON_DIAGNOSTICO);
+                } else {
+                    $parsed = self::con_el_aviso($parsed, self::aviso_de_la_prueba());
+                }
             } elseif ($datos['pidio_demo'] && ! $pidio_demo_antes) {
                 /* Ya calificado que ahora pide la demo: la misma tarjeta recibe la nota y el lead el aviso de la demo, una sola vez. */
                 app(TableroDeJuanService::class)->entrar_en_calificados($lead, 'Pidió demo.');
@@ -363,6 +374,21 @@ class LeadCalificadoService
     }
 
     /**
+     * ¿El lead completó el diagnóstico web? Un descalificado no cuenta: a ése la página no le dijo que lo vamos a contactar.
+     *
+     * @param Lead $lead
+     *
+     * @return bool
+     */
+    private static function tiene_diagnostico_web(Lead $lead): bool
+    {
+        return LeadCuestionario::query()
+            ->where('lead_id', (int) $lead->id)
+            ->where('resultado', '!=', LeadCuestionario::RESULTADO_DESCALIFICADO)
+            ->exists();
+    }
+
+    /**
      * Le suma al mensaje el aviso, como último mensaje (separado por `---`), si el mensaje todavía no promete el contacto.
      *
      * @param array<string, mixed> $parsed Paquete del agente.
@@ -388,11 +414,12 @@ class LeadCalificadoService
      * Saca del mensaje toda oración (y toda burbuja que quede vacía) que promete un contacto: «te vamos a contactar», «te contactamos», «te va a contactar», «te contacta Lucas».
      * Un lead que no califica no tiene a nadie esperándolo.
      *
-     * @param array<string, mixed> $parsed Paquete del agente.
+     * @param array<string, mixed> $parsed       Paquete del agente.
+     * @param string               $si_queda_vacio Mensaje a dejar si todo era promesa ('' cuando después se agrega el aviso).
      *
      * @return array<string, mixed>
      */
-    private static function sin_promesa_de_contacto(array $parsed): array
+    private static function sin_promesa_de_contacto(array $parsed, string $si_queda_vacio = 'Contame un poco más de tu negocio.'): array
     {
         $mensaje = isset($parsed['mensaje_sugerido']) ? (string) $parsed['mensaje_sugerido'] : '';
         if ($mensaje === '') {
@@ -405,7 +432,7 @@ class LeadCalificadoService
         });
 
         if ($limpio !== $mensaje) {
-            $parsed['mensaje_sugerido'] = $limpio !== '' ? $limpio : 'Contame un poco más de tu negocio.';
+            $parsed['mensaje_sugerido'] = $limpio !== '' ? $limpio : $si_queda_vacio;
         }
 
         return $parsed;
