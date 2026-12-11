@@ -45,32 +45,40 @@ class EventosMetaDelCuestionarioTest extends BaseDelCuestionario
         );
         $this->assertFalse($calificado['respuesta']->json('ensayo'));
 
-        $filas = LeadEventoMeta::query()->where('lead_id', $lead->id)->get();
-        $this->assertSame(['Lead'], $filas->pluck('evento')->all(), 'Una sola fila, la del Lead: sin Schedule hasta que reserve.');
+        /* La solicitud del diagnóstico (`SubmitApplication`, misión diagnostico-ajustes) se mira aparte: acá sólo las etapas del embudo. */
+        $filas = LeadEventoMeta::query()->where('lead_id', $lead->id)->where('evento', '!=', 'SubmitApplication')->get();
+        $this->assertSame(['Lead'], $filas->pluck('evento')->all(), 'Una sola fila de etapa, la del Lead: sin Schedule hasta que reserve.');
         $this->assertSame(LeadEventoMeta::CANAL_WEB, $filas[0]->canal);
         $this->assertSame(LeadEventoMeta::ESTADO_ENVIADO, $filas[0]->estado);
 
-        $enviados = $this->eventos_enviados_a_meta();
-        $this->assertCount(1, $enviados, 'Un solo evento salió a Meta.');
+        $enviados = array_values(array_filter($this->eventos_enviados_a_meta(), function ($evento) {
+            return $evento['event_name'] !== 'SubmitApplication';
+        }));
+        $this->assertCount(1, $enviados, 'Un solo evento de etapa salió a Meta.');
         $this->assertSame('Lead', $enviados[0]['event_name']);
         $this->assertSame('cc-lead-' . $lead->id . '-web-lead', $enviados[0]['event_id']);
         $this->assertSame('website', $enviados[0]['action_source']);
         $this->assertSame(self::URL_PAGINA, $enviados[0]['event_source_url'], 'La URL de la página, con sus UTM.');
         $this->assertSame(self::FBP, $enviados[0]['user_data']['fbp']);
 
-        /* Tibio y descalificado: nada. */
-        $pedidos_antes = $this->pedidos_a_meta();
-        $filas_antes   = LeadEventoMeta::query()->count();
-
+        /* Tibio: ningún evento de etapa; sólo la solicitud del diagnóstico (SubmitApplication), que la página manda sola. */
         $tibio = $this->enviar_y_obtener('tibio');
         $this->assertSame([], $tibio['respuesta']->json('meta_eventos'), 'El tibio no dispara el evento de conversión.');
-        $this->assertSame(0, LeadEventoMeta::query()->where('lead_id', $tibio['lead']->id)->count());
+        $this->assertSame(
+            ['SubmitApplication'],
+            LeadEventoMeta::query()->where('lead_id', $tibio['lead']->id)->pluck('evento')->all(),
+            'El tibio deja exactamente una fila: la solicitud del diagnóstico.'
+        );
+
+        /* Descalificado: ni filas ni pedidos (se mide alrededor del descalificado solo). */
+        $pedidos_antes = $this->pedidos_a_meta();
+        $filas_antes   = LeadEventoMeta::query()->count();
 
         $descalificado = $this->enviar_y_obtener('descalificado');
         $this->assertSame([], $descalificado['respuesta']->json('meta_eventos'), 'El descalificado no dispara ningún evento.');
 
-        $this->assertSame($filas_antes, LeadEventoMeta::query()->count(), 'Ni el tibio ni el descalificado dejan filas de Meta.');
-        $this->assertSame($pedidos_antes, $this->pedidos_a_meta(), 'Ni el tibio ni el descalificado mandan nada a Meta.');
+        $this->assertSame($filas_antes, LeadEventoMeta::query()->count(), 'El descalificado no deja filas de Meta.');
+        $this->assertSame($pedidos_antes, $this->pedidos_a_meta(), 'El descalificado no manda nada a Meta.');
     }
 
     /**
@@ -123,13 +131,17 @@ class EventosMetaDelCuestionarioTest extends BaseDelCuestionario
         );
         $this->assertNotNull(DB::table('leads')->where('id', $lead->id)->value('reunion_web_agendada_at'), 'Queda la marca de que reservó desde la web.');
 
-        $filas = LeadEventoMeta::query()->where('lead_id', $lead->id)->orderBy('id')->get();
+        $filas = LeadEventoMeta::query()->where('lead_id', $lead->id)->where('evento', '!=', 'SubmitApplication')->orderBy('id')->get();
         $this->assertSame(['Lead', 'Schedule'], $filas->pluck('evento')->all(), 'Un Lead y un Schedule, sin repetidos.');
         $this->assertSame([LeadEventoMeta::CANAL_WEB, LeadEventoMeta::CANAL_WEB], $filas->pluck('canal')->all());
 
-        $nombres = array_column($this->eventos_enviados_a_meta(), 'event_name');
+        /* Sin la solicitud del diagnóstico (SubmitApplication), que tiene su propio test. */
+        $enviados = array_values(array_filter($this->eventos_enviados_a_meta(), function ($evento) {
+            return $evento['event_name'] !== 'SubmitApplication';
+        }));
+        $nombres = array_column($enviados, 'event_name');
         $this->assertSame(['Lead', 'Schedule'], $nombres, 'A Meta salieron los dos, en orden.');
-        $schedule = $this->eventos_enviados_a_meta()[1];
+        $schedule = $enviados[array_search('Schedule', $nombres, true)];
         $this->assertSame('cc-lead-' . $lead->id . '-web-schedule', $schedule['event_id']);
         $this->assertSame('website', $schedule['action_source']);
     }

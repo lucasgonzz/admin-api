@@ -227,7 +227,7 @@ class EnvioDelCuestionarioTest extends BaseDelCuestionario
         $this->assertStringContainsStringIgnoringCase('diagnóstico', (string) $lead->contexto_previo, 'Si escribe, Martín ya tiene sus respuestas.');
 
         $this->assertSame(0, PipelineOpportunity::query()->where('lead_id', $lead->id)->count(), 'Un tibio NO entra al pipeline Leads, en ninguna columna.');
-        $this->assertSame(0, LeadEventoMeta::query()->where('lead_id', $lead->id)->count(), 'Nada para Meta.');
+        $this->assertSame(0, LeadEventoMeta::query()->where('lead_id', $lead->id)->where('evento', '!=', 'SubmitApplication')->count(), 'Ningún evento de etapa para Meta (sólo la solicitud del diagnóstico).');
         $this->assertSame([], $this->whatsapp->plantillas, 'Ninguna plantilla de WhatsApp.');
         $this->assertSame([], $this->whatsapp->textos, 'Ningún texto de WhatsApp.');
         $this->assertSame(0, LeadScheduledMessage::query()->where('lead_id', $lead->id)->count(), 'Ningún mensaje programado.');

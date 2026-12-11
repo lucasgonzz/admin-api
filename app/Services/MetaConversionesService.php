@@ -6,6 +6,7 @@ use App\Helpers\AppTime;
 use App\Jobs\EnviarEventoMetaJob;
 use App\Models\Client;
 use App\Models\Lead;
+use App\Models\LeadCuestionario;
 use App\Models\LeadDemoHito;
 use App\Models\LeadEventoMeta;
 use App\Models\LicenciaCuota;
@@ -115,6 +116,9 @@ class MetaConversionesService
 
     /** Claves que se guardan del contexto del navegador (`lead_eventos_meta.contexto_web`). */
     const CLAVES_CONTEXTO_WEB = ['client_ip_address', 'client_user_agent', 'fbp', 'fbc', 'event_source_url'];
+
+    /** Página del diagnóstico: es la `event_source_url` de la solicitud cuando el navegador no mandó la suya (el envío ES de esa página). */
+    const URL_DEL_DIAGNOSTICO = 'https://comerciocity.com/diagnostico';
 
     /** País de los leads (ISO 3166-1 alfa-2, en minúsculas como lo pide Meta antes del hash). */
     const PAIS = 'ar';
@@ -247,8 +251,11 @@ class MetaConversionesService
             return $natural;
         }
 
+        /* La solicitud del diagnóstico (`SubmitApplication`) no es una etapa del embudo: no decide el canal. Si lo hiciera, un lead de anuncio de
+           WhatsApp que completa el diagnóstico quedaría pegado a la web y sus etapas de WhatsApp saldrían `omitido`. */
         $registrado = (string) LeadEventoMeta::query()
             ->where('lead_id', (int) $lead->id)
+            ->where('evento', '!=', LeadEventoMeta::EVENTO_WEB_SUBMIT_APPLICATION)
             ->orderBy('id')
             ->value('canal');
 
@@ -796,10 +803,11 @@ class MetaConversionesService
      * @param Carbon      $momento
      * @param string|null $motivo
      * @param array<string, string>|null $contexto_web Ver {@see registrar_alcanzados()}.
+     * @param string|null $event_id Id propio del evento (la solicitud del diagnóstico usa `diag-<uuid>`); null = el de siempre, `cc-lead-<id>-…`.
      *
      * @return LeadEventoMeta|null
      */
-    private function crear_fila(Lead $lead, string $canal, string $evento, string $estado, Carbon $momento, ?string $motivo, ?array $contexto_web = null): ?LeadEventoMeta
+    private function crear_fila(Lead $lead, string $canal, string $evento, string $estado, Carbon $momento, ?string $motivo, ?array $contexto_web = null, ?string $event_id = null): ?LeadEventoMeta
     {
         // Todas las rutas (observer, conciliación y hito) conservan la evidencia y su fecha.
         if ($evento === LeadEventoMeta::EVENTO_WEB_START_TRIAL) {
@@ -824,7 +832,7 @@ class MetaConversionesService
             'canal'        => $canal,
             'evento'       => $evento,
             'estado'       => $estado,
-            'event_id'     => self::event_id_para((int) $lead->id, $evento, $canal),
+            'event_id'     => $event_id !== null ? $event_id : self::event_id_para((int) $lead->id, $evento, $canal),
             'event_time'   => $momento,
             'intentos'     => 0,
             'ultimo_error' => $motivo,
@@ -870,6 +878,87 @@ class MetaConversionesService
 
             return null;
         }
+    }
+
+    /**
+     * Registra el `SubmitApplication` del diagnóstico de la web: la copia de servidor del evento que la página dispara con el píxel, con el
+     * mismo nombre y el mismo `event_id` (`diag-<uuid>`) para que Meta los deduplique (misión diagnostico-ajustes, 11/12/2026).
+     *
+     * Reglas, en orden:
+     *  - El cuestionario tiene que existir, ser de este lead, no ser un ensayo y haber dado `calificado` o `tibio`; si no, devuelve null sin fila.
+     *  - Va siempre por el canal `web` (el conjunto de datos del píxel), sea cual sea el canal del lead.
+     *  - Sin `event_source_url` en el contexto se usa la página del diagnóstico: sin URL el evento saldría como `chat` y Meta no lo cruzaría con el
+     *    del navegador. Sin user-agent sigue la regla de siempre (sale `chat`).
+     *  - Es idempotente: un lead tiene una sola solicitud (el único `lead_id`, `canal`, `evento`); la segunda vez devuelve null.
+     *
+     * No despacha: el envío lo hace quien llama (después de responder). Un lead de ensayo nace `omitido` (regla de {@see crear_fila()}).
+     *
+     * @param Lead                       $lead         Lead del cuestionario.
+     * @param string                     $uuid         Uuid del cuestionario (el que recibe la página en la respuesta).
+     * @param array<string, string>|null $contexto_web IP, user agent, fbp, fbc y URL de la página del envío.
+     *
+     * @return LeadEventoMeta|null La fila creada, o null si no corresponde o ya estaba.
+     */
+    public function registrar_solicitud_del_diagnostico(Lead $lead, string $uuid, ?array $contexto_web): ?LeadEventoMeta
+    {
+        $cuestionario = LeadCuestionario::query()->where('uuid', $uuid)->first();
+        if ($cuestionario === null
+            || (int) $cuestionario->lead_id !== (int) $lead->id
+            || (bool) $cuestionario->ensayo
+            || ! in_array((string) $cuestionario->resultado, [LeadCuestionario::RESULTADO_CALIFICADO, LeadCuestionario::RESULTADO_TIBIO], true)) {
+            return null;
+        }
+
+        /* Ya registrada: no se vuelve a crear (el único de la tabla lo frenaría igual, pero así no se depende del error de la base). */
+        $ya_registrada = LeadEventoMeta::query()
+            ->where('lead_id', (int) $lead->id)
+            ->where('canal', LeadEventoMeta::CANAL_WEB)
+            ->where('evento', LeadEventoMeta::EVENTO_WEB_SUBMIT_APPLICATION)
+            ->exists();
+        if ($ya_registrada) {
+            return null;
+        }
+
+        /* El contexto del navegador, completado con la URL de la página del diagnóstico si el pedido no la trajo. */
+        $contexto = self::contexto_web_limpio($contexto_web) ?: [];
+        if (! isset($contexto['event_source_url'])) {
+            $contexto['event_source_url'] = self::URL_DEL_DIAGNOSTICO;
+        }
+
+        return $this->crear_fila(
+            $lead,
+            LeadEventoMeta::CANAL_WEB,
+            LeadEventoMeta::EVENTO_WEB_SUBMIT_APPLICATION,
+            self::config_completa(LeadEventoMeta::CANAL_WEB) ? LeadEventoMeta::ESTADO_PENDIENTE : LeadEventoMeta::ESTADO_SIN_CONFIGURAR,
+            AppTime::now(),
+            null,
+            $contexto,
+            LeadEventoMeta::PREFIJO_EVENT_ID_DIAGNOSTICO . $uuid
+        );
+    }
+
+    /**
+     * El `custom_data` del `SubmitApplication`: `content_name` = `diagnostico` y el `resultado` del cuestionario, con las mismas claves que manda
+     * la página con el píxel. Si la fila del cuestionario ya no existe, sólo `content_name`.
+     *
+     * @param string $event_id `diag-<uuid>`.
+     *
+     * @return array<string, string>
+     */
+    private function custom_data_de_la_solicitud(string $event_id): array
+    {
+        $custom_data = ['content_name' => 'diagnostico'];
+
+        $prefijo = LeadEventoMeta::PREFIJO_EVENT_ID_DIAGNOSTICO;
+        $uuid    = strpos($event_id, $prefijo) === 0 ? substr($event_id, strlen($prefijo)) : '';
+        if ($uuid !== '') {
+            $resultado = LeadCuestionario::query()->where('uuid', $uuid)->value('resultado');
+            if ($resultado !== null && (string) $resultado !== '') {
+                $custom_data['resultado'] = (string) $resultado;
+            }
+        }
+
+        return $custom_data;
     }
 
     /**
@@ -952,7 +1041,10 @@ class MetaConversionesService
         $canal_del_lead = (string) $evento->evento === LeadEventoMeta::EVENTO_PURCHASE
             ? self::canal_de_la_compra($lead)
             : self::canal_del_lead($lead);
-        if ($canal_del_lead !== $canal) {
+        /* La solicitud del diagnóstico se saltea esta comprobación: siempre sale por el píxel, sea cual sea el canal del lead, porque es la copia de
+           servidor de un evento que el navegador ya mandó a ese mismo píxel (no es reportar una etapa en dos canales). */
+        $es_solicitud_del_diagnostico = (string) $evento->evento === LeadEventoMeta::EVENTO_WEB_SUBMIT_APPLICATION;
+        if (! $es_solicitud_del_diagnostico && $canal_del_lead !== $canal) {
             $this->marcar_omitido(
                 $evento,
                 LeadEventoMeta::MOTIVO_CANAL_CAMBIADO . ' ('
@@ -1067,6 +1159,11 @@ class MetaConversionesService
                 'currency' => $this->moneda_del_contrato($lead),
                 'value'    => $this->valor_del_contrato($lead),
             ];
+        }
+
+        /* La solicitud del diagnóstico lleva las mismas claves que manda la página con el píxel. */
+        if ((string) $evento->evento === LeadEventoMeta::EVENTO_WEB_SUBMIT_APPLICATION) {
+            $dato['custom_data'] = $this->custom_data_de_la_solicitud((string) $evento->event_id);
         }
 
         $payload = ['data' => [$dato]];

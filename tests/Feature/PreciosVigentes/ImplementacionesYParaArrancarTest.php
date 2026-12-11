@@ -13,13 +13,13 @@ use Tests\TestCase;
  * §2.4).
  *
  * Lo pedido por Lucas (3/12/2026): el sistema de gestión pasa a USD 1.200 de implementación; la tienda online, el paquete de agentes y el
- * paquete de agentes full (el que incluye al agente que contesta WhatsApp con la migración del número) a USD 400 cada uno; con USD 400 ya se
- * puede empezar a trabajar, y el precio final depende de lo que el negocio necesite. Si un lead pregunta precios, el agente tiene que decir
+ * paquete de agentes full (el que incluye al agente que contesta WhatsApp con la migración del número) a USD 400 cada uno; con USD 400 es la
+ * inversión mínima (11/12/2026: ya no se dice «ya podemos empezar a trabajar»), y el precio final depende de lo que el negocio necesite. Si un lead pregunta precios, el agente tiene que decir
  * eso, y que las mensualidades están publicadas en comerciocity.com.
  *
  * En la fuente de precios eso es: un cuarto item `agentes_full`, un campo `implementaciones.para_arrancar` (monto fijo en pesos, opcional:
  * vacío = el porcentaje de anticipo de siempre), «los tres juntos» que sigue sumando SÓLO gestión, tienda y agentes, y un bloque y una guía
- * para Martín que dicen «para arrancar alcanza con $X» y no hablan de «la mitad», de combos ni de Juan (en el modo PyR).
+ * para Martín que dicen «la inversión mínima es de USD 400 (hoy $X)» y no hablan de «la mitad», de combos ni de Juan (en el modo PyR).
  *
  * Los pesos son los de la oferta al dólar de referencia ($1.571): gestión $1.885.200; los otros tres $628.400; para arrancar $628.400.
  * Hoy están EN ROJO los que describen lo nuevo; `test_sin_para_arrancar_igual_que_hoy` es de no-regresión y pasa ya.
@@ -146,7 +146,7 @@ class ImplementacionesYParaArrancarTest extends TestCase
     }
 
     /**
-     * CA14. Con la oferta nueva guardada, el bloque de Martín lista «$1.885.200» y «Agentes Full», dice «para arrancar alcanza con $628.400»
+     * CA14. Con la oferta nueva guardada, el bloque de Martín lista «$1.885.200» y «Agentes Full», dice «inversión mínima es de USD 400 (hoy $628.400)»
      * y «No hay combos»; NO habla de «la mitad», de «arranca con el 50 %», de los anticipos entre paréntesis ni de «Los tres juntos».
      *
      * @return void
@@ -159,7 +159,7 @@ class ImplementacionesYParaArrancarTest extends TestCase
 
         $this->assertTextoContiene('$1.885.200', $bloque, 'El sistema de gestión a $1.885.200.');
         $this->assertTextoContiene('Agentes Full', $bloque, 'El cuarto producto está en el bloque.');
-        $this->assertTextoContiene('para arrancar alcanza con $628.400', $bloque, 'Con $628.400 ya se arranca.');
+        $this->assertTextoContiene('inversión mínima es de USD 400 (hoy $628.400)', $bloque, 'La inversión mínima es USD 400 (hoy $628.400).');
         $this->assertTextoContiene('No hay combos', $bloque, 'Sin descuento por los tres juntos: no hay combos.');
         $this->assertTextoContiene('no reembolsable', $bloque, 'El pago único sigue siendo no reembolsable.');
 

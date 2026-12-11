@@ -427,7 +427,7 @@ class OfertaSimpleDePreciosTest extends TestCase
             'Max: $140.700 por mes (7 veces los tokens de Inicial).',
             'generar imágenes para el negocio',
             'hacerle preguntas y pedirle cosas a los agentes',
-            'Agentes: $628.400 ($314.200).',
+            'Agente personal: $628.400 ($314.200).',
             'Sistema de gestión: $628.400 ($314.200).',
             'Tienda online: $628.400 ($314.200).',
             'Los tres juntos: 30 % de descuento, $1.319.640 en lugar de $1.885.200 ($659.820).',

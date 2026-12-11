@@ -39,8 +39,8 @@ use Illuminate\Support\Str;
  *  - DESCALIFICADO: sólo la fila de `lead_cuestionarios` (para medir). NO se crea lead, ni evento en el hilo, ni tarjeta, ni evento de Meta, ni
  *    mensajes. Si ya existía un lead con ese teléfono EXACTO, sólo se vincula `lead_id`: el lead no cambia en nada.
  *  - TIBIO: se crea (o se reusa) el lead con el resumen en su `contexto_previo` —así, si escribe, Martín ya sabe lo que respondió y no se lo
- *    repregunta—, un evento de sistema en el hilo y su atribución. SIN cambio de estado, SIN tarjeta en el pipeline, SIN evento de Meta y SIN
- *    ningún mensaje saliente (decisión D1 del plan: el embudo actual sólo nutre a quien escribe por WhatsApp).
+ *    repregunta—, un evento de sistema en el hilo y su atribución. SIN cambio de estado, SIN tarjeta en el pipeline, SIN evento de ETAPA de Meta
+ *    (sólo la solicitud del diagnóstico, `SubmitApplication`, que también sale en el calificado) y SIN ningún mensaje saliente (decisión D1 del plan: el embudo actual sólo nutre a quien escribe por WhatsApp).
  *  - CALIFICADO: lo del tibio y además pasa a `calificado` (sin retroceder a un lead más avanzado), registra el evento `Lead` de Meta con el
  *    contexto del navegador, completa la ficha del vendedor, entra a «Calificados» del pipeline Leads con dueño Lucas y, si el lead es
  *    NUEVO, apaga la auto-respuesta de Martín (Lucas atiende personalmente). A un lead que YA existía no se le toca la auto-respuesta y su ficha
@@ -375,6 +375,12 @@ class CuestionarioCalificacionService
             $this->completar_la_ficha($lead, $respuestas);
         }
 
+        /* c bis. La solicitud del diagnóstico (`SubmitApplication`) por la API de Conversiones, para el calificado y el tibio que no son un ensayo:
+           es la copia de servidor del evento que la página dispara con el píxel (mismo `event_id`, `diag-<uuid>`). */
+        if (! (bool) $fila->ensayo) {
+            $this->registrar_la_solicitud_en_meta($lead, $fila, $contexto_web);
+        }
+
         /* d. La tarjeta en «Calificados» con dueño Lucas, y la auto-respuesta apagada (e). */
         if ($calificado) {
             $this->entrar_al_tablero_de_lucas($lead, $respuestas, (string) $datos['negocio']);
@@ -452,6 +458,30 @@ class CuestionarioCalificacionService
         }
 
         return $meta_eventos;
+    }
+
+    /**
+     * Registra la solicitud del diagnóstico (`SubmitApplication`, canal web) con el contexto del navegador y la manda a Meta después de responder.
+     *
+     * No devuelve nada a la página: ella arma el `event_id` (`diag-<uuid>`) con el uuid de la respuesta. Un fallo queda en el log y no afecta la
+     * respuesta (el lead y el cuestionario ya están escritos); una fila que no salió la retoma el conciliador.
+     *
+     * @param Lead                       $lead
+     * @param LeadCuestionario           $fila         Cuestionario recién escrito (calificado o tibio, no ensayo).
+     * @param array<string, string>|null $contexto_web
+     *
+     * @return void
+     */
+    private function registrar_la_solicitud_en_meta(Lead $lead, LeadCuestionario $fila, ?array $contexto_web): void
+    {
+        try {
+            $fila_meta = app(MetaConversionesService::class)->registrar_solicitud_del_diagnostico($lead, (string) $fila->uuid, $contexto_web);
+            if ($fila_meta !== null) {
+                self::enviar_a_meta_despues_de_responder([$fila_meta]);
+            }
+        } catch (\Throwable $e) {
+            Log::channel('daily')->error('Cuestionario: no se pudo registrar la solicitud del diagnóstico para Meta.', ['lead_id' => $lead->id, 'error' => $e->getMessage()]);
+        }
     }
 
     /**
