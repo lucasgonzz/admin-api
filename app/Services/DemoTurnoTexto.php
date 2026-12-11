@@ -23,7 +23,7 @@ use Carbon\Carbon;
  *
  * 🔴 "Vencido" es UNA sola definición para todo el ciclo de la demo: la que ya usa el link de ingreso
  * (`DemoIngresoTokenService::calcular_expiracion()`, el mayor entre el fin del turno más la gracia y el
- * inicio más el bloqueo real). La comparten el mail, el asistente personal y la página; si se definiera
+ * inicio más el bloqueo real). La comparten el mail, el agente personal y la página; si se definiera
  * de nuevo acá, el lead podría seguir adentro de la demo con el asistente ya cortado.
  *
  * Los números de horas van en LETRAS ("dos horas"), no en dígitos: es la misma restricción que
@@ -129,7 +129,7 @@ class DemoTurnoTexto
     /**
      * Una hora "H:MM" / "HH:MM" / "HH:MM:SS" como texto "HH:MM" y como minutos desde la medianoche.
      *
-     * Es el único lector de horas de turno que usan el mail y el asistente personal.
+     * Es el único lector de horas de turno que usan el mail y el agente personal.
      *
      * @param string $hora
      *

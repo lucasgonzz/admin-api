@@ -242,7 +242,7 @@ class DemoChatAiService
             . 'Usá leer_manual para explicar pasos o pantallas y buscar_videos para otros temas. No muestres tus fuentes internas. '
             . 'El lead puede saltear cualquier video. No lo felicites por terminar uno que no figura terminado. '
             . 'No repitas el saludo de presentación. El sistema ya ofrece el primer video. '
-            . 'Hechos de la demo (fuente demo): el chat es para preguntas y videos; el asistente personal se prueba '
+            . 'Hechos de la demo (fuente demo): el chat es para preguntas y videos; el agente personal se prueba '
             . 'durante su turno escribiendo al número dedicado que figura en asistente_personal_whatsapp. '
             . 'Es un chat separado del comercial: no lo mandes al número con el que coordinó la demo. '
             . 'Si ese dato está vacío, no ofrezcas el canal ni inventes un número o un enlace. '

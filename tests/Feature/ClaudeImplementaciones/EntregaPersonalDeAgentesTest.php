@@ -245,4 +245,32 @@ class EntregaPersonalDeAgentesTest extends BaseDeImplementaciones
         $this->patchJson(self::RUTA . '/' . $id, ['paquete' => 'lite'], $this->headers())->assertStatus(422);
         $this->assertSame('full', AgentImplementation::find($id)->paquete);
     }
+
+    /**
+     * Los mensajes de error de la entrega usan los nombres nuevos: ni «Lite», ni «Full», ni «asistente personal».
+     *
+     * @return void
+     */
+    public function test_los_errores_de_la_entrega_hablan_de_agente_personal_y_de_whatsapp(): void
+    {
+        $client = $this->crear_cliente('Errores con nombres nuevos');
+        $response = $this->postJson(self::RUTA, ['client_id' => $client->id, 'paquete' => 'lite'], $this->headers());
+        $id = (int) $response->json('model.id');
+
+        $avance = $this->postJson(self::RUTA . '/' . $id . '/stages/3', ['status' => 'in_progress'], $this->headers())->assertStatus(422);
+        $this->assertStringContainsString('El paquete agente personal no implementa el agente de WhatsApp', $avance->json('error'));
+        $this->assertStringNotContainsString('Lite', $avance->json('error'));
+
+        $salteo = $this->postJson(self::RUTA . '/' . $id . '/stages/1', ['status' => 'skipped'], $this->headers())->assertStatus(422);
+        $this->assertStringContainsString('La entrega del agente personal es obligatoria en los dos paquetes', $salteo->json('error'));
+
+        $cierre = $this->patchJson(self::RUTA . '/' . $id, ['status' => 'completed'], $this->headers())->assertStatus(422);
+        $this->assertStringContainsString('Primero hay que entregar el agente personal', $cierre->json('error'));
+
+        $full = (int) $this->postJson(self::RUTA, ['client_id' => $this->crear_cliente('Full con nombres nuevos')->id], $this->headers())->json('model.id');
+        $antes = $this->postJson(self::RUTA . '/' . $full . '/stages/2', ['status' => 'in_progress'], $this->headers())->assertStatus(422);
+        $this->assertStringContainsString('configuración del agente personal', $antes->json('error'));
+        $this->assertStringContainsString('agente de WhatsApp', $antes->json('error'));
+        $this->assertStringNotContainsString('asistente personal', $antes->json('error'));
+    }
 }

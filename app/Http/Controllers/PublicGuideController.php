@@ -19,7 +19,7 @@ namespace App\Http\Controllers;
 class PublicGuideController extends Controller
 {
     /**
-     * Nombre público → archivo dentro de `resources/guias/`. Lista cerrada, incluida la entrega común Full/Lite.
+     * Nombre público → archivo dentro de `resources/guias/`. Lista cerrada, incluida la entrega común de los dos paquetes (agente personal y agente de WhatsApp).
      *
      * @var array<string, string>
      */

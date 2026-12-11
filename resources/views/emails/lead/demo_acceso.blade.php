@@ -6,7 +6,7 @@
     2. qué es lo que se reservó: una instancia completa (gestión, tienda online, sistema de agentes);
     3. las dos llaves (la página de experiencia y la tienda);
     4. cómo aprovecharla (las recomendaciones de `contexto/demo_pagina.md` §5, más las del recorrido);
-    5. el asistente personal por WhatsApp durante el turno — SOLO si el número está listo;
+    5. el agente personal por WhatsApp durante el turno — SOLO si el número está listo;
     6. el cierre y la firma.
 
   Sin turno (un reenvío cuando el turno ya terminó, un lead sin hora cargada) el bloque 1 no aparece y
@@ -30,7 +30,7 @@
     // Hay turno cuando el helper pudo armar día y horas legibles; si no, el mail sale "de llaves".
     $hay_turno = is_array($turno) && ! empty($turno['hora_inicio']) && ! empty($turno['hora_fin']);
 
-    // El asistente personal solo se explica dentro de un turno vigente: sin turno no hay a quién contestarle.
+    // El agente personal solo se explica dentro de un turno vigente: sin turno no hay a quién contestarle.
     $con_asistente = $mostrar_asistente && $hay_turno;
 
     // El preheader es la línea que el cliente de mail muestra al lado del asunto.
@@ -234,8 +234,8 @@
                   <p style="margin:0;font-family:{!! $font !!};font-size:16px;line-height:24px;font-weight:600;color:#1c2333;">Sistema de agentes</p>
                   <p style="margin:2px 0 0 0;font-family:{!! $font !!};font-size:15px;line-height:23px;color:#566078;">
                     @if($con_asistente)
-                      Un agente de WhatsApp que atiende a tus clientes con los datos de tu negocio, y un asistente personal al
-                      que le pedís cosas a tu sistema como si hablaras con un encargado. El asistente lo probás desde tu WhatsApp, más abajo.
+                      Un agente de WhatsApp que atiende a tus clientes con los datos de tu negocio, y un agente personal al
+                      que le pedís cosas a tu sistema como si hablaras con un encargado. El agente personal lo probás desde tu WhatsApp, más abajo.
                     @else
                       Un agente de WhatsApp que atiende a tus clientes con los datos de tu negocio. Lo ves dentro del sistema, con datos de ficción.
                     @endif
@@ -293,7 +293,7 @@
           </td>
         </tr>
 
-        {{-- 4. EL ASISTENTE PERSONAL. Solo si el número está listo: nunca se promete algo que no funciona --}}
+        {{-- 4. EL AGENTE PERSONAL. Solo si el número está listo: nunca se promete algo que no funciona --}}
         @if($con_asistente)
         <tr>
           <td class="cc-lado" style="padding:44px 48px 0 48px;">
@@ -301,16 +301,16 @@
               <tr>
                 <td class="cc-turno" style="padding:28px 30px;">
                   <p style="margin:0 0 6px 0;font-family:{!! $font !!};font-size:12px;line-height:16px;font-weight:600;letter-spacing:0.08em;text-transform:uppercase;color:#3a31fc;">
-                    Asistente personal &middot; durante tu demo
+                    Agente personal &middot; durante tu demo
                   </p>
                   <h2 style="margin:0;font-family:{!! $font !!};font-size:22px;line-height:28px;font-weight:700;letter-spacing:-0.01em;color:#1c2333;">
                     Probalo desde tu WhatsApp.
                   </h2>
                   <p style="margin:12px 0 0 0;font-family:{!! $font !!};font-size:15px;line-height:24px;color:#566078;">
                     Mientras dure tu turno
-                    podés escribirle al asistente de tu demo, igual que lo haría el dueño de un negocio con su sistema.
+                    podés escribirle al agente personal de tu demo, igual que lo haría el dueño de un negocio con su sistema.
                     Escribile <strong style="color:#1c2333;font-weight:600;">desde tu número de WhatsApp</strong>, el que usás con nosotros,
-                    al número del asistente de ComercioCity, en un chat separado del equipo comercial:
+                    al número del agente personal de ComercioCity, en un chat separado del equipo comercial:
                     <strong style="color:#1c2333;font-weight:600;white-space:nowrap;">{{ $asistente_numero }}</strong>.
                   </p>
                   <p style="margin:14px 0 0 0;font-family:{!! $font !!};font-size:15px;line-height:24px;color:#566078;">

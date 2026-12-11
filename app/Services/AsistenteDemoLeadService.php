@@ -14,7 +14,7 @@ use App\Models\WhatsappConfig;
 use Carbon\Carbon;
 
 /**
- * El asistente personal para el lead mientras dura su demo (misión mail-demo-turno-y-asistente,
+ * El agente personal para el lead mientras dura su demo (misión mail-demo-turno-y-asistente,
  * 16/10/2026).
  *
  * El lead prueba el asistente en el número dedicado, compartido con los dueños de clientes reales.
@@ -67,11 +67,11 @@ class AsistenteDemoLeadService
     /** Marca de los textos fijos que se reemplaza por el número del equipo (el de leads, configurable). */
     private const MARCA_NUMERO_DEL_EQUIPO = '{equipo}';
 
-    private const DEFAULT_TEXTO_SIN_TURNO = 'Este número es el asistente personal de ComercioCity, y se puede probar durante tu demo. '
+    private const DEFAULT_TEXTO_SIN_TURNO = 'Este número es el agente personal de ComercioCity, y se puede probar durante tu demo. '
         . 'Ahora no tenés una demo activa. Para seguir hablando con el equipo escribinos al {equipo}';
 
     /** Lo que recibe el lead cuando la instancia de su demo no tiene el asistente (404 del endpoint). */
-    private const DEFAULT_TEXTO_SIN_ENDPOINT = 'Por ahora el asistente no está disponible en tu demo. Escribinos al '
+    private const DEFAULT_TEXTO_SIN_ENDPOINT = 'Por ahora el agente personal no está disponible en tu demo. Escribinos al '
         . '{equipo} y lo resolvemos enseguida.';
 
     /** Lo que recibe el lead cuando el asistente de su demo falla (el de los dueños lo manda al chat del sistema). */

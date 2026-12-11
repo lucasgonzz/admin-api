@@ -27,7 +27,7 @@ use App\Services\DemoUrlNormalizer;
  *   `LeadDemoMailHelper`, para que los dos mails firmen igual.
  * - Turno (misión mail-demo-turno-y-asistente, 16/10/2026): día y horas de la demo asignada, de
  *   `DemoTurnoTexto::de_lead()`. Null si el lead no tiene un turno completo o ya terminó.
- * - Asistente personal: número y enlace de `AsistenteDemoLeadService`, que solo los da cuando el
+ * - Agente personal: número y enlace de `AsistenteDemoLeadService`, que solo los da cuando el
  *   número del asistente está LISTO. Mientras no lo esté, el mail sale sin ese bloque y no le
  *   promete al lead algo que no funciona.
  */

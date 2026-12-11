@@ -274,10 +274,10 @@ class MailDeLaDemoConTurnoTest extends TestCase
 
             $html = LeadDemoAccesoMailHelper::build($lead)->render();
 
-            $this->assertStringNotContainsString('Asistente personal', $html);
+            $this->assertStringNotContainsString('Agente personal', $html);
             $this->assertStringNotContainsString('Probalo desde tu WhatsApp', $html);
             $this->assertStringNotContainsString('wa.me', $html);
-            $this->assertStringNotContainsString('asistente personal', $html);
+            $this->assertStringNotContainsString('agente personal', $html);
             $this->assertStringContainsString('Sistema de agentes', $html);
         }
     }
@@ -301,7 +301,10 @@ class MailDeLaDemoConTurnoTest extends TestCase
         $this->assertStringNotContainsString('al mismo número de ComercioCity con el que coordinaste la demo', $html);
         $this->assertStringContainsString('href="https://wa.me/12015550123?text=Hola%2C%20estoy%20en%20mi%20demo%20de%20ComercioCity"', $html);
         $this->assertStringContainsString('Mientras dure tu turno', $html);
-        $this->assertStringContainsString('un asistente', $html);
+        $this->assertStringContainsString('un agente personal', $html);
+        $this->assertStringContainsString('Agente personal &middot; durante tu demo', $html);
+        $this->assertStringContainsString('al número del agente personal de ComercioCity', $html);
+        $this->assertStringNotContainsString('asistente', $html, 'El mail ya no habla de asistente personal.');
     }
 
     /**
@@ -338,7 +341,7 @@ class MailDeLaDemoConTurnoTest extends TestCase
         $this->assertStringContainsString('Estas son tus llaves.', $html);
         $this->assertStringNotContainsString('Probalo desde tu WhatsApp', $html);
         $this->assertStringNotContainsString('wa.me', $html);
-        $this->assertStringNotContainsString('asistente personal', $html);
+        $this->assertStringNotContainsString('agente personal', $html);
     }
 
     /**

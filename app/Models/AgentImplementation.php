@@ -78,7 +78,7 @@ class AgentImplementation extends Model
                 'extension_ok' => 'Agentes de IA activos',
                 'numero_personal_solicitado' => 'Número personal solicitado',
                 'numero_personal_cargado' => 'Número personal configurado',
-                'asistente_whatsapp_activo' => 'Asistente por WhatsApp activo',
+                'asistente_whatsapp_activo' => 'Agente personal por WhatsApp activo',
                 'agente_personal_probado' => 'Respuesta probada desde el WhatsApp del dueño',
             ],
         ],
@@ -86,7 +86,7 @@ class AgentImplementation extends Model
             'nombre' => 'Acceso y contexto del negocio',
             'hitos' => [
                 'app_link_enviado' => 'Acceso a ia.comerciocity.com enviado',
-                'acceso_sistema_verificado' => 'Asistente personal disponible en el sistema',
+                'acceso_sistema_verificado' => 'Agente personal disponible en el sistema',
                 'onboarding_completado' => 'Contexto del negocio contado por el dueño (app o WhatsApp)',
             ],
         ],

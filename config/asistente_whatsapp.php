@@ -1,7 +1,7 @@
 <?php
 
 /**
- * Ajustes del canal de WhatsApp del asistente personal (misión asistente-whatsapp-velocidad).
+ * Ajustes del canal de WhatsApp del agente personal (misión asistente-whatsapp-velocidad).
  *
  * Vive en un archivo propio y no en `config/services.php` para no pisar otras misiones.
  */
