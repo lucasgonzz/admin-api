@@ -39,12 +39,12 @@ use Illuminate\Support\Str;
  *  - DESCALIFICADO: sólo la fila de `lead_cuestionarios` (para medir). NO se crea lead, ni evento en el hilo, ni tarjeta, ni evento de Meta, ni
  *    mensajes. Si ya existía un lead con ese teléfono EXACTO, sólo se vincula `lead_id`: el lead no cambia en nada.
  *  - TIBIO: se crea (o se reusa) el lead con el resumen en su `contexto_previo` —así, si escribe, Martín ya sabe lo que respondió y no se lo
- *    repregunta—, un evento de sistema en el hilo y su atribución. SIN cambio de estado, SIN tarjeta en el pipeline, SIN evento de ETAPA de Meta
- *    (sólo la solicitud del diagnóstico, `SubmitApplication`, que también sale en el calificado) y SIN ningún mensaje saliente (decisión D1 del plan: el embudo actual sólo nutre a quien escribe por WhatsApp).
+ *    repregunta, y que no le ofrezca la prueba gratuita (Lucas, 11/12/2026: lo contacta él por WhatsApp)—, un evento de sistema en el hilo y su atribución. SIN cambio de estado, SIN tarjeta en el pipeline, SIN evento de ETAPA de Meta
+ *    (sólo la solicitud del diagnóstico, `SubmitApplication`, que también sale en el calificado) y SIN ningún mensaje saliente (decisión D1 del plan). Si el lead es
+ *    NUEVO, se apaga la auto-respuesta de Martín (lo contacta Lucas).
  *  - CALIFICADO: lo del tibio y además pasa a `calificado` (sin retroceder a un lead más avanzado), registra el evento `Lead` de Meta con el
- *    contexto del navegador, completa la ficha del vendedor, entra a «Calificados» del pipeline Leads con dueño Lucas y, si el lead es
- *    NUEVO, apaga la auto-respuesta de Martín (Lucas atiende personalmente). A un lead que YA existía no se le toca la auto-respuesta y su ficha
- *    sólo se completa en las claves vacías: el endpoint es público y el teléfono de un lead lo conoce cualquiera (ronda 2, decisión del Coordinador).
+ *    contexto del navegador, completa la ficha del vendedor, entra a «Calificados» del pipeline Leads con dueño Lucas; la auto-respuesta se apaga como en
+ *    el tibio. A un lead que YA existía (tibio o calificado) no se le toca la auto-respuesta y su ficha sólo se completa en las claves vacías: el endpoint es público y el teléfono de un lead lo conoce cualquiera (ronda 2, decisión del Coordinador).
  *
  * 🔴 EL ORDEN IMPORTA en el calificado (R4 del plan): el estado se escribe por query builder (`UPDATE`), NO con `save()`. Un `save()` que
  * cambia `status` dispara `Lead::saved` (nota genérica «Pasó a calificado.» y, con el modo «prueba y reunión» prendido, otra entrada
@@ -61,6 +61,9 @@ class CuestionarioCalificacionService
 
     /** Clave del contador global de cuestionarios escritos por hora. */
     const CLAVE_TOPE_HORA = 'cuestionario-envios-global-hora';
+
+    /** Lo que Martín lee en el contexto de todo lead que completó el diagnóstico (Lucas, 11/12/2026). */
+    const INDICACION_SIN_PRUEBA = 'No le ofrezcas la prueba gratuita ni le prometas acceso: Lucas lo contacta personalmente por WhatsApp.';
 
     /** Estados de un lead desde los que un calificado pasa a `calificado`. Un lead más avanzado (prueba, demo, cliente) no retrocede. */
     const ESTADOS_QUE_PASAN_A_CALIFICADO = ['nuevo', 'contactado', 'en_pausa', 'cerrado_perdido'];
@@ -381,14 +384,16 @@ class CuestionarioCalificacionService
             $this->registrar_la_solicitud_en_meta($lead, $fila, $contexto_web);
         }
 
-        /* d. La tarjeta en «Calificados» con dueño Lucas, y la auto-respuesta apagada (e). */
+        /* d. La tarjeta en «Calificados» con dueño Lucas (sólo el calificado). */
         if ($calificado) {
             $this->entrar_al_tablero_de_lucas($lead, $respuestas, (string) $datos['negocio']);
-            /* Sólo en un lead NUEVO (decisión del Coordinador, ronda 2): el endpoint es público y con el teléfono de un lead existente cualquiera
-               podría apagarle a Martín. Un lead que ya existía sigue con la auto-respuesta que tenía. */
-            if ($lead_nuevo) {
-                $this->apagar_la_auto_respuesta($lead);
-            }
+        }
+
+        /* e. La auto-respuesta de Martín apagada, calificado o tibio: a quien completa el diagnóstico lo contacta Lucas.
+           Sólo en un lead NUEVO (decisión del Coordinador, ronda 2): el endpoint es público y con el teléfono de un lead existente cualquiera
+           podría apagarle a Martín. Un lead que ya existía sigue con la auto-respuesta que tenía. */
+        if ($lead_nuevo) {
+            $this->apagar_la_auto_respuesta($lead);
         }
 
         /* f. El evento del hilo, la atribución y el contexto para Martín: los tres, con los datos del lead ya al día. */
@@ -592,7 +597,7 @@ class CuestionarioCalificacionService
     }
 
     /**
-     * Apaga la auto-respuesta de Martín: a un calificado lo atiende Lucas personalmente (decisión D7 del plan).
+     * Apaga la auto-respuesta de Martín: a quien completa el diagnóstico (calificado o tibio) lo contacta Lucas personalmente.
      *
      * @param Lead $lead
      *
@@ -604,7 +609,7 @@ class CuestionarioCalificacionService
             Lead::query()->whereKey($lead->id)->update(['claude_auto_reply' => false]);
             $lead->refresh();
         } catch (\Throwable $e) {
-            $this->anotar_error((int) $lead->id, 'No se pudo apagar la auto-respuesta del lead calificado', $e);
+            $this->anotar_error((int) $lead->id, 'No se pudo apagar la auto-respuesta del lead del diagnóstico', $e);
         }
     }
 
@@ -666,7 +671,8 @@ class CuestionarioCalificacionService
     }
 
     /**
-     * Agrega al `contexto_previo` el resumen de lo que respondió: si el lead escribe, Martín lo ve en su bloque «lo que se sabe de este lead».
+     * Agrega al `contexto_previo` el resumen de lo que respondió y la indicación de no ofrecerle la prueba gratuita: si el lead escribe,
+     * Martín lo ve en su bloque «lo que se sabe de este lead». La indicación cubre al lead que ya existía y sigue con Martín prendido.
      *
      * @param Lead             $lead
      * @param LeadCuestionario $fila
@@ -678,7 +684,8 @@ class CuestionarioCalificacionService
     {
         try {
             $texto = 'Completó el diagnóstico de comerciocity.com (resultado: ' . $fila->resultado . ").\n"
-                . self::resumen_de_las_respuestas($fila->respuestas, $negocio);
+                . self::resumen_de_las_respuestas($fila->respuestas, $negocio)
+                . "\n" . self::INDICACION_SIN_PRUEBA;
 
             app(LeadAltaExternaService::class)->agregar_contexto($lead, $texto, 'diagnóstico web', false);
         } catch (\Throwable $e) {
