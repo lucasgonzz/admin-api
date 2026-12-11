@@ -70,6 +70,19 @@ class LeadEventoMeta extends Model
      */
     const EVENTO_WEB_START_TRIAL = 'StartTrial';
 
+    /**
+     * Canal `web`: el visitante envió el diagnóstico de comerciocity.com/diagnostico (evento estándar `SubmitApplication`; misión
+     * diagnostico-ajustes, 11/12/2026). Es la copia de servidor del evento que la página ya dispara con el píxel, con el mismo `event_id`
+     * (`diag-<uuid>`) para que Meta los deduplique.
+     *
+     * 🔴 Va APARTE de `EVENTOS_WEB`, como `StartTrial`: ese array se lee por posición y este evento no es una etapa del embudo. Tampoco
+     * decide el canal del lead ({@see \App\Services\MetaConversionesService::canal_del_lead()} lo ignora).
+     */
+    const EVENTO_WEB_SUBMIT_APPLICATION = 'SubmitApplication';
+
+    /** Prefijo del `event_id` de la solicitud del diagnóstico: `diag-` más el uuid del cuestionario (lo arma la landing igual). */
+    const PREFIJO_EVENT_ID_DIAGNOSTICO = 'diag-';
+
     const ESTADO_PENDIENTE = 'pendiente';
     const ESTADO_ENVIANDO = 'enviando';
     const ESTADO_ENVIADO = 'enviado';
