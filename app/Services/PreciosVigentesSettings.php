@@ -45,6 +45,9 @@ class PreciosVigentesSettings
     /** Claves de los items de implementación que entran en «los tres juntos» (el cuarto item, `agentes_full`, no suma ni descuenta). */
     public const CLAVES_DE_LOS_TRES_JUNTOS = ['gestion', 'tienda', 'agentes'];
 
+    /** Lo que Martín no ofrece nunca (Lucas, 11/12/2026): la financiación y las cuotas las ofrece Lucas en la llamada, si el lead las necesita. */
+    const AVISO_SIN_FINANCIACION = 'No ofrezcas cuotas, financiación ni formas de pago.';
+
     /** Fecha de los valores por defecto (los del pedido de Lucas), para el encabezado del bloque de Martín. */
     private const FECHA_DE_LOS_DEFAULTS = '29/11/2026';
 
@@ -296,6 +299,41 @@ class PreciosVigentesSettings
      * ================================================================================== */
 
     /**
+     * La frase de la inversión mínima para el bloque y la guía de Martín: «la inversión mínima es de USD 400 (hoy $628.400)». Sigue a la fuente
+     * en dólares (`para_arrancar_usd`) con los pesos de hoy entre paréntesis; si no hay monto en dólares, dice sólo los pesos.
+     *
+     * @param array<string, mixed> $implementaciones Sección `implementaciones` (con `para_arrancar` mayor a cero).
+     *
+     * @return string Frase en minúscula inicial, sin punto final.
+     */
+    private static function frase_de_inversion_minima(array $implementaciones): string
+    {
+        $pesos = self::formato_pesos((float) $implementaciones['para_arrancar']);
+        $usd   = isset($implementaciones['para_arrancar_usd']) ? (float) $implementaciones['para_arrancar_usd'] : 0.0;
+
+        if ($usd > 0) {
+            /* Sin decimales si el monto es entero (USD 400, USD 1.200); con ellos si no (USD 450,50). */
+            $decimales = floor($usd) === $usd ? 0 : 2;
+
+            return 'la inversión mínima es de USD ' . number_format($usd, $decimales, ',', '.') . ' (hoy ' . $pesos . ')';
+        }
+
+        return 'la inversión mínima es de ' . $pesos;
+    }
+
+    /**
+     * Pone en mayúscula la primera letra de un texto (multibyte): «la inversión…» → «La inversión…».
+     *
+     * @param string $texto Texto original.
+     *
+     * @return string
+     */
+    private static function mayuscula_inicial(string $texto): string
+    {
+        return mb_strtoupper(mb_substr($texto, 0, 1)) . mb_substr($texto, 1);
+    }
+
+    /**
      * Un monto en pesos: «$628.400» (sin decimales si es entero) o «$89,56».
      *
      * @param float $monto Monto en pesos.
@@ -451,8 +489,9 @@ class PreciosVigentesSettings
             $hay_anticipo_parcial = false;
         }
 
+        /* Con monto fijo no hay «detalle de anticipo»: el encabezado dice la inversión mínima (11/12/2026, misión diagnostico-ajustes). */
         if ($hay_para_arrancar) {
-            $detalle_anticipo = 'para arrancar alcanza con ' . self::formato_pesos((float) $para_arrancar);
+            $detalle_anticipo = '';
         } elseif ($hay_anticipo_parcial) {
             $detalle_anticipo = 'se arranca con el ' . $anticipo_texto . ' %, que es el valor entre paréntesis';
         } elseif ($anticipo >= 100) {
@@ -461,8 +500,13 @@ class PreciosVigentesSettings
             $detalle_anticipo = 'sin anticipo';
         }
 
-        $lineas[] = '- Implementación (pago único, en pesos; ' . $detalle_anticipo . '; '
-            . ($implementaciones['reembolsable'] ? 'reembolsable' : 'no reembolsable') . '):';
+        $reembolso = $implementaciones['reembolsable'] ? 'reembolsable' : 'no reembolsable';
+        if ($hay_para_arrancar) {
+            /* Lucas (11/12/2026): al lead sólo se le dice cuál es la inversión mínima; cuotas y financiación las ofrece él en la llamada. */
+            $lineas[] = '- Implementación (pago único, en pesos; ' . $reembolso . '). ' . self::mayuscula_inicial(self::frase_de_inversion_minima($implementaciones)) . ':';
+        } else {
+            $lineas[] = '- Implementación (pago único, en pesos; ' . $detalle_anticipo . '; ' . $reembolso . '):';
+        }
 
         foreach ($implementaciones['items'] as $item) {
             /* El cuarto producto (agentes full) sólo se ofrece con la oferta nueva (monto «para arrancar» fijo): sin él, el bloque sale como antes. */
@@ -516,8 +560,8 @@ class PreciosVigentesSettings
         if ($hay_anticipo_parcial) {
             $lineas[] = '  - La otra parte de la implementación se paga junto con la mensualidad siguiente a la entrega, no antes.';
         } elseif ($hay_para_arrancar) {
-            $lineas[] = '  - El resto de la implementación se paga junto con la mensualidad siguiente a la entrega, no antes. El precio final depende de lo que'
-                . ' necesite el negocio (modificaciones, adaptaciones): se define con Lucas, el dueño, en la reunión.';
+            $lineas[] = '  - El precio final de la implementación depende de lo que necesite el negocio (modificaciones, adaptaciones): se define con Lucas, el dueño, en la reunión.';
+            $lineas[] = '  - ' . self::AVISO_SIN_FINANCIACION . ' Si el lead lo pregunta, decile que eso lo ve Lucas, el dueño, en la reunión.';
         }
         $lineas[] = '  - La entrega suele llevar 5 días hábiles desde que el negocio nos pasa su información (depende de cuánto tarde en pasarla).';
 
@@ -669,11 +713,12 @@ class PreciosVigentesSettings
         $lineas   = [];
         $lineas[] = 'CUANDO EL LEAD PREGUNTA PRECIOS (por ejemplo «quiero saber el precio del sistema»), no contestes sólo la cifra. En el mismo mensaje y en este orden:';
         $lineas[] = '1. Si todavía no te presentaste en esta conversación: «Hola, soy Martín, de ComercioCity».';
-        $lineas[] = '2. Decile que con ' . self::formato_pesos((float) $implementaciones['para_arrancar']) . ' ya podemos empezar a trabajar.';
+        $lineas[] = '2. Decile que ' . self::frase_de_inversion_minima($implementaciones) . '.';
         $lineas[] = '3. Contale que las mensualidades están publicadas en comerciocity.com (si preguntó por un plan o por la mensualidad, dala del bloque de arriba).';
         $lineas[] = '4. Explicale que el precio final de la implementación depende de lo que necesite su negocio (modificaciones, adaptaciones), para poder garantizarle'
             . ' que la plataforma de ComercioCity le va a solucionar todos sus problemas de gestión.';
-        $lineas[] = '5. Si insiste en el desglose, dale el monto de cada implementación: ' . implode('; ', $partes) . '. Nunca inventes descuentos ni combos.';
+        $lineas[] = '5. Si insiste en el desglose, dale el monto de cada implementación: ' . implode('; ', $partes) . '. Nunca inventes descuentos ni combos.'
+            . ' ' . self::AVISO_SIN_FINANCIACION . ' Si pregunta, eso lo ve Lucas, el dueño, en la reunión.';
         /* Ronda 2 (3/12/2026): con el modo «prueba y reunión» Martín no pasa ningún link; el siguiente paso es la calificación de los tres puntos y,
            si los cumple, el sistema le avisa que lo contactamos (lo contacta Lucas). */
         if (\App\Services\LeadPruebaYReunionService::activo()) {
