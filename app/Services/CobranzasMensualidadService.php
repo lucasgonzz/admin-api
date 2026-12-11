@@ -676,6 +676,7 @@ class CobranzasMensualidadService
 
         $fila = $this->fila_del_mes($client, $periodo);
         $fila->estado = $estado;
+        $reabre_sin_manual = $estado === MensualidadPeriodo::ESTADO_PENDIENTE && $monto_esperado === null;
 
         if ($observacion !== null) {
             $fila->observacion = $observacion !== '' ? $observacion : null;
@@ -691,6 +692,13 @@ class CobranzasMensualidadService
         }
 
         $fila->save();
+
+        // Reabrir sin pagos ni importe manual refleja el paquete vivo: se suelta lo que congeló el sistema.
+        if ($reabre_sin_manual) {
+            $quedan_pagos = MensualidadPago::where('client_id', $client->id)->where('periodo', $periodo)->exists();
+
+            $this->liberar_esperado_con_paquete($fila, $quedan_pagos);
+        }
 
         return $this->estado_del_mes($client, $periodo);
     }

@@ -329,6 +329,39 @@ class ClientMensualidadIaService
     }
 
     /**
+     * Anota la transición del mes para los clientes con este paquete y Agentes de IA confirmado. Nunca lanza.
+     *
+     * Se llama al editar el nombre o el precio en USD de un paquete: así un mes impago que hoy se cobra al
+     * precio vivo conserva ese precio cuando pasa a ser un mes pasado. Reusa `registrar_observacion` (cliente
+     * fresco con lock, sin IO remoto) en lotes por id. Un cambio de tope no pasa por acá.
+     *
+     * @param AiPlan $plan Paquete ya guardado con su nombre y precio nuevos.
+     *
+     * @return void
+     */
+    public function registrar_cambio_de_plan(AiPlan $plan): void
+    {
+        if (! self::historial_listo() || ! self::columnas_listas()) {
+            return;
+        }
+
+        try {
+            Client::where('ai_plan_id', $plan->id)
+                ->where('agentes_ia_confirmada', true)
+                ->chunkById(100, function ($clientes) {
+                    foreach ($clientes as $cliente) {
+                        $this->registrar_observacion($cliente);
+                    }
+                });
+        } catch (\Throwable $e) {
+            Log::warning('ClientMensualidadIaService: no se pudo anotar el cambio del paquete de IA.', [
+                'ai_plan_id' => (int) $plan->id,
+                'error'      => mb_substr($e->getMessage(), 0, 200),
+            ]);
+        }
+    }
+
+    /**
      * El paquete que se cobra HOY al cliente como `{nombre, precio_usd}`, o null si no corresponde cobrar.
      *
      * @param Client $client

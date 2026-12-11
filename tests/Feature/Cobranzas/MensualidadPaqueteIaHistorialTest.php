@@ -247,4 +247,73 @@ class MensualidadPaqueteIaHistorialTest extends BaseDeCobranzas
         $this->assertSame('Viejo', $calculo['detalle']['paquete_ia']['nombre']);
         $this->assertEquals(90000, $this->estado($client, '2026-09')['monto_esperado']);
     }
+
+    public function test_editar_precio_o_nombre_del_plan_conserva_el_precio_del_mes_impago_al_pasar_a_pasado(): void
+    {
+        $plan = $this->plan('Paquete 40', 40);
+        $client = $this->cliente_activo_en_septiembre($plan);
+
+        // Octubre: el plan sube a USD 60 y octubre queda impago (precio vivo).
+        $this->viajar_a('2026-10-05');
+        $this->putJson('/api/admin/ai-plan/' . $plan->id, ['nombre' => 'Paquete Pro', 'precio_usd' => 60])->assertOk();
+
+        $historial = $client->fresh()->ai_paquete_historial;
+        $this->assertSame(['2026-09', '2026-10'], array_keys($historial));
+        $this->assertEquals(60, $historial['2026-10']['precio_usd']);
+        $this->assertEquals(140000, $this->estado($client, '2026-10')['monto_esperado']);
+
+        // Al entrar noviembre octubre es pasado: sigue en USD 60 con el nombre nuevo; septiembre queda en USD 40.
+        $this->viajar_a('2026-11-02');
+        $octubre = $this->estado($client, '2026-10');
+        $this->assertEquals(140000, $octubre['monto_esperado']);
+        $this->assertSame('Paquete Pro', $octubre['paquete_ia']['nombre']);
+        $this->assertEquals(110000, $this->estado($client, '2026-09')['monto_esperado']);
+
+        // Un cambio de tope no escribe en el historial.
+        $antes = $client->fresh()->ai_paquete_historial;
+        $this->putJson('/api/admin/ai-plan/' . $plan->id, ['nombre' => 'Paquete Pro', 'precio_usd' => 60, 'tope_tokens_mensual' => 5])->assertOk();
+        $this->assertEquals($antes, $client->fresh()->ai_paquete_historial);
+    }
+
+    public function test_reabrir_a_pendiente_sin_pagos_suelta_el_paquete_congelado_y_preserva_manual_importado_y_pagos(): void
+    {
+        $client = $this->cliente_activo_en_septiembre($this->plan('Paquete 40', 40));
+        $servicio = app(CobranzasMensualidadService::class);
+
+        // Se afirma pagado: congela 110.000 con desglose. Después sube el paquete y se reabre sin pagos.
+        $servicio->marcar_periodo($client, '2026-09', MensualidadPeriodo::ESTADO_PAGADO);
+        $fila = MensualidadPeriodo::where('client_id', $client->id)->where('periodo', '2026-09')->first();
+        $this->assertEquals(110000, $fila->monto_esperado);
+        $this->assertNotNull($fila->detalle);
+
+        $client->ai_plan_id = $this->plan('Paquete 60', 60)->id;
+        $client->save();
+
+        $servicio->marcar_periodo($client->fresh(), '2026-09', MensualidadPeriodo::ESTADO_PENDIENTE);
+        $fila = $fila->fresh();
+        $this->assertNull($fila->monto_esperado);
+        $this->assertNull($fila->detalle);
+        $this->assertEquals(140000, $this->estado($client, '2026-09')['monto_esperado']);
+
+        // Un importe manual se conserva.
+        $servicio->marcar_periodo($client->fresh(), '2026-08', MensualidadPeriodo::ESTADO_PENDIENTE, null, 77777);
+        $servicio->marcar_periodo($client->fresh(), '2026-08', MensualidadPeriodo::ESTADO_PENDIENTE);
+        $this->assertEquals(77777, MensualidadPeriodo::where('client_id', $client->id)->where('periodo', '2026-08')->first()->monto_esperado);
+
+        // Un mes con pagos conserva el congelado al reabrirse.
+        $servicio->registrar_pago($client->fresh(), ['periodo' => '2026-07', 'monto' => 1000, 'cerrar_periodo' => false]);
+        $con_pagos = MensualidadPeriodo::where('client_id', $client->id)->where('periodo', '2026-07')->first();
+        $esperado = $con_pagos->monto_esperado;
+        $servicio->marcar_periodo($client->fresh(), '2026-07', MensualidadPeriodo::ESTADO_PENDIENTE);
+        $this->assertEquals($esperado, $con_pagos->fresh()->monto_esperado);
+
+        // Una fila importada (legacy) no se toca.
+        $this->sembrar_periodo($client, '2026-06', MensualidadPeriodo::ESTADO_PAGADO, 90000);
+        MensualidadPeriodo::where('client_id', $client->id)->where('periodo', '2026-06')->update([
+            'importado' => true,
+            'detalle'   => json_encode(['paquete_ia' => ['nombre' => 'Viejo', 'precio_usd' => 30, 'cotizacion' => 1333.33, 'importe' => 40000]]),
+        ]);
+        $servicio->marcar_periodo($client->fresh(), '2026-06', MensualidadPeriodo::ESTADO_PENDIENTE);
+        $this->assertEquals(90000, MensualidadPeriodo::where('client_id', $client->id)->where('periodo', '2026-06')->first()->monto_esperado);
+    }
 }
