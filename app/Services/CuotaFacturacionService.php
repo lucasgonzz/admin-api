@@ -267,6 +267,16 @@ class CuotaFacturacionService
             return $this->respuesta_sin_confirmar($vigente->fresh());
         }
 
+        // La config fiscal pudo cambiar mientras se esperaba el lock: si la serie ya no es la
+        // adquirida (ambiente/CUIT/punto de venta), se corta antes del emisor sin emitir en otra serie.
+        $actual = ComerciocityAfipConfig::current();
+        $serie_adquirida = AfipEmisionLock::nombre_de_serie($config->cuit, (int) $config->punto_venta, self::CBTE_TIPO, $produccion);
+        $serie_vigente = AfipEmisionLock::nombre_de_serie($actual->cuit, (int) $actual->punto_venta, self::CBTE_TIPO, (bool) $actual->afip_produccion);
+
+        if ($serie_vigente !== $serie_adquirida) {
+            return $this->respuesta_error($cuota, 'La configuración fiscal (ambiente, CUIT o punto de venta) cambió mientras se esperaba el turno de emisión. No se emitió nada: reintentá la facturación.');
+        }
+
         // La serie trabada por el intento sin confirmar de otra cuota.
         $traba = $this->intento_sin_confirmar_en_serie($config->cuit, (int) $config->punto_venta, self::CBTE_TIPO, $produccion, $cuota->id);
 

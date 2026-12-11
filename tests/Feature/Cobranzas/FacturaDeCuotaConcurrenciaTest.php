@@ -2,6 +2,8 @@
 
 namespace Tests\Feature\Cobranzas;
 
+use App\Models\ComerciocityAfipConfig;
+
 /**
  * Idempotencia, intento ambiguo (timeout) y reconciliación de la factura de cuota (misión
  * arca-cuotas-ventas, 9/12/2026): CA4.
@@ -226,5 +228,38 @@ class FacturaDeCuotaConcurrenciaTest extends BaseDeFacturaDeCuota
         $this->postJson('/api/admin/client/' . $this->cliente->id . '/cuota-factura/99999999/reconciliar')->assertStatus(404);
 
         $this->assertSame(0, $this->arca->consultas);
+    }
+
+    /**
+     * @return void
+     */
+    public function test_si_la_serie_cambia_mientras_se_espera_el_lock_no_se_llega_al_emisor(): void
+    {
+        $cuota = $this->venta_con_cuotas([100000])->first();
+
+        // El lock se adquiere con la serie original; justo antes de correr el trabajo otro proceso
+        // cambia el punto de venta fiscal.
+        $this->app->bind(\App\Services\Afip\AfipEmisionLock::class, function () {
+            return new class extends \App\Services\Afip\AfipEmisionLock {
+                public function con_lock(string $nombre, callable $trabajo, int $espera = null): array
+                {
+                    return parent::con_lock($nombre, function () use ($trabajo) {
+                        $config = ComerciocityAfipConfig::current();
+                        $config->punto_venta = 2;
+                        $config->save();
+
+                        return $trabajo();
+                    }, $espera);
+                }
+            };
+        });
+
+        $respuesta = $this->facturar($cuota, ['importe' => 100000]);
+
+        $this->assertNotTrue($respuesta->json('ok'));
+        $this->assertStringContainsString('cambió mientras se esperaba el turno de emisión', (string) $respuesta->json('error_message'));
+        $this->assertCount(0, $this->arca->solicitudes, 'No se pide el CAE bajo la serie anterior.');
+        $this->assertSame(0, $this->arca->consultas);
+        $this->assertCount(0, $this->facturas_de_cuota($cuota->id), 'No se reserva ningún número.');
     }
 }

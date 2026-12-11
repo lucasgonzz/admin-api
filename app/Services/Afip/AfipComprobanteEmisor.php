@@ -243,7 +243,7 @@ class AfipComprobanteEmisor
         $config = $this->config !== null ? $this->config : ComerciocityAfipConfig::current();
 
         try {
-            $wsaa = new AfipWsaaService('wsfe');
+            $wsaa = new AfipWsaaService('wsfe', (bool) $config->afip_produccion);
             $wsaa->check_wsaa();
 
             /* Subclase anónima sólo para sumar la consulta puntual con el `call_soap` existente, sin
