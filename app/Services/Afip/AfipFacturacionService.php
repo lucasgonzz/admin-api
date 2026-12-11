@@ -5,6 +5,7 @@ namespace App\Services\Afip;
 use App\Models\Client;
 use App\Models\ComerciocityAfipConfig;
 use App\Models\MensualidadInvoice;
+use App\Services\CuotaFacturacionService;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -94,6 +95,46 @@ class AfipFacturacionService
 
         if ($total <= 0) {
             return $this->respuesta_error('El total de la mensualidad debe ser mayor a 0 para poder facturar.');
+        }
+
+        // Del TA al CAE se numera y se emite: se hace con el lock de la serie, el mismo que usa la
+        // factura de cuota (misión arca-cuotas-ventas), para que dos emisiones no lean el mismo "último".
+        $nombre = AfipEmisionLock::nombre_de_serie($config->cuit, (int) $config->punto_venta, self::CBTE_TIPO_FACTURA_C, (bool) $config->afip_produccion);
+        $con_lock = app(AfipEmisionLock::class)->con_lock($nombre, function () use ($client, $periodo, $config, $receptor, $total) {
+            return $this->emitir_con_lock($client, $periodo, $config, $receptor, $total);
+        });
+
+        if (! $con_lock['tomado']) {
+            return $this->respuesta_error('Hay otra emisión de comprobantes en curso. Reintentá en unos segundos.');
+        }
+
+        return $con_lock['resultado'];
+    }
+
+    /**
+     * Los pasos 5 a 9 de `emitir()`, con el lock de la serie ya tomado. Antes de llamar a ARCA
+     * revalida lo que pudo cambiar mientras se esperaba el lock: que el período no haya quedado
+     * facturado y que ninguna cuota haya dejado la serie trabada con un intento sin confirmar.
+     *
+     * @param  Client                 $client
+     * @param  string                 $periodo
+     * @param  ComerciocityAfipConfig $config
+     * @param  array                  $receptor Resultado de `resolver_receptor()`.
+     * @param  float                  $total
+     * @return array Misma forma que `emitir()`.
+     */
+    protected function emitir_con_lock(Client $client, $periodo, ComerciocityAfipConfig $config, array $receptor, $total)
+    {
+        $invoice_ya_autorizada = $this->invoice_autorizada($client, $periodo);
+
+        if ($invoice_ya_autorizada) {
+            return $this->respuesta($invoice_ya_autorizada, true);
+        }
+
+        $traba = app(CuotaFacturacionService::class)->intento_sin_confirmar_en_serie($config->cuit, (int) $config->punto_venta, self::CBTE_TIPO_FACTURA_C, (bool) $config->afip_produccion);
+
+        if ($traba !== null) {
+            return $this->respuesta_error('La '.$traba->nombre_del_comprobante().' de una cuota quedó sin confirmar con ARCA: verificala antes de facturar la mensualidad.');
         }
 
         // 5. Asegura un TA (Ticket de Acceso) vigente y arma el cliente WSFE autenticado con él.
