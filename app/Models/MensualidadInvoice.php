@@ -66,6 +66,8 @@ class MensualidadInvoice extends Model
         'condicion_iva_receptor_id' => 'integer',
         'cae_expired_at' => 'date',
         'afip_produccion' => 'boolean',
+        // Desglose guardado de la factura (`paquete_ia`: nombre, precio_usd, cotizacion, importe); null = renglón único.
+        'detalle' => 'array',
     ];
 
     /**

@@ -47,6 +47,14 @@ class Client extends Model
     {
         static::saving(function (Client $client) {
             app(UserIdUnicoService::class)->validar($client);
+
+            /* Quitar el paquete de IA borra la confirmación de Agentes de IA que lo habilitaba para el cobro
+             * (misión mensualidad-paquete-ia): al volver a asignar uno se confirma de nuevo. Sólo si el
+             * modelo trae la columna (deploy antes que la migración). */
+            if ($client->isDirty('ai_plan_id') && $client->ai_plan_id === null
+                && array_key_exists('agentes_ia_confirmada', $client->getAttributes())) {
+                $client->agentes_ia_confirmada = null;
+            }
         });
     }
 
@@ -99,6 +107,8 @@ class Client extends Model
         // datetime del push por el mismo motivo que ai_tokens_synced_at (la ficha muestra "Enviado
         // el …"). ai_plan_sync_status/_message son texto y no necesitan cast.
         'ai_plan_id'                => 'integer',
+        // Última confirmación del sistema del cliente sobre Agentes de IA (true/false; null = sin confirmar).
+        'agentes_ia_confirmada'     => 'boolean',
         'ai_image_plan_id'          => 'integer',
         'ai_plan_synced_at'         => 'datetime',
         /* Contrato del cliente (misión modulo-cobranzas, 18/9/2026): los mismos casts que tiene

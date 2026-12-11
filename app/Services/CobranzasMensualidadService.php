@@ -75,13 +75,37 @@ class CobranzasMensualidadService
     protected $sync_service;
 
     /**
+     * Cálculo del paquete de IA (cotización, cargo y desglose); null hasta que `ia()` lo resuelve.
+     *
+     * @var ClientMensualidadIaService|null
+     */
+    protected $ia_service;
+
+    /**
      * @param ClientMensualidadService     $mensualidad_service Aplica los precios y calcula el total.
      * @param ClientMensualidadSyncService $sync_service        Trae los conteos vivos del empresa-api.
+     * @param ClientMensualidadIaService|null $ia_service       Cargo del paquete de IA (opcional).
      */
-    public function __construct(ClientMensualidadService $mensualidad_service, ClientMensualidadSyncService $sync_service)
+    public function __construct(ClientMensualidadService $mensualidad_service, ClientMensualidadSyncService $sync_service, ?ClientMensualidadIaService $ia_service = null)
     {
         $this->mensualidad_service = $mensualidad_service;
         $this->sync_service = $sync_service;
+        $this->ia_service = $ia_service;
+    }
+
+    /**
+     * El cálculo del paquete de IA. Se resuelve perezoso para que quien construye este servicio a mano
+     * (con los dos argumentos de siempre) no tenga que pasarlo.
+     *
+     * @return ClientMensualidadIaService
+     */
+    protected function ia(): ClientMensualidadIaService
+    {
+        if ($this->ia_service === null) {
+            $this->ia_service = app(ClientMensualidadIaService::class);
+        }
+
+        return $this->ia_service;
     }
 
     /* ------------------------------------------------------------------ *
@@ -186,10 +210,11 @@ class CobranzasMensualidadService
      */
     public function estado_de(Client $client, string $periodo, ?MensualidadPeriodo $fila, ?MensualidadInvoice $factura, array $pagos): array
     {
-        /** Lo que se esperaba cobrar: lo que dice la fila o, si no dice, el total actual del cliente. */
-        $monto_esperado = $fila !== null && $fila->monto_esperado !== null
-            ? (float) $fila->monto_esperado
-            : ($client->total_mensualidad !== null ? (float) $client->total_mensualidad : null);
+        /* Lo que se esperaba cobrar: lo que dice la fila (congelado), si no el importe de la Factura C
+         * autorizada y, si no hay ninguno, el cálculo vivo: total del ERP más el paquete de IA (sólo del mes
+         * corriente en adelante; un mes pasado sin registro no recibe el cargo retroactivo). */
+        $esperado = $this->ia()->esperado_del_mes($client, $periodo, $this->mes_corriente(), $fila, $factura);
+        $monto_esperado = $esperado['monto'];
 
         /* Un mes que la planilla dio por pagado sin monto (Lucas, 18/9/2026: "sin monto, solo el
          * estado") no tiene esperado: mostrarle el precio de HOY sería inventarle un importe a un
@@ -221,6 +246,8 @@ class CobranzasMensualidadService
             'periodo'        => $periodo,
             'estado'         => $estado,
             'monto_esperado' => $monto_esperado,
+            // Paquete de IA incluido en el esperado de ese mes ({nombre, importe}; importe null = sin cotización), o null.
+            'paquete_ia'     => $this->ia()->paquete_para_tabla($esperado['detalle']),
             'monto_pagado'   => $monto_pagado,
             'saldo'          => $saldo,
             'factura'        => $factura !== null ? [
@@ -643,8 +670,19 @@ class CobranzasMensualidadService
             $fila->importado = false;
         }
 
-        if ($fila->monto_esperado === null && $client->total_mensualidad !== null) {
-            $fila->monto_esperado = round((float) $client->total_mensualidad, 2);
+        /* Al afirmar el mes se congela lo que ese mes valía: la Factura C autorizada si la hay, si no el
+         * cálculo vivo (total del ERP más el paquete de IA del mes corriente en adelante), con su desglose.
+         * Sin cotización disponible el importe queda sin congelar: no se congela la base como si fuera el total. */
+        if ($fila->monto_esperado === null) {
+            $esperado = $this->ia()->esperado_del_mes($client, $periodo, $this->mes_corriente(), null, $this->factura_autorizada_de($client->id, $periodo));
+
+            if ($esperado['monto'] !== null) {
+                $fila->monto_esperado = round($esperado['monto'], 2);
+
+                if ($esperado['detalle'] !== null && ClientMensualidadIaService::columnas_listas()) {
+                    $fila->detalle = $esperado['detalle'];
+                }
+            }
         }
 
         return $fila;
@@ -761,9 +799,13 @@ class CobranzasMensualidadService
         $meses = array_values(array_unique(array_filter($meses, [self::class, 'es_periodo_valido'])));
         sort($meses);
 
-        $clientes = Client::query()->orderBy('id')->get();
+        // El plan de IA va precargado: el cargo del paquete se calcula por cliente sin una consulta por fila.
+        $clientes = Client::query()->with('ai_plan')->orderBy('id')->get();
 
         $cargado = $this->cargar_para($clientes->pluck('id')->all(), $meses);
+
+        /** Mes de referencia de la fila (el más reciente de los pedidos): de ahí salen el paquete y el total compuesto. */
+        $referencia = count($meses) > 0 ? end($meses) : null;
 
         $tabla = [];
         foreach ($clientes as $client) {
@@ -782,6 +824,14 @@ class CobranzasMensualidadService
                 $por_mes[$periodo] = $celda;
             }
 
+            /* Paquete de IA de la fila según el mes de referencia (lo congelado o facturado de ese mes, o el
+             * cálculo vivo) y total compuesto: base ERP + paquete. Sin cotización el total queda en null. */
+            $paquete = $referencia !== null ? ($por_mes[$referencia]['paquete_ia'] ?? null) : null;
+            $total_fila = $client->total_mensualidad !== null ? (float) $client->total_mensualidad : null;
+            if ($paquete !== null) {
+                $total_fila = $paquete['importe'] === null ? null : round((float) $total_fila + $paquete['importe'], 2);
+            }
+
             $tabla[] = [
                 'id'                      => $client->id,
                 'nombre'                  => $client->resolve_display_name(),
@@ -793,7 +843,8 @@ class CobranzasMensualidadService
                 // Bloqueo administrativo del sistema del cliente (decisión del admin): la tabla muestra el badge «bloqueado» (misión cobranza-sincronia-y-bloqueo, 30/11/2026).
                 'bloquear_sistema'        => (bool) $client->bloquear_sistema,
                 'mensualidad_inicio'      => $client->mensualidad_inicio ? Carbon::parse($client->mensualidad_inicio)->toDateString() : null,
-                'total_mensualidad'       => $client->total_mensualidad !== null ? (float) $client->total_mensualidad : null,
+                'total_mensualidad'       => $total_fila,
+                'paquete_ia'              => $paquete,
                 'cantidad_empleados'      => (int) $client->cantidad_empleados,
                 'tiene_ecommerce'         => (bool) $client->tiene_ecommerce,
                 'afip_cuit'               => $client->afip_cuit,
@@ -867,7 +918,10 @@ class CobranzasMensualidadService
         MensualidadInvoice::whereIn('client_id', $client_ids)->whereIn('periodo', $meses)
             ->where('resultado', 'A')->whereNotNull('cae')
             ->orderBy('id')
-            ->get(['id', 'client_id', 'periodo', 'cbte_numero', 'punto_venta', 'cae', 'resultado'])
+            ->get(array_merge(
+                ['id', 'client_id', 'periodo', 'cbte_numero', 'punto_venta', 'cae', 'resultado', 'importe_total'],
+                ClientMensualidadIaService::columnas_listas() ? ['detalle'] : []
+            ))
             ->each(function (MensualidadInvoice $factura) use (&$resultado) {
                 $resultado['facturas'][$factura->client_id][$factura->periodo] = $factura;
             });
@@ -1060,6 +1114,7 @@ class CobranzasMensualidadService
 
         // Solo los clientes que ya arrancaron a más tardar en R: el resto no puede deber nada, no hace falta cargarlo.
         $clientes = Client::query()
+            ->with('ai_plan')
             ->whereNotNull('mensualidad_inicio')
             ->where('mensualidad_inicio', '<', $inicio_del_mes_siguiente)
             ->orderBy('id')

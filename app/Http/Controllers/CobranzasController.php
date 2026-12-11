@@ -6,6 +6,7 @@ use App\Helpers\AppTime;
 use App\Models\Client;
 use App\Models\LicenciaCuota;
 use App\Models\Venta;
+use App\Services\ClientMensualidadIaService;
 use App\Services\CobranzasMensualidadService;
 use App\Services\LicenciaCuotaService;
 use App\Services\VentaService;
@@ -60,7 +61,7 @@ class CobranzasController extends Controller
      * @param  CobranzasMensualidadService $service
      * @return \Illuminate\Http\JsonResponse
      */
-    public function mensualidades_json(Request $request, CobranzasMensualidadService $service)
+    public function mensualidades_json(Request $request, CobranzasMensualidadService $service, ClientMensualidadIaService $ia)
     {
         $meses = $this->meses_desde_query($request->query('meses'));
 
@@ -89,6 +90,8 @@ class CobranzasController extends Controller
         return response()->json([
             'meses'         => $meses,
             'mes_corriente' => $service->mes_corriente(),
+            // Cotización con la que se pesifica el paquete de IA: {valor, origen api|manual|no_disponible, fecha}.
+            'cotizacion_ia' => $ia->cotizacion(),
             'clientes'      => $service->tabla_mensualidades($meses),
             'rango'         => [
                 'desde' => $desde,
@@ -220,6 +223,34 @@ class CobranzasController extends Controller
             'productos'          => Venta::PRODUCTOS,
             'resumen_por_moneda' => $service->resumen_por_moneda($ventas),
         ]);
+    }
+
+    /**
+     * Fija o borra la cotización manual con la que se pesifica el paquete de IA (misión
+     * mensualidad-paquete-ia). `{"valor": 1700}` la fija; `{"valor": null}` vuelve al promedio del blue de
+     * la API. Responde la cotización resultante bajo `cotizacion_ia`, igual que el GET de mensualidades.
+     * Un valor que no sea un número positivo (o que falte) responde 422 y no pisa lo guardado.
+     *
+     * @param  Request                    $request {valor: number|null}
+     * @param  ClientMensualidadIaService $ia
+     * @return \Illuminate\Http\JsonResponse
+     */
+    public function guardar_cotizacion_ia_json(Request $request, ClientMensualidadIaService $ia)
+    {
+        $entrada = $request->all();
+        $valor = array_key_exists('valor', $entrada) ? $entrada['valor'] : false;
+
+        $valido = $valor === null
+            || (is_numeric($valor) && ! is_bool($valor) && (float) $valor > 0 && (float) $valor <= 99999999.99);
+
+        if ($valor === false || ! $valido) {
+            return response()->json([
+                'message' => 'La cotización tiene que ser un número mayor a 0, o null para volver a la API.',
+                'errors'  => ['valor' => ['Indicá un número mayor a 0, o null para usar la cotización de la API.']],
+            ], 422);
+        }
+
+        return response()->json(['cotizacion_ia' => $ia->guardar_manual($valor)]);
     }
 
     /**
