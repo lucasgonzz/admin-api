@@ -176,7 +176,9 @@ class SupportStoreUpgradeService
             $version = $http->get(rtrim($store->spa_url, '/') . '/version.json');
             $page = $http->get(rtrim($store->spa_url, '/') . '/');
             $api = rtrim($store->api_url, '/');
-            if (substr($api, -7) !== '/public') { $api .= '/public'; }
+            // El hosting compartido sirve la API bajo /public; el VPS la sirve desde la raíz, así que
+            // en una tienda VPS se usa `api_url` tal cual (con /public sólo si la fila lo trae).
+            if (! $store->is_vps() && substr($api, -7) !== '/public') { $api .= '/public'; }
             $commerce = $http->get($api . '/api/commerce/' . (int) $store->client->user_id);
             return $version->successful() && $version->json('version') === $expected && $page->successful()
                 && preg_match('/\bid=["\']app["\']/', $page->body()) && $commerce->successful() && is_array($commerce->json('commerce'));

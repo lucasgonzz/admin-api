@@ -44,6 +44,12 @@ class ClientEcommerceInstallation extends Model
     const CREATED_VIA_CLAUDE = 'claude';
 
     /**
+     * Valor de `created_via` para las corridas del carril de tiendas VPS (POST claude/ecommerce/vps-runs).
+     * El admin NO las ejecuta: sólo las registra, y las cierra POST claude/ecommerce/vps-runs/{id}/finish.
+     */
+    const CREATED_VIA_TIENDA_VPS = 'tienda_vps';
+
+    /**
      * Permite asignación masiva de todos los campos.
      *
      * @var array<int, string>

@@ -245,6 +245,10 @@ class ClientAgentesIaService
                 : 'El cliente no tiene Agentes de IA activa.';
         }
 
+        // El sistema del cliente confirmó el estado: se anota para el cobro del paquete de IA en la mensualidad.
+        // Un error de red u otro estado no llega hasta acá, así que no pisa la última confirmación.
+        app(ClientMensualidadIaService::class)->registrar_confirmacion($client, $activa_ahora);
+
         return $this->resultado(self::ESTADO_OK, $mensaje, $activa_ahora);
     }
 
