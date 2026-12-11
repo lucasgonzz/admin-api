@@ -226,8 +226,8 @@ class AgentPromptSyncService
         }
 
         // Opciones SSL alineadas con el resto de integraciones HTTP del proyecto.
-        $verify_ssl = (bool) config('services.anthropic.verify_ssl', true);
-        $ca_bundle  = config('services.anthropic.ca_bundle');
+        $verify_ssl = (bool) config('services.deepseek.verify_ssl', true);
+        $ca_bundle  = config('services.deepseek.ca_bundle');
 
         $http = Http::timeout(15)->withHeaders([
             'Authorization' => 'Bearer '.$token,

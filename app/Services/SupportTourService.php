@@ -123,6 +123,10 @@ class SupportTourService
 
     /** Cuánto dura abierta una invitación a Robotito para aceptarla con un «sí». */
     private const HORAS_DE_INVITACION = 24;
+    /** Cantidad máxima de mensajes seguidos del cliente que forman una ráfaga (el entrante y dos anteriores). */
+    private const RAFAGA_MAX_MENSAJES = 3;
+    /** Minutos máximos entre el pedido de Robotito y el mensaje entrante para que cuente como una sola ráfaga. */
+    private const RAFAGA_MINUTOS = 5;
 
     public static function tiene_invitacion(string $texto): bool
     {
@@ -372,7 +376,115 @@ class SupportTourService
 
         return $this->invitacion_del_turno($ticket, $entrante)
             ?? $this->invitacion_anterior_al_aviso($ticket, $entrante)
-            ?? ($this->es_pedido_propio($ticket, $entrante) ? $entrante : null);
+            ?? ($this->pedido_en_rafaga($ticket, $entrante) !== null ? $entrante : null);
+    }
+
+    /**
+     * Busca un pedido de Robotito hecho con palabras propias dentro de la ráfaga del cliente que termina en el
+     * mensaje entrante (ticket 168, 24/11/2026: «Voy a necesitar un tour con robotito» y, 20 s después, «Jajaja
+     * porque no pude hacerlo»). El pedido ES el consentimiento aunque la persona siga escribiendo.
+     *
+     * Reglas: hasta RAFAGA_MAX_MENSAJES mensajes reales seguidos del mismo cliente (se corta en un mensaje de
+     * Martín o de otro remitente); el pedido es el más reciente que cumple la regla estricta de `pide_recorrido`
+     * y no tiene más de RAFAGA_MINUTOS de antigüedad respecto del entrante; se descarta si un mensaje posterior
+     * se retracta o pregunta por Robotito, o si un mensaje anterior al entrante ya generó un tour.
+     *
+     * @param SupportTicket  $ticket   Ticket que se evalúa.
+     * @param SupportMessage $entrante Último mensaje del cliente.
+     *
+     * @return array|null Mensajes desde el pedido hasta el entrante (en orden), o null si no hay pedido vigente.
+     */
+    public function pedido_en_rafaga(SupportTicket $ticket, SupportMessage $entrante): ?array
+    {
+        // Mensajes reales hasta el entrante, del más nuevo al más viejo.
+        $consulta = SupportMessage::where('support_ticket_id', $ticket->id)->where('id', '<=', $entrante->id);
+        SupportMessage::apply_mensaje_real_conditions($consulta, 'support_messages');
+        $recientes = $consulta->orderByDesc('id')->limit(self::RAFAGA_MAX_MENSAJES + 1)->get();
+
+        // Armado de la ráfaga: se corta en el primer mensaje que no es del mismo cliente.
+        $rafaga = [];
+        foreach ($recientes as $mensaje) {
+            if (count($rafaga) >= self::RAFAGA_MAX_MENSAJES || $mensaje->sender_type !== 'user'
+                || (string) $mensaje->whatsapp_remitente_crudo !== (string) $entrante->whatsapp_remitente_crudo) {
+                break;
+            }
+            $rafaga[] = $mensaje;
+        }
+
+        // El pedido es el mensaje más reciente de la ráfaga que lo pide, vigente y confiable.
+        $pedido = null;
+        foreach ($rafaga as $indice => $mensaje) {
+            if ($this->es_pedido_propio($ticket, $mensaje) && self::entrante_admite_robotito($ticket, $mensaje)
+                && $ticket->mensaje_confiable_para_codex($mensaje)) {
+                $pedido = $indice;
+                break;
+            }
+        }
+        if ($pedido === null) {
+            return null;
+        }
+        if ($pedido === 0) {
+            return [$entrante];
+        }
+        $momento = $rafaga[$pedido]->created_at;
+        if ($momento === null || $entrante->created_at === null
+            || $momento->lt($entrante->created_at->copy()->subMinutes(self::RAFAGA_MINUTOS))) {
+            return null;
+        }
+
+        $mensajes = array_reverse(array_slice($rafaga, 0, $pedido + 1));
+        foreach ($mensajes as $posicion => $mensaje) {
+            // Un mensaje posterior al pedido que se retracta o pregunta por Robotito anula el pedido.
+            if ($posicion > 0 && $this->anula_pedido(self::normalizar_respuesta($mensaje))) {
+                return null;
+            }
+            // Un mensaje anterior al entrante que ya preparó (o intentó preparar) un tour consumió el pedido.
+            if ($mensaje->id !== $entrante->id && (isset($mensaje->erp_auto_reply['tour_acceptance_uuid'])
+                || isset($mensaje->erp_auto_reply['tour_dynamic_result']))) {
+                return null;
+            }
+        }
+
+        return $mensajes;
+    }
+
+    /**
+     * Un mensaje posterior al pedido, dentro de la ráfaga, lo anula SALVO que sea claramente de «sigo
+     * necesitándolo» (ticket 168, rediseño de la ronda 3). Las listas de frases que retiran el pedido dejaban
+     * huecos; se invierte la regla: sólo una lista blanca corta y conservadora no anula, y ante la duda no hay
+     * consentimiento (Martín vuelve a invitar). Lo que no anula: risas («jaja»), la queja que acompaña al pedido
+     * («no pude», «no puedo», «no me sale», «no logro», «no entiendo», «no encuentro», con o sin «porque») y las
+     * muletillas de pedir ayuda («por favor», «porfa», «ayuda», «ayudame», «necesito», «dale», «si»). Un mensaje
+     * sólo cuenta si TODO su texto sale de esa lista: «al final pude», «no, gracias», «listo», emojis sueltos,
+     * mensajes largos o con pregunta anulan.
+     *
+     * @param string $respuesta Ya normalizada (minúsculas, sin acentos).
+     *
+     * @return bool true si el mensaje anula el pedido.
+     */
+    private function anula_pedido(string $respuesta): bool
+    {
+        // Una pregunta nunca es «sigo necesitándolo» sin más: ante la duda anula.
+        if (preg_match('/[?¿]/u', $respuesta)) {
+            return true;
+        }
+
+        // Sin acentos ni puntuación, con los espacios colapsados («Jajaja, porque no pude!» -> «jajaja porque no pude»).
+        $texto = trim((string) preg_replace('/[^a-z0-9]+/', ' ', $respuesta));
+        if ($texto === '') {
+            // Sólo emojis o signos: no dice que siga necesitándolo.
+            return true;
+        }
+
+        // Se quitan, una por una, las frases de la lista blanca; si no queda nada, el mensaje es «sigo necesitándolo».
+        // «no pude / no puedo / no logro» admiten un único infinitivo detrás («no pude hacerlo»), que es la queja
+        // del propio ticket 168; cualquier otra palabra («no pude, ya lo resolví») deja resto y anula.
+        $lista_blanca = '/\b(?:(?:ja|je|ji){2,}|porque|por favor|porfa|porfavor|ayuda|ayudame|necesito|dale|si'
+            . '|no (?:pude|puedo|logro)(?: [a-z]{2,}(?:ar|er|ir)(?:l[oa]s?|me|se)?)?'
+            . '|no (?:me sale|entiendo|encuentro))\b/';
+        $resto = trim((string) preg_replace('/\s+/', ' ', (string) preg_replace($lista_blanca, ' ', $texto)));
+
+        return $resto !== '';
     }
 
     /**
@@ -417,7 +529,8 @@ class SupportTourService
         return (bool) preg_match(
             '/\b(?:mostrame|mostramelo|muestrame|muestramelo|ensename|ensenamelo|preparame|preparamelo|armame|armamelo'
             . '|mandame|mandamelo|pasame|pasamelo|enviame|enviamelo|guiame|explicame|explicamelo|haceme|hacelo|hagamos|quiero|queria|quisiera'
-            . '|necesito|prefiero)\b[^?]{0,80}\b(?:robotito|guiado)\b/',
+            . '|necesito|necesitamos|necesitaria|necesitariamos|queremos|querria|prefiero'
+            . '|(?:voy|vamos) a (?:necesitar|querer|pedir))\b[^?]{0,80}\b(?:robotito|guiado)\b/',
             $respuesta
         );
     }

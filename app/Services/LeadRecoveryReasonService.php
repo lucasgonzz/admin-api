@@ -5,13 +5,11 @@ namespace App\Services;
 use App\Models\Lead;
 use App\Models\LeadMessage;
 use Carbon\Carbon;
-use Illuminate\Http\Client\PendingRequest;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 /**
  * Redacta el motivo de la demora ({{2}} de la plantilla Meta `cc_recuperacion_motivo`)
- * leyendo la conversación real del lead, usando Anthropic Claude Haiku.
+ * leyendo la conversación real del lead, usando DeepSeek Flash.
  *
  * Mismo patrón de llamada que SubdomainSuggestionService: mismo armado de headers,
  * mismo POST a /v1/messages, misma extracción de bloques `content` de tipo `text`,
@@ -21,11 +19,6 @@ use Illuminate\Support\Facades\Log;
  */
 class LeadRecoveryReasonService
 {
-    /**
-     * Modelo Claude Haiku a usar (tarea corta y barata).
-     */
-    private const MODEL = 'claude-haiku-4-5-20251001';
-
     /**
      * Motivo genérico devuelto cuando la IA no está disponible o falla.
      */
@@ -62,7 +55,7 @@ PROMPT;
      * eventos de sistema (is_status_event) y los registros de error (is_error), y
      * arma con ellos un historial "Lead: ..." / "Nosotros: ..." según quién habló
      * (campo `sender` de LeadMessage). Suma cuántos días pasaron desde el último
-     * mensaje del lead para darle contexto temporal a Claude.
+     * mensaje del lead para darle contexto temporal al modelo.
      *
      * @param  Lead   $lead Lead cuya conversación se va a leer.
      * @return string       Motivo redactado, listo para {{2}} de cc_recuperacion_motivo.
@@ -70,10 +63,9 @@ PROMPT;
     public function suggest(Lead $lead): string
     {
         try {
-            /* API key de Anthropic: si no está configurada, usar fallback directo. */
-            $api_key = (string) config('services.anthropic.api_key');
-            if ($api_key === '') {
-                Log::debug('LeadRecoveryReasonService: ANTHROPIC_API_KEY no configurada, usando fallback.', [
+            /* Clave de DeepSeek: si no está configurada, usar fallback directo (no hay otro proveedor). */
+            if (! DeepSeekClient::disponible()) {
+                Log::debug('LeadRecoveryReasonService: DEEPSEEK_API_KEY no configurada, usando fallback.', [
                     'lead_id' => $lead->id,
                 ]);
                 return self::FALLBACK_REASON;
@@ -93,18 +85,17 @@ PROMPT;
             /* User prompt: historial formateado + días desde el último mensaje del lead. */
             $user_prompt = $this->build_user_prompt($messages);
 
-            /* Llamada a Claude Haiku: simple single-turn, sin tools. */
-            $response = $this->build_http_client()->post('https://api.anthropic.com/v1/messages', [
-                'model'      => self::MODEL,
+            /* Llamada a DeepSeek Flash: simple single-turn, sin tools. */
+            $response = DeepSeekClient::enviar(DeepSeekClient::FLASH, [
                 'max_tokens' => 60,
                 'system'     => self::SYSTEM_PROMPT,
                 'messages'   => [
                     ['role' => 'user', 'content' => $user_prompt],
                 ],
-            ]);
+            ], 30, 'motivo_de_recuperacion');
 
             if ($response->failed()) {
-                Log::warning('LeadRecoveryReasonService: error Anthropic HTTP.', [
+                Log::warning('LeadRecoveryReasonService: error DeepSeek HTTP.', [
                     'lead_id' => $lead->id,
                     'status'  => $response->status(),
                     'body'    => substr($response->body(), 0, 300),
@@ -139,7 +130,7 @@ PROMPT;
     }
 
     /**
-     * Arma el texto de usuario que se le manda a Claude: historial de la conversación
+     * Arma el texto de usuario que se le manda al modelo: historial de la conversación
      * formateado como "Lead: ..." / "Nosotros: ..." según el sender de cada mensaje,
      * más la cantidad de días desde el último mensaje del lead.
      *
@@ -208,34 +199,5 @@ PROMPT;
         }
 
         return substr($reason, 0, 120);
-    }
-
-    /**
-     * Construye el cliente HTTP hacia Anthropic respetando la configuración
-     * de SSL del proyecto (igual que SubdomainSuggestionService).
-     *
-     * @return PendingRequest
-     */
-    private function build_http_client(): PendingRequest
-    {
-        /* Cabeceras requeridas por la API de Anthropic. */
-        $api_key = (string) config('services.anthropic.api_key');
-        $http    = Http::withHeaders([
-            'x-api-key'         => $api_key,
-            'anthropic-version' => '2023-06-01',
-            'content-type'      => 'application/json',
-        ])->timeout(30);
-
-        /* Configuración TLS: WAMP/Windows puede requerir ca_bundle o verify=false. */
-        $verify_ssl = (bool) config('services.anthropic.verify_ssl', true);
-        $ca_bundle  = config('services.anthropic.ca_bundle');
-
-        if (! $verify_ssl) {
-            $http = $http->withoutVerifying();
-        } elseif (is_string($ca_bundle) && $ca_bundle !== '' && is_file($ca_bundle)) {
-            $http = $http->withOptions(['verify' => $ca_bundle]);
-        }
-
-        return $http;
     }
 }

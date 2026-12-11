@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Api\Concerns\RespuestasParaClaude;
 use App\Http\Controllers\Controller;
 use App\Models\Implementation;
+use App\Services\ImplementationCancellationService;
 use App\Services\ImplementationFollowups\SeguimientoException;
 use App\Services\ImplementationPlan\ImplementationPlanService;
 use Illuminate\Http\Request;
@@ -86,6 +87,12 @@ class ClaudeImplementationPlanController extends Controller
             return $this->error_404('no existe la implementación ' . (int) $id);
         }
 
+        /* Una cancelada no se opera (409): se reabre primero. */
+        $cancelada = app(ImplementationCancellationService::class)->rechazo_si_esta_cancelada($implementation);
+        if ($cancelada !== null) {
+            return $cancelada;
+        }
+
         try {
             $resultado = $this->servicio->activar($implementation, $this->booleano_o_null($request, 'activar') === true, $this->es_simulacro($request));
         } catch (SeguimientoException $e) {
@@ -127,6 +134,12 @@ class ClaudeImplementationPlanController extends Controller
         $implementation = Implementation::find((int) $id);
         if ($implementation === null) {
             return $this->error_404('no existe la implementación ' . (int) $id);
+        }
+
+        /* Una cancelada no se opera (409): se reabre primero. */
+        $cancelada = app(ImplementationCancellationService::class)->rechazo_si_esta_cancelada($implementation);
+        if ($cancelada !== null) {
+            return $cancelada;
         }
 
         try {

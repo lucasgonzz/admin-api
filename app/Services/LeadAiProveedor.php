@@ -2,65 +2,64 @@
 
 namespace App\Services;
 
+use App\Exceptions\DeepSeekNoConfigurado;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Log;
 
 /**
- * Proveedor de IA del agente de WhatsApp de los leads (`LeadAiService`): Claude o DeepSeek.
+ * Proveedor de IA del agente de WhatsApp de los leads (`LeadAiService`): DeepSeek, el único.
  *
- * Misión leads-agente-deepseek (16/10/2026, pedido de Lucas). Es el lugar del agente de leads que sabe
- * que hay dos proveedores; `LeadAiService` le pregunta a esta clase la URL, la clave, el modelo y
- * el cuerpo de cada llamada y no se entera de cuál está corriendo.
+ * Misión leads-agente-deepseek (16/10/2026) pasó el agente a DeepSeek con clave propia y dejó a Claude como camino
+ * alternativo. Misión producto-sin-anthropic (8/12/2026, pedido de Lucas): ningún componente de ComercioCity le
+ * habla a Anthropic, así que acá ya NO hay dos proveedores. Esta clase sigue existiendo porque `LeadAiService`,
+ * `LeadCompromisoIaService` y `LeadReminderComposer` le preguntan la URL, la clave, el modelo y el cuerpo de cada
+ * llamada, y no se enteran de más: les alcanza con que la respuesta salga de acá.
  *
- * 🔴 POR QUÉ NO HAY UN TRADUCTOR DE FORMATOS. DeepSeek publica un endpoint COMPATIBLE CON ANTHROPIC
- * (`{base_url}/v1/messages`, header `x-api-key`; api-docs.deepseek.com/guides/anthropic_api) que
- * acepta el mismo payload que se le manda a Anthropic —system en bloques, tools con `input_schema`,
- * bloques `tool_use` / `tool_result`— e ignora `cache_control`, `anthropic-version` y
- * `anthropic-beta` sin romper. Medido contra la API real en `empresa-api` el 22/9/2026. Por eso el
- * loop de tool use de `LeadAiService::run_with_tools()` es UNO solo y lo único que cambia entre los
- * dos proveedores es lo que sale de acá.
+ * 🔴 `LEAD_AI_PROVEEDOR` YA NO ELIGE NADA. Un `.env` viejo con `LEAD_AI_PROVEEDOR=anthropic` se IGNORA: el agente
+ * corre DeepSeek igual y se deja un warning en el log (uno por proceso) para que se vea que ese interruptor quedó
+ * suelto. Tirar abajo el agente de leads por una variable vieja sería peor que ignorarla.
  *
- * 🔴 LA ÚNICA DIFERENCIA DE PAYLOAD ES `thinking`. DeepSeek trae el razonamiento prendido por
- * defecto y hay que decirle explícitamente que no; Anthropic NO recibe ninguna clave `thinking`,
- * exactamente como hasta hoy. Por eso `cuerpo()` suma la clave solo con DeepSeek: con Claude el
- * cuerpo sale idéntico al de antes de esta misión.
+ * 🔴 SIN CLAVE DE DEEPSEEK NO HAY OTRO PROVEEDOR. Antes, sin `DEEPSEEK_API_KEY` el agente se quedaba en Claude. Ahora
+ * `api_key()` devuelve '' y quien manda la llamada (`LeadAiService::generate_suggestion()`, las llamadas directas)
+ * falla claro con `DeepSeekNoConfigurado` —el texto nombra la variable que falta— y no sale ningún pedido.
  *
- * 🔴 SIN CLAVE DE DEEPSEEK, SE QUEDA EN CLAUDE. `es_deepseek()` exige las dos cosas: que el
- * proveedor configurado sea 'deepseek' (el default) Y que `DEEPSEEK_API_KEY` no esté vacía. Mergear
- * esto no cambia lo que contesta ningún lead: lo prende cargar la clave en el `.env` del admin.
- * No es un detalle: es lo que deja desplegar el código y cargar la clave en dos momentos distintos.
+ * 🔴 LA ÚNICA DIFERENCIA DE PAYLOAD ES `thinking`. DeepSeek trae el razonamiento prendido por defecto y hay que decirle
+ * explícitamente que no: `cuerpo()` suma `thinking: disabled` (ver el porqué en ese método).
  */
 class LeadAiProveedor
 {
-    /** Proveedor histórico del agente: Claude. */
-    const ANTHROPIC = 'anthropic';
-
-    /** El pedido de Lucas del 16/10/2026: DeepSeek por su endpoint compatible con Anthropic. */
+    /** Nombre del proveedor del agente de leads (se registra en `ai_token_usages.proveedor`). */
     const DEEPSEEK = 'deepseek';
-
-    /** Endpoint de mensajes de Anthropic, tal como estaba escrito a mano en `LeadAiService`. */
-    const URL_ANTHROPIC = 'https://api.anthropic.com/v1/messages';
-
-    /** Ruta del endpoint de mensajes de DeepSeek, colgada de `services.deepseek.base_url`. */
-    const RUTA_MESSAGES = '/v1/messages';
-
-    /** Modelo de Claude si `ANTHROPIC_MODEL` no está definido (el mismo default de siempre). */
-    const MODELO_ANTHROPIC_POR_DEFECTO = 'claude-sonnet-4-20250514';
 
     /** Modelo de DeepSeek si `DEEPSEEK_MODEL_LEADS` viene vacío. */
     const MODELO_DEEPSEEK_POR_DEFECTO = 'deepseek-flash';
-
-    /** Base del endpoint compatible con Anthropic si `DEEPSEEK_BASE_URL` viene vacía. */
-    const BASE_URL_DEEPSEEK_POR_DEFECTO = 'https://api.deepseek.com/anthropic';
 
     /** Razonamiento de DeepSeek en el agente de leads: apagado (ver cuerpo()). */
     const THINKING = 'disabled';
 
     /**
-     * ¿El agente de leads corre hoy contra DeepSeek?
+     * Se emitió ya el aviso de "LEAD_AI_PROVEEDOR se ignora" en este proceso.
      *
-     * Verdadero solo si el proveedor configurado es 'deepseek' Y hay clave cargada (ver el bloque de
-     * arriba: sin clave se queda en Claude).
+     * @var bool
+     */
+    private static $aviso_emitido = false;
+
+    /**
+     * Vuelve a armar el aviso de "LEAD_AI_PROVEEDOR se ignora" (para los tests: es uno por proceso).
+     *
+     * @return void
+     */
+    public static function reiniciar_avisos(): void
+    {
+        self::$aviso_emitido = false;
+    }
+
+    /**
+     * ¿El agente de leads corre contra DeepSeek? Siempre: no hay otro proveedor.
+     *
+     * Si el `.env` todavía pide otro proveedor (`LEAD_AI_PROVEEDOR=anthropic`), lo ignora y deja UN warning por
+     * proceso. La existencia de la clave no cambia la respuesta: sin clave el agente falla claro (ver `api_key()`).
      *
      * @return bool
      */
@@ -68,21 +67,28 @@ class LeadAiProveedor
     {
         $configurado = strtolower(trim((string) config('services.lead_ai.proveedor', self::DEEPSEEK)));
 
-        if ($configurado !== self::DEEPSEEK) {
-            return false;
+        if ($configurado !== '' && $configurado !== self::DEEPSEEK && ! self::$aviso_emitido) {
+            self::$aviso_emitido = true;
+
+            Log::warning('LeadAiProveedor: LEAD_AI_PROVEEDOR pide otro proveedor y se IGNORA; el agente de leads corre sólo con DeepSeek.', [
+                'configurado' => $configurado,
+                'efectivo'    => self::DEEPSEEK,
+            ]);
         }
 
-        return trim((string) config('services.deepseek.api_key')) !== '';
+        return true;
     }
 
     /**
-     * Nombre del proveedor que está corriendo: 'deepseek' o 'anthropic'.
+     * Nombre del proveedor que corre: 'deepseek'.
      *
      * @return string
      */
     public static function nombre(): string
     {
-        return self::es_deepseek() ? self::DEEPSEEK : self::ANTHROPIC;
+        self::es_deepseek();
+
+        return self::DEEPSEEK;
     }
 
     /**
@@ -92,22 +98,33 @@ class LeadAiProveedor
      */
     public static function etiqueta(): string
     {
-        return self::es_deepseek() ? 'DeepSeek' : 'Anthropic';
+        return 'DeepSeek';
     }
 
     /**
-     * Clave de API del proveedor que corre. Vacía si ese proveedor no la tiene (solo puede pasar con
-     * Claude: con DeepSeek `es_deepseek()` ya exigió que no esté vacía).
+     * Clave de API de DeepSeek. Vacía si no está cargada (no hay otro proveedor al que caer).
      *
      * @return string
      */
     public static function api_key(): string
     {
-        if (self::es_deepseek()) {
-            return trim((string) config('services.deepseek.api_key'));
-        }
+        self::es_deepseek();
 
-        return (string) config('services.anthropic.api_key');
+        return DeepSeekClient::api_key();
+    }
+
+    /**
+     * Devuelve la clave o lanza `DeepSeekNoConfigurado` (con el texto que nombra `DEEPSEEK_API_KEY`) si falta.
+     *
+     * @return string
+     *
+     * @throws DeepSeekNoConfigurado Si falta la clave.
+     */
+    public static function exigir_clave(): string
+    {
+        self::es_deepseek();
+
+        return DeepSeekClient::exigir_clave();
     }
 
     /**
@@ -117,42 +134,39 @@ class LeadAiProveedor
      */
     public static function modelo(): string
     {
-        if (self::es_deepseek()) {
-            $modelo = trim((string) config('services.deepseek.model_leads'));
+        $modelo = trim((string) config('services.deepseek.model_leads'));
 
-            return $modelo !== '' ? $modelo : self::MODELO_DEEPSEEK_POR_DEFECTO;
-        }
-
-        return (string) config('services.anthropic.model', self::MODELO_ANTHROPIC_POR_DEFECTO);
+        return $modelo !== '' ? $modelo : self::MODELO_DEEPSEEK_POR_DEFECTO;
     }
 
     /**
-     * URL completa del endpoint de mensajes del proveedor que corre.
+     * URL completa del endpoint de mensajes de DeepSeek.
      *
      * @return string
      */
     public static function url_messages(): string
     {
-        if (self::es_deepseek()) {
-            /* Una `DEEPSEEK_BASE_URL=` en blanco en el .env llega como '' (env() solo usa el default
-             * cuando la variable no existe) y daría una URL relativa: todas las llamadas fallarían. */
-            $base = rtrim(trim((string) config('services.deepseek.base_url')), '/');
-
-            if ($base === '') {
-                $base = self::BASE_URL_DEEPSEEK_POR_DEFECTO;
-            }
-
-            return $base . self::RUTA_MESSAGES;
-        }
-
-        return self::URL_ANTHROPIC;
+        return DeepSeekClient::url_messages();
     }
 
     /**
-     * Arma el cuerpo de una llamada a partir del que ya armaba `LeadAiService`.
+     * Cabeceras de toda llamada del agente (la clave como Bearer). Lanza si falta la clave.
      *
-     * Con Claude lo devuelve TAL CUAL (ni una clave de más). Con DeepSeek le suma `thinking`, que
-     * ahí viene prendido por defecto: sin esta clave cada respuesta del agente razonaría de más,
+     * @return array<string, string>
+     *
+     * @throws DeepSeekNoConfigurado Si falta la clave.
+     */
+    public static function cabeceras(): array
+    {
+        self::es_deepseek();
+
+        return DeepSeekClient::cabeceras();
+    }
+
+    /**
+     * Arma el cuerpo de una llamada a partir del que ya armaba `LeadAiService`, sumándole `thinking`.
+     *
+     * DeepSeek trae el razonamiento prendido por defecto: sin esta clave cada respuesta del agente razonaría de más,
      * tardaría más contra el timeout de 90 s y gastaría tokens que el guion no necesita.
      *
      * @param  array<string, mixed>  $payload  Cuerpo de la llamada (model, max_tokens, system, messages, tools?).
@@ -161,10 +175,6 @@ class LeadAiProveedor
      */
     public static function cuerpo(array $payload): array
     {
-        if (! self::es_deepseek()) {
-            return $payload;
-        }
-
         /* 🔴 Siempre 'disabled', y NO sale de la config. Un thinking 'enabled' no está soportado en
          * este agente: los tokens de razonamiento cuentan contra `max_tokens` (3000 en las llamadas
          * con tools, 400 en las directas), así que la respuesta se cortaría "sin texto", y empresa lo
@@ -176,37 +186,40 @@ class LeadAiProveedor
         return $payload;
     }
 
+    /**
+     * Manda la llamada a DeepSeek con su respaldo de modelo (Flash↔Pro) del turno.
+     *
+     * @param PendingRequest   $http     Cliente armado con `DeepSeekClient::http()`.
+     * @param array            $payload  Cuerpo de la llamada.
+     * @param int              $timeout  Segundos máximos (incluye el reintento con el otro modelo).
+     * @param RespaldoDeepSeek $respaldo Respaldo compartido por las vueltas del turno.
+     *
+     * @return Response
+     */
     public static function enviar(PendingRequest $http, array $payload, int $timeout, RespaldoDeepSeek $respaldo): Response
     {
-        if (! self::es_deepseek()) {
-            return $http->post(self::url_messages(), $payload);
-        }
+        self::es_deepseek();
 
         return $respaldo->enviar($http, self::url_messages(), self::cuerpo($payload), $timeout);
     }
 
     /**
-     * ¿Se valida el certificado TLS del proveedor que corre? Falso solo en desarrollo.
+     * ¿Se valida el certificado TLS de DeepSeek? Falso sólo en desarrollo.
      *
      * @return bool
      */
     public static function verify_ssl(): bool
     {
-        $clave = self::es_deepseek() ? 'services.deepseek.verify_ssl' : 'services.anthropic.verify_ssl';
-
-        return (bool) config($clave, true);
+        return DeepSeekClient::verify_ssl();
     }
 
     /**
-     * Ruta al cacert.pem del proveedor que corre (WAMP/Windows), o null si no hay.
+     * Ruta al cacert.pem (WAMP/Windows), o null si no hay.
      *
      * @return string|null
      */
     public static function ca_bundle()
     {
-        $clave = self::es_deepseek() ? 'services.deepseek.ca_bundle' : 'services.anthropic.ca_bundle';
-        $ruta  = config($clave);
-
-        return is_string($ruta) && $ruta !== '' ? $ruta : null;
+        return DeepSeekClient::ca_bundle();
     }
 }

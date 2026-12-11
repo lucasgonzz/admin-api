@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Genera sugerencias de respuesta de soporte vía Anthropic (Claude) con tool use.
+ * Genera sugerencias de respuesta de soporte vía DeepSeek (Flash) con tool use.
  *
  * Claude puede consultar el manual de ComercioCity usando la tool `get_manual_file` antes de
  * formular su respuesta. La lista de archivos disponibles se inyecta en el system prompt en
@@ -61,11 +61,11 @@ class SupportAiSuggestionService
         $ticket_needs_title = trim((string) ($ticket->name ?? '')) === '';
 
         try {
-            $api_key = (string) config('services.anthropic.api_key');
-            if ($api_key === '') {
+            /* Sin clave de DeepSeek no hay IA (y no hay otro proveedor): el ticket queda para una persona. */
+            if (! DeepSeekClient::disponible()) {
                 return [
                     'suggested_message' => '',
-                    'reasoning'         => 'ANTHROPIC_API_KEY no está configurada.',
+                    'reasoning'         => 'DEEPSEEK_API_KEY no está configurada.',
                     'should_close'      => false,
                     'should_escalate'   => false,
                     'escalation_reason' => null,
@@ -121,9 +121,10 @@ class SupportAiSuggestionService
                     . 'El sistema agrega la oferta de Robotito. No la escribas en suggested_message ni la marques en saludos, aclaraciones o rechazos.';
             }
 
-            $model   = (string) config('services.anthropic.model', 'claude-sonnet-4-20250514');
             $http    = $this->build_http_client();
             $tools   = $this->build_github_tools();
+            /* Un respaldo por consulta: las vueltas de la herramienta conservan el modelo que respondió (Flash↔Pro). */
+            $respaldo = new RespaldoDeepSeek('sugerencia_de_soporte');
             if ($es_erp) {
                 $tools[] = [
                     'name' => 'buscar_video_de_ayuda',
@@ -155,24 +156,24 @@ class SupportAiSuggestionService
             while ($iterations < self::MAX_TOOL_ITERATIONS) {
                 $iterations++;
 
-                $response = $http->post('https://api.anthropic.com/v1/messages', [
-                    'model'      => $model,
+                /* DeepSeek Flash (ve las imágenes y acepta herramientas de cliente). El respaldo Pro sólo entra si el
+                 * pedido no lleva imágenes (RespaldoDeepSeek lo decide). */
+                $response = $respaldo->enviar($http, DeepSeekClient::url_messages(), DeepSeekClient::cuerpo(DeepSeekClient::FLASH, [
                     'max_tokens' => 2000,
                     'system'     => [
                         [
-                            'type'          => 'text',
-                            'text'          => $system_prompt,
-                            'cache_control' => ['type' => 'ephemeral'],
+                            'type' => 'text',
+                            'text' => $system_prompt,
                         ],
                     ],
                     'tools'      => $tools,
                     'messages'   => $messages,
-                ]);
+                ]), 120);
 
                 if ($response->failed()) {
-                    $error_message = $this->extract_anthropic_error_message($response->json(), $response->status());
+                    $error_message = $this->extract_provider_error_message($response->json(), $response->status());
 
-                    Log::error('SupportAiSuggestionService Anthropic error', [
+                    Log::error('SupportAiSuggestionService DeepSeek error', [
                         'ticket_id'  => $ticket->id,
                         'iteration'  => $iterations,
                         'status'     => $response->status(),
@@ -198,7 +199,7 @@ class SupportAiSuggestionService
                 }
 
                 if ($stop_reason === 'tool_use') {
-                    // Normalizar bloques antes de reenviarlos: PHP decodifica input:{} como [] y Anthropic exige object.
+                    // Normalizar bloques antes de reenviarlos: PHP decodifica input:{} como [] y la API exige object.
                     $normalized_content = $this->normalize_assistant_content_for_api($content_blocks);
 
                     // Agregar el mensaje del asistente (con los bloques tool_use) al historial.
@@ -232,7 +233,7 @@ class SupportAiSuggestionService
 
                 return [
                     'suggested_message' => '',
-                    'reasoning'         => 'Claude no generó respuesta después de '.$iterations.' iteraciones.',
+                    'reasoning'         => 'La IA no generó respuesta después de '.$iterations.' iteraciones.',
                     'should_close'      => false,
                     'should_escalate'   => false,
                     'escalation_reason' => null,
@@ -811,7 +812,7 @@ USER;
     }
 
     /**
-     * Devuelve el array de tools para la API de Anthropic (tool use / function calling).
+     * Devuelve el array de tools para la API de mensajes de DeepSeek (tool use / function calling).
      * Solo expone get_manual_file; la lista de archivos va en el system prompt.
      *
      * @return array<int, array<string, mixed>>
@@ -910,7 +911,7 @@ USER;
     }
 
     /**
-     * Normaliza bloques content del asistente para reenviarlos a Anthropic en el agentic loop.
+     * Normaliza bloques content del asistente para reenviarlos al proveedor en el agentic loop.
      * json_decode convierte input:{} en array vacío []; la API exige object en tool_use.input.
      * También elimina campos de respuesta (p. ej. caller) que no acepta el request.
      *
@@ -930,7 +931,7 @@ USER;
 
             if (($block['type'] ?? '') === 'tool_use') {
                 $input = $block['input'] ?? [];
-                // json_decode convierte {} en array vacío; Anthropic exige object en tool_use.input.
+                // json_decode convierte {} en array vacío; la API exige object en tool_use.input.
                 if (! is_array($input) || $input === []) {
                     $block['input'] = new \stdClass();
                 } else {
@@ -946,23 +947,23 @@ USER;
     }
 
     /**
-     * Extrae mensaje legible del cuerpo de error de Anthropic.
+     * Extrae mensaje legible del cuerpo de error del proveedor (DeepSeek).
      *
      * @param array<string, mixed>|null $body   JSON de error.
      * @param int                       $status Código HTTP.
      *
      * @return string
      */
-    protected function extract_anthropic_error_message($body, int $status): string
+    protected function extract_provider_error_message($body, int $status): string
     {
         if (is_array($body) && isset($body['error']) && is_array($body['error'])) {
             $message = trim((string) ($body['error']['message'] ?? ''));
             if ($message !== '') {
-                return 'Error Anthropic HTTP '.$status.': '.$message;
+                return 'Error DeepSeek HTTP '.$status.': '.$message;
             }
         }
 
-        return 'Error Anthropic HTTP '.$status.'.';
+        return 'Error DeepSeek HTTP '.$status.'.';
     }
 
     /**
@@ -989,37 +990,21 @@ USER;
     }
 
     /**
-     * Cliente HTTP hacia Anthropic con la misma configuración TLS que leads.
+     * Cliente HTTP hacia DeepSeek (clave Bearer y TLS según el entorno, ver `DeepSeekClient::http()`).
      *
      * @return PendingRequest
+     *
+     * @throws \App\Exceptions\DeepSeekNoConfigurado Si falta `DEEPSEEK_API_KEY` (generate() lo chequea antes).
      */
     protected function build_http_client(): PendingRequest
     {
-        $api_key = (string) config('services.anthropic.api_key');
-
-        $http = Http::withHeaders([
-            'x-api-key'         => $api_key,
-            'anthropic-version' => '2023-06-01',
-            'anthropic-beta'    => 'prompt-caching-2024-07-31',
-            'content-type'      => 'application/json',
-        ])->timeout(120);
-
-        $verify_ssl = (bool) config('services.anthropic.verify_ssl', true);
-        $ca_bundle  = config('services.anthropic.ca_bundle');
-
-        if (! $verify_ssl) {
-            $http = $http->withoutVerifying();
-        } elseif (is_string($ca_bundle) && $ca_bundle !== '' && is_file($ca_bundle)) {
-            $http = $http->withOptions(['verify' => $ca_bundle]);
-        }
-
-        return $http;
+        return DeepSeekClient::http(120);
     }
 
     /**
      * Extrae el texto de los bloques text del último mensaje del asistente.
      *
-     * @param array<string, mixed> $body Respuesta JSON de Anthropic.
+     * @param array<string, mixed> $body Respuesta JSON de DeepSeek.
      *
      * @return string
      */
@@ -1039,7 +1024,7 @@ USER;
     }
 
     /**
-     * Decodifica el JSON embebido en la respuesta de Claude.
+     * Decodifica el JSON embebido en la respuesta del modelo.
      *
      * @param string $raw
      *
@@ -1051,7 +1036,7 @@ USER;
         $end   = strrpos($raw, '}');
 
         if ($start === false || $end === false || $end <= $start) {
-            throw new \RuntimeException('Claude no devolvió JSON válido.');
+            throw new \RuntimeException('La IA no devolvió JSON válido.');
         }
 
         $json = substr($raw, $start, $end - $start + 1);

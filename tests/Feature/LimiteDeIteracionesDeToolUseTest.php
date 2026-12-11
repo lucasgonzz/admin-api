@@ -45,7 +45,7 @@ class LimiteDeIteracionesDeToolUseTest extends TestCase
         ];
 
         Http::fake([
-            'api.anthropic.com/*' => Http::sequence()
+            'api.deepseek.com/*' => Http::sequence()
                 ->push($this->respuesta_tool_use('precios'))
                 ->push($this->respuesta_tool_use('reglas'))
                 ->push($this->respuesta_tool_use('demo_agenda'))
@@ -78,7 +78,7 @@ class LimiteDeIteracionesDeToolUseTest extends TestCase
         }
 
         Http::fake([
-            'api.anthropic.com/*' => $secuencia,
+            'api.deepseek.com/*' => $secuencia,
             '*' => Http::response(['ok' => true], 200),
         ]);
 
@@ -105,7 +105,7 @@ class LimiteDeIteracionesDeToolUseTest extends TestCase
         $this->sembrar_recursos(['precios', 'reglas']);
 
         Http::fake([
-            'api.anthropic.com/*' => Http::sequence()
+            'api.deepseek.com/*' => Http::sequence()
                 ->push($this->respuesta_tool_use('precios'))
                 ->push($this->respuesta_tool_use('reglas'))
                 ->push([
@@ -139,7 +139,7 @@ class LimiteDeIteracionesDeToolUseTest extends TestCase
         $this->sembrar_protocolo_de_leads();
 
         Http::fake([
-            'api.anthropic.com/*' => Http::response([
+            'api.deepseek.com/*' => Http::response([
                 'stop_reason' => 'refusal',
                 'content'     => [['type' => 'text', 'text' => '']],
             ], 200),
@@ -175,7 +175,7 @@ class LimiteDeIteracionesDeToolUseTest extends TestCase
         ];
 
         Http::fake([
-            'api.anthropic.com/*' => Http::response($this->respuesta_final($paquete), 200),
+            'api.deepseek.com/*' => Http::response($this->respuesta_final($paquete), 200),
             '*' => Http::response(['ok' => true], 200),
         ]);
 
@@ -183,7 +183,7 @@ class LimiteDeIteracionesDeToolUseTest extends TestCase
 
         Http::assertSent(function ($request) {
             $cuerpo = $request->data();
-            return strpos((string) $request->url(), 'anthropic.com') !== false
+            return strpos((string) $request->url(), 'deepseek.com') !== false
                 && isset($cuerpo['max_tokens'])
                 && (int) $cuerpo['max_tokens'] === 3000;
         });
@@ -234,7 +234,7 @@ class LimiteDeIteracionesDeToolUseTest extends TestCase
      */
     private function sembrar_protocolo_de_leads(): void
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         AiSystemPrompt::create([
             'contenido'   => 'System prompt de prueba.',

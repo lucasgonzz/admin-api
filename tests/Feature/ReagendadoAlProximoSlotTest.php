@@ -82,7 +82,7 @@ class ReagendadoAlProximoSlotTest extends TestCase
          * la correctiva— por el texto del prompt, que es lo único que las separa: las dos pegan al
          * mismo endpoint. */
         Http::fake([
-            'api.anthropic.com/*' => function ($request) {
+            'api.deepseek.com/*' => function ($request) {
                 return $this->responder_como_claude($request);
             },
             '*' => Http::response(['ok' => true], 200),
@@ -827,7 +827,7 @@ class ReagendadoAlProximoSlotTest extends TestCase
 
         $encontrado = false;
         Http::assertSent(function ($request) use (&$encontrado) {
-            if (strpos($request->url(), 'api.anthropic.com') === false) {
+            if (strpos($request->url(), 'api.deepseek.com') === false) {
                 return false;
             }
             $datos = $request->data();
@@ -1112,7 +1112,7 @@ class ReagendadoAlProximoSlotTest extends TestCase
 
         foreach (Http::recorded() as $par) {
             $request = $par[0];
-            if (strpos($request->url(), 'api.anthropic.com') === false) {
+            if (strpos($request->url(), 'api.deepseek.com') === false) {
                 continue;
             }
             $datos = $request->data();

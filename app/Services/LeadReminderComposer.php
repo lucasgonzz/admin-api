@@ -254,30 +254,14 @@ TXT;
     }
 
     /**
-     * Cliente HTTP hacia el proveedor activo. Mismo criterio de cabeceras y TLS que
-     * `LeadAiService::build_http_client()` (que es protegido y vive en un archivo de diez mil
-     * líneas), con un timeout propio mucho más corto: ver self::TIMEOUT_SEGUNDOS.
+     * Cliente HTTP hacia DeepSeek. Mismo criterio de cabeceras y TLS que `LeadAiService::build_http_client()` (que es
+     * protegido y vive en un archivo de diez mil líneas), con un timeout propio mucho más corto: ver self::TIMEOUT_SEGUNDOS.
      *
      * @return \Illuminate\Http\Client\PendingRequest
      */
     private function build_http_client()
     {
-        $http = Http::withHeaders([
-            'x-api-key'         => LeadAiProveedor::api_key(),
-            'anthropic-version' => '2023-06-01',
-            'content-type'      => 'application/json',
-        ])->timeout(self::TIMEOUT_SEGUNDOS)
-            ->withOptions(['connect_timeout' => self::CONNECT_TIMEOUT_SEGUNDOS]);
-
-        /* TLS según entorno (cacert para WAMP en Windows). */
-        $ca_bundle = LeadAiProveedor::ca_bundle();
-        if (! LeadAiProveedor::verify_ssl()) {
-            $http = $http->withoutVerifying();
-        } elseif (is_string($ca_bundle) && $ca_bundle !== '' && is_file($ca_bundle)) {
-            $http = $http->withOptions(['verify' => $ca_bundle]);
-        }
-
-        return $http;
+        return DeepSeekClient::http(self::TIMEOUT_SEGUNDOS, self::CONNECT_TIMEOUT_SEGUNDOS);
     }
 
     /**

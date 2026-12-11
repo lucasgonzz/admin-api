@@ -39,7 +39,7 @@ abstract class TestCase extends BaseTestCase
     }
 
     /**
-     * Si el freno de HTTP detuvo algún pedido durante el test, el test FALLA.
+     * Si el freno de HTTP detuvo algún pedido durante el test, el test FALLA (con un mensaje propio si alguno iba a Anthropic).
      *
      * 🔴 Lanzar `PedidoHttpRealBloqueado` no alcanza: la aplicación atrapa `\Throwable` casi en todas partes, así que un servicio
      * que se traga la excepción deja el test en verde (es lo que pasó el 5/10/2026: el test "pasó" y el pedido salió). Por eso
@@ -121,9 +121,20 @@ abstract class TestCase extends BaseTestCase
             return;
         }
 
+        $anthropic = HttpFactorySinSalida::anthropic_frenados();
+
         $this->anotar_los_pedidos_frenados();
 
         HttpFactorySinSalida::vaciar();
+
+        /* Anthropic tiene su propia alarma: no es "un fake que falta", es un egreso que no puede existir. */
+        if ($anthropic !== []) {
+            throw new AssertionFailedError(
+                'El test intentó llamar a Anthropic (' . count($anthropic) . ' pedido(s)): ' . implode('; ', $anthropic) . '. '
+                . 'ComercioCity no le habla a Anthropic: todo va por DeepSeek. El freno los detuvo (aunque haya un Http::fake() que los atienda), '
+                . 'pero el código bajo prueba todavía tiene un camino hacia ese host.'
+            );
+        }
 
         throw new AssertionFailedError(
             'Este test intentó ' . count($frenados) . ' pedido(s) HTTP que ningún Http::fake() atiende, y el freno los detuvo: '

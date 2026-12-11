@@ -204,6 +204,12 @@ class ImplementationFormController extends Controller
             return response()->json(['message' => 'El formulario ya fue enviado.'], 422);
         }
 
+        // Una implementación cancelada está pausada: el formulario no escribe ni encola nada. Se responde igual
+        // que un token inexistente para no revelar al público el motivo interno.
+        if ($implementation->esta_cancelada()) {
+            return response()->json(['message' => 'Formulario no encontrado.'], 404);
+        }
+
         // Campos finales recibidos en el envío.
         $fields = $this->resolve_request_fields($request);
 

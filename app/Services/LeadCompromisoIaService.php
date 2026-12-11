@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\Log;
  * Lo que la IA hace por el motor de compromisos (misión leads-referidos-compromisos, etapa E2): detectar un compromiso en lo que
  * el lead escribió, re-evaluar uno cuando cambió el contexto y redactar el mensaje que lo retoma.
  *
- * Cada método hace UNA llamada a `messages` con el proveedor del agente de leads ({@see LeadAiProveedor}: Claude o DeepSeek),
+ * Cada método hace UNA llamada a `messages` con el proveedor del agente de leads ({@see LeadAiProveedor}: DeepSeek),
  * SIN `tools`: la IA decide o escribe, pero no puede agendar, cancelar demos ni mandar nada. Es el mismo criterio de
  * {@see LeadReminderComposer}, que es el precedente de esta clase.
  *
@@ -958,14 +958,9 @@ TXT;
                 'messages'   => [['role' => 'user', 'content' => $contenido]],
             ];
 
-            $http = $this->cliente_http($timeout);
-            if (LeadAiProveedor::es_deepseek()) {
-                /* DeepSeek con su respaldo de modelo, como el resto del agente de leads. */
-                $respuesta = LeadAiProveedor::enviar($http, $payload, $timeout, new RespaldoDeepSeek('compromisos_de_leads'));
-            } else {
-                /* Con Claude el cuerpo viaja con UTF-8 y barras literales (sin \uXXXX ni \/): pesa menos y el pedido se puede leer en un log. */
-                $respuesta = $http->withBody(json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'application/json')->post(LeadAiProveedor::url_messages());
-            }
+            /* DeepSeek con su respaldo de modelo (Flash↔Pro), como el resto del agente de leads. */
+            $http      = $this->cliente_http($timeout);
+            $respuesta = LeadAiProveedor::enviar($http, $payload, $timeout, new RespaldoDeepSeek('compromisos_de_leads'));
 
             if (! $respuesta->successful()) {
                 return ['ok' => false, 'texto' => '', 'motivo' => 'http_' . $respuesta->status()];
@@ -992,7 +987,7 @@ TXT;
     }
 
     /**
-     * Cliente HTTP hacia el proveedor activo (mismas cabeceras y TLS que el agente de leads).
+     * Cliente HTTP hacia DeepSeek (mismas cabeceras y TLS que el agente de leads).
      *
      * @param int $timeout Segundos máximos de la llamada.
      *
@@ -1000,20 +995,7 @@ TXT;
      */
     private function cliente_http(int $timeout = self::TIMEOUT_SEGUNDOS)
     {
-        $http = Http::withHeaders([
-            'x-api-key'         => LeadAiProveedor::api_key(),
-            'anthropic-version' => '2023-06-01',
-            'content-type'      => 'application/json',
-        ])->timeout($timeout)->withOptions(['connect_timeout' => self::CONNECT_TIMEOUT_SEGUNDOS]);
-
-        $ca_bundle = LeadAiProveedor::ca_bundle();
-        if (! LeadAiProveedor::verify_ssl()) {
-            $http = $http->withoutVerifying();
-        } elseif (is_string($ca_bundle) && $ca_bundle !== '' && is_file($ca_bundle)) {
-            $http = $http->withOptions(['verify' => $ca_bundle]);
-        }
-
-        return $http;
+        return DeepSeekClient::http($timeout, self::CONNECT_TIMEOUT_SEGUNDOS);
     }
 
     // ------------------------------------------------------------------------------------------

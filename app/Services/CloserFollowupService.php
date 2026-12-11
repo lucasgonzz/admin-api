@@ -17,15 +17,6 @@ use Illuminate\Support\Facades\Log;
 class CloserFollowupService
 {
     /**
-     * Modelo Claude usado para la generación del mensaje de seguimiento.
-     * Haiku es suficiente para este tipo de texto corto y es el más económico.
-     */
-    private const MODEL = 'claude-haiku-4-5-20251001';
-
-    /** Endpoint de la API de Anthropic para mensajes. */
-    private const ANTHROPIC_API_URL = 'https://api.anthropic.com/v1/messages';
-
-    /**
      * Genera un mensaje de seguimiento sugerido para el closer basado en call_summary.
      *
      * Crea un LeadMessage con sender=sistema, status=sugerido, is_followup=true y
@@ -54,12 +45,12 @@ class CloserFollowupService
             return;
         }
 
-        /* Construir el prompt y llamar a Claude. */
+        /* Construir el prompt y llamar a DeepSeek (Flash). */
         $prompt  = $this->build_prompt($nombre, $escenario, $proximo_paso, $resumen);
         $mensaje = $this->call_claude($prompt);
 
         if (!$mensaje) {
-            Log::channel('daily')->warning('[CLOSER_FOLLOWUP] Claude no devolvió mensaje de seguimiento.', [
+            Log::channel('daily')->warning('[CLOSER_FOLLOWUP] DeepSeek no devolvió mensaje de seguimiento.', [
                 'lead_id' => $lead->id,
             ]);
             return;
@@ -145,71 +136,45 @@ PROMPT;
     }
 
     /**
-     * Llama a la API de Anthropic con el prompt dado y devuelve el texto generado.
+     * Llama a DeepSeek Flash con el prompt dado y devuelve el texto generado.
      *
-     * Aplica la misma configuración TLS que el resto del proyecto (sin verificación en WAMP/Windows
-     * si la variable ANTHROPIC_VERIFY_SSL está en false).
+     * El cliente (`DeepSeekClient`) aplica la misma configuración TLS que el resto del proyecto (sin verificación
+     * en WAMP/Windows si la variable de TLS está en false) y manda la clave como Bearer.
      *
-     * @param string $prompt Prompt a enviar a Claude.
+     * @param string $prompt Prompt a enviar al modelo.
      *
      * @return string|null Texto generado o null si la llamada falla.
      */
     private function call_claude(string $prompt): ?string
     {
-        /* Validar que la API key esté configurada. */
-        $api_key = (string) config('services.anthropic.api_key');
-        if ($api_key === '') {
-            Log::channel('daily')->error('[CLOSER_FOLLOWUP] ANTHROPIC_API_KEY no está configurada.');
+        /* Validar que la clave de DeepSeek esté configurada (no hay otro proveedor al que caer). */
+        if (! DeepSeekClient::disponible()) {
+            Log::channel('daily')->error('[CLOSER_FOLLOWUP] DEEPSEEK_API_KEY no está configurada.');
             return null;
         }
 
-        /* Construir cliente HTTP con los mismos headers que el resto del proyecto. */
-        $http = Http::withHeaders([
-            'x-api-key'         => $api_key,
-            'anthropic-version' => '2023-06-01',
-            'content-type'      => 'application/json',
-        ])->timeout(30);
-
-        /* Configuración TLS según entorno (WAMP en Windows puede requerir cacert explícito). */
-        $verify_ssl = (bool) config('services.anthropic.verify_ssl', true);
-        $ca_bundle  = config('services.anthropic.ca_bundle');
-        if (!$verify_ssl) {
-            $http = $http->withoutVerifying();
-        } elseif (is_string($ca_bundle) && $ca_bundle !== '' && is_file($ca_bundle)) {
-            $http = $http->withOptions(['verify' => $ca_bundle]);
-        }
-
         try {
-            $response = $http->post(self::ANTHROPIC_API_URL, [
-                'model'      => self::MODEL,
+            $response = DeepSeekClient::enviar(DeepSeekClient::FLASH, [
                 'max_tokens' => 300,
                 'messages'   => [
                     ['role' => 'user', 'content' => $prompt],
                 ],
-            ]);
+            ], 30, 'seguimiento_del_closer');
 
             if ($response->failed()) {
-                Log::channel('daily')->warning('[CLOSER_FOLLOWUP] Error en la API de Claude.', [
+                Log::channel('daily')->warning('[CLOSER_FOLLOWUP] Error en la API de DeepSeek.', [
                     'status' => $response->status(),
                     'body'   => substr($response->body(), 0, 500),
                 ]);
                 return null;
             }
 
-            /* Concatenar todos los bloques de texto de la respuesta (misma lógica que otros servicios). */
-            $body = $response->json();
-            $text = '';
-            if (isset($body['content']) && is_array($body['content'])) {
-                foreach ($body['content'] as $block) {
-                    if (is_array($block) && isset($block['text'])) {
-                        $text .= (string) $block['text'];
-                    }
-                }
-            }
+            /* Concatenar los bloques de texto de la respuesta (sin el razonamiento). */
+            $text = DeepSeekClient::texto_de($response->json());
 
             return trim($text) ?: null;
         } catch (\Throwable $e) {
-            Log::channel('daily')->error('[CLOSER_FOLLOWUP] Excepción al llamar a Claude.', [
+            Log::channel('daily')->error('[CLOSER_FOLLOWUP] Excepción al llamar a DeepSeek.', [
                 'error' => $e->getMessage(),
             ]);
             return null;

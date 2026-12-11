@@ -38,7 +38,7 @@ use Illuminate\Support\Facades\Http;
  * rechaza con 400 por traer dos mecanismos de autenticación. Hay un test que fija ese comportamiento.
  *
  * Copia el patrón del cliente HTTP de `ManualRepositoryService` (mismo token, mismo `User-Agent`
- * —GitHub rechaza sin él—, misma configuración TLS que Anthropic para WAMP/Windows).
+ * —GitHub rechaza sin él—, misma configuración TLS que DeepSeek para WAMP/Windows).
  */
 class ReleaseArtifactService
 {
@@ -527,8 +527,8 @@ class ReleaseArtifactService
 
         $http = Http::withHeaders($headers)->timeout($timeout);
 
-        $verify_ssl = (bool) config('services.anthropic.verify_ssl', true);
-        $ca_bundle  = config('services.anthropic.ca_bundle');
+        $verify_ssl = (bool) config('services.deepseek.verify_ssl', true);
+        $ca_bundle  = config('services.deepseek.ca_bundle');
 
         if (! $verify_ssl) {
             $http = $http->withoutVerifying();

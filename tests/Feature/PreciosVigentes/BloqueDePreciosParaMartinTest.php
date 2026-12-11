@@ -31,7 +31,7 @@ use Tests\TestCase;
  *    y el segundo intento sirve el bloque cuando el agente lo cita.
  *  - CA6: el «desde» de la oferta de la prueba sale de la fuente y no de `ContractPreciosService`.
  *
- * La IA va siempre simulada con `Http::fake` sobre api.anthropic.com, igual que
+ * La IA va siempre simulada con `Http::fake` sobre api.deepseek.com, igual que
  * `SegundoIntentoConRespaldoServidoTest`: no se llama al modelo real.
  */
 class BloqueDePreciosParaMartinTest extends TestCase
@@ -362,7 +362,7 @@ class BloqueDePreciosParaMartinTest extends TestCase
      */
     private function fakear_secuencia(array $respuestas): void
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         $secuencia = Http::sequence();
 
@@ -371,7 +371,7 @@ class BloqueDePreciosParaMartinTest extends TestCase
         }
 
         Http::fake([
-            'api.anthropic.com/*' => $secuencia,
+            'api.deepseek.com/*' => $secuencia,
             '*'                   => Http::response(['ok' => true], 200),
         ]);
     }
@@ -397,7 +397,7 @@ class BloqueDePreciosParaMartinTest extends TestCase
         $cuerpos = [];
 
         Http::recorded(function ($request) use (&$cuerpos) {
-            if (strpos($request->url(), 'api.anthropic.com') !== false) {
+            if (strpos($request->url(), 'api.deepseek.com') !== false) {
                 $decodificado = json_decode((string) $request->body(), true);
 
                 $cuerpos[] = json_last_error() === JSON_ERROR_NONE

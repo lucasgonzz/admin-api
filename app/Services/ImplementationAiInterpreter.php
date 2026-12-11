@@ -2,14 +2,13 @@
 
 namespace App\Services;
 
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 /**
  * Servicio de interpretación semántica de respuestas del cliente.
  *
  * Reemplaza la lógica de palabras clave hardcodeadas del flujo de implementación
- * por una interpretación en lenguaje natural usando Claude (Anthropic).
+ * por una interpretación en lenguaje natural usando DeepSeek Flash.
  *
  * Expone un único método público `interpret()` que recibe el identificador de
  * la pregunta, el texto enviado al cliente y su respuesta, y devuelve un array
@@ -165,17 +164,13 @@ class ImplementationAiInterpreter
             return $fallback;
         }
 
-        // Leer configuración de Anthropic desde config/services.php.
-        $api_key = (string) config('services.anthropic.api_key');
-        if ($api_key === '') {
-            Log::channel('daily')->warning('ImplementationAiInterpreter: api_key de Anthropic no configurada.', [
+        // Sin clave de DeepSeek no hay IA (y no hay otro proveedor): el flujo sigue sin interpretación.
+        if (! DeepSeekClient::disponible()) {
+            Log::channel('daily')->warning('ImplementationAiInterpreter: DEEPSEEK_API_KEY no configurada.', [
                 'question_key' => $question_key,
             ]);
             return $fallback;
         }
-
-        // Modelo a usar: configurable, con fallback al modelo por defecto.
-        $model = (string) config('services.anthropic.model', 'claude-sonnet-4-20250514');
 
         // Contexto específico para esta pregunta.
         $question_context = self::QUESTION_CONTEXTS[$question_key] ?? 'Interpretá la respuesta del cliente.';
@@ -190,26 +185,8 @@ class ImplementationAiInterpreter
             . "Respuesta del cliente: {$client_response}";
 
         try {
-            // Configurar cliente HTTP con las cabeceras requeridas por la API de Anthropic.
-            $http = Http::withHeaders([
-                'x-api-key'         => $api_key,
-                'anthropic-version' => '2023-06-01',
-                'content-type'      => 'application/json',
-            ])->timeout(10);
-
-            // Manejo de SSL: configurable para entornos sin CA bundle válido.
-            $verify_ssl = (bool) config('services.anthropic.verify_ssl', true);
-            $ca_bundle  = config('services.anthropic.ca_bundle');
-
-            if (! $verify_ssl) {
-                $http = $http->withoutVerifying();
-            } elseif (is_string($ca_bundle) && $ca_bundle !== '' && is_file($ca_bundle)) {
-                $http = $http->withOptions(['verify' => $ca_bundle]);
-            }
-
-            // Realizar la llamada a la API de Claude.
-            $response = $http->post('https://api.anthropic.com/v1/messages', [
-                'model'      => $model,
+            // Llamada a DeepSeek Flash (clave Bearer y TLS los resuelve DeepSeekClient).
+            $response = DeepSeekClient::enviar(DeepSeekClient::FLASH, [
                 'max_tokens' => 256,
                 'system'     => self::SYSTEM_PROMPT_BASE,
                 'messages'   => [
@@ -218,33 +195,22 @@ class ImplementationAiInterpreter
                         'content' => $user_prompt,
                     ],
                 ],
-            ]);
+            ], 10, 'interprete_de_implementacion');
 
             // Verificar que la respuesta HTTP sea exitosa.
             if (! $response->successful()) {
-                Log::channel('daily')->warning('ImplementationAiInterpreter: error HTTP de Anthropic.', [
+                Log::channel('daily')->warning('ImplementationAiInterpreter: error HTTP de DeepSeek.', [
                     'question_key' => $question_key,
                     'status'       => $response->status(),
                 ]);
                 return $fallback;
             }
 
-            // Extraer el texto generado por Claude de los bloques de contenido.
-            $raw_text       = '';
-            $content_blocks = $response->json('content', []);
-
-            if (is_array($content_blocks)) {
-                foreach ($content_blocks as $block) {
-                    if (is_array($block) && isset($block['text'])) {
-                        $raw_text .= (string) $block['text'];
-                    }
-                }
-            }
-
-            $raw_text = trim($raw_text);
+            // Extraer el texto generado (sin el razonamiento) de los bloques de contenido.
+            $raw_text = trim(DeepSeekClient::texto_de($response->json()));
 
             if ($raw_text === '') {
-                Log::channel('daily')->warning('ImplementationAiInterpreter: respuesta vacía de Anthropic.', [
+                Log::channel('daily')->warning('ImplementationAiInterpreter: respuesta vacía de DeepSeek.', [
                     'question_key' => $question_key,
                 ]);
                 return $fallback;
@@ -272,7 +238,7 @@ class ImplementationAiInterpreter
             return ['value' => $decoded['value']];
 
         } catch (\Throwable $exception) {
-            Log::channel('daily')->warning('ImplementationAiInterpreter: excepción al llamar a Anthropic.', [
+            Log::channel('daily')->warning('ImplementationAiInterpreter: excepción al llamar a DeepSeek.', [
                 'question_key' => $question_key,
                 'message'      => $exception->getMessage(),
             ]);

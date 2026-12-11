@@ -2989,7 +2989,7 @@ class ImplementationConversationService
     /**
      * Parsea el texto libre de empleados acumulado en la Etapa 1 usando Claude.
      *
-     * Envía el texto completo a la API de Anthropic con un system prompt especializado
+     * Envía el texto completo a DeepSeek Flash con un system prompt especializado
      * para extraer empleados estructurados. Claude devuelve un JSON con un array de
      * objetos, cada uno con name, document, role y phone.
      *
@@ -3002,16 +3002,11 @@ class ImplementationConversationService
      */
     private function parse_employees_text_with_claude(string $employees_text): array
     {
-        /* Clave de API de Anthropic configurada en services.anthropic.api_key. */
-        $api_key = (string) config('services.anthropic.api_key');
-
-        if ($api_key === '') {
-            Log::channel('daily')->warning('parse_employees_text_with_claude: api_key de Anthropic no configurada.');
+        /* Sin clave de DeepSeek no hay IA (y no hay otro proveedor): el flujo sigue sin lista de empleados. */
+        if (! DeepSeekClient::disponible()) {
+            Log::channel('daily')->warning('parse_employees_text_with_claude: DEEPSEEK_API_KEY no configurada.');
             return [];
         }
-
-        /* Modelo a usar, configurable por entorno. */
-        $model = (string) config('services.anthropic.model', 'claude-sonnet-4-20250514');
 
         /* System prompt: instruye a Claude como parser de empleados argentinos. */
         $system_prompt = 'Sos un parser de datos de empleados para un sistema de gestión argentino. '
@@ -3029,26 +3024,8 @@ class ImplementationConversationService
             . 'name, document, role y phone son los únicos campos permitidos en cada objeto.';
 
         try {
-            /* Configurar cliente HTTP con headers de Anthropic. */
-            $http = Http::withHeaders([
-                'x-api-key'         => $api_key,
-                'anthropic-version' => '2023-06-01',
-                'content-type'      => 'application/json',
-            ])->timeout(30);
-
-            /* Verificación SSL: configurable por entorno (dev puede deshabilitar). */
-            $verify_ssl = (bool) config('services.anthropic.verify_ssl', true);
-            $ca_bundle  = config('services.anthropic.ca_bundle');
-
-            if (! $verify_ssl) {
-                $http = $http->withoutVerifying();
-            } elseif (is_string($ca_bundle) && $ca_bundle !== '' && is_file($ca_bundle)) {
-                $http = $http->withOptions(['verify' => $ca_bundle]);
-            }
-
-            /* Llamada a la API de Anthropic con el lote de empleados. */
-            $response = $http->post('https://api.anthropic.com/v1/messages', [
-                'model'      => $model,
+            /* Llamada a DeepSeek Flash con el lote de empleados. */
+            $response = DeepSeekClient::enviar(DeepSeekClient::FLASH, [
                 'max_tokens' => 1024,
                 'system'     => $system_prompt,
                 'messages'   => [
@@ -3057,28 +3034,17 @@ class ImplementationConversationService
                         'content' => $user_prompt,
                     ],
                 ],
-            ]);
+            ], 30, 'empleados_de_implementacion');
 
             if (! $response->successful()) {
-                Log::channel('daily')->warning('parse_employees_text_with_claude: error Anthropic.', [
+                Log::channel('daily')->warning('parse_employees_text_with_claude: error DeepSeek.', [
                     'status' => $response->status(),
                 ]);
                 return [];
             }
 
-            /* Extraer el texto de la respuesta de Claude desde los content blocks. */
-            $raw_text       = '';
-            $content_blocks = $response->json('content', []);
-
-            if (is_array($content_blocks)) {
-                foreach ($content_blocks as $block) {
-                    if (is_array($block) && isset($block['text'])) {
-                        $raw_text .= (string) $block['text'];
-                    }
-                }
-            }
-
-            $raw_text = trim($raw_text);
+            /* Extraer el texto de la respuesta (sin el razonamiento) desde los content blocks. */
+            $raw_text = trim(DeepSeekClient::texto_de($response->json()));
 
             if ($raw_text === '') {
                 return [];
@@ -3102,7 +3068,7 @@ class ImplementationConversationService
             return $parsed;
 
         } catch (\Throwable $exception) {
-            Log::channel('daily')->warning('parse_employees_text_with_claude: excepción al llamar Anthropic.', [
+            Log::channel('daily')->warning('parse_employees_text_with_claude: excepción al llamar DeepSeek.', [
                 'message' => $exception->getMessage(),
             ]);
             return [];
@@ -3154,13 +3120,10 @@ class ImplementationConversationService
             'all_resolved'      => false,
         ];
 
-        $api_key = (string) config('services.anthropic.api_key');
-
-        if ($api_key === '') {
+        // Sin clave de DeepSeek no hay IA (y no hay otro proveedor): se usa el fallback seguro.
+        if (! DeepSeekClient::disponible()) {
             return $fallback;
         }
-
-        $model = (string) config('services.anthropic.model', 'claude-sonnet-4-20250514');
 
         // System prompt: instruye a Claude sobre su rol y el formato de respuesta esperado.
         $system_prompt = 'Sos un asistente de implementación de software para PyMEs argentinas. '
@@ -3232,25 +3195,8 @@ class ImplementationConversationService
             . '"skipped":["suppliers"],"message_to_client":"...","all_resolved":false}';
 
         try {
-            // Configurar cliente HTTP con la API key de Anthropic.
-            $http = Http::withHeaders([
-                'x-api-key'         => $api_key,
-                'anthropic-version' => '2023-06-01',
-                'content-type'      => 'application/json',
-            ])->timeout(30);
-
-            // Verificación SSL: configurable por entorno (dev puede deshabilitar).
-            $verify_ssl = (bool) config('services.anthropic.verify_ssl', true);
-            $ca_bundle  = config('services.anthropic.ca_bundle');
-
-            if (! $verify_ssl) {
-                $http = $http->withoutVerifying();
-            } elseif (is_string($ca_bundle) && $ca_bundle !== '' && is_file($ca_bundle)) {
-                $http = $http->withOptions(['verify' => $ca_bundle]);
-            }
-
-            $response = $http->post('https://api.anthropic.com/v1/messages', [
-                'model'      => $model,
+            // Llamada a DeepSeek Flash con el lote de archivos y textos.
+            $response = DeepSeekClient::enviar(DeepSeekClient::FLASH, [
                 'max_tokens' => 512,
                 'system'     => $system_prompt,
                 'messages'   => [
@@ -3259,29 +3205,18 @@ class ImplementationConversationService
                         'content' => $user_prompt,
                     ],
                 ],
-            ]);
+            ], 30, 'clasificacion_de_archivos');
 
             if (! $response->successful()) {
-                Log::channel('daily')->warning('classify_stage4_batch_with_claude: error Anthropic.', [
+                Log::channel('daily')->warning('classify_stage4_batch_with_claude: error DeepSeek.', [
                     'status'            => $response->status(),
                     'implementation_id' => $current_data['implementation_id'] ?? null,
                 ]);
                 return $fallback;
             }
 
-            // Extraer el texto de la respuesta de Claude desde los content blocks.
-            $raw_text       = '';
-            $content_blocks = $response->json('content', []);
-
-            if (is_array($content_blocks)) {
-                foreach ($content_blocks as $block) {
-                    if (is_array($block) && isset($block['text'])) {
-                        $raw_text .= (string) $block['text'];
-                    }
-                }
-            }
-
-            $raw_text = trim($raw_text);
+            // Extraer el texto de la respuesta (sin el razonamiento) desde los content blocks.
+            $raw_text = trim(DeepSeekClient::texto_de($response->json()));
 
             if ($raw_text === '') {
                 return $fallback;
@@ -3326,7 +3261,7 @@ class ImplementationConversationService
                 'all_resolved'      => $all_resolved,
             ];
         } catch (\Throwable $exception) {
-            Log::channel('daily')->warning('classify_stage4_batch_with_claude: excepción al llamar Anthropic.', [
+            Log::channel('daily')->warning('classify_stage4_batch_with_claude: excepción al llamar DeepSeek.', [
                 'message' => $exception->getMessage(),
             ]);
             return $fallback;
@@ -4299,6 +4234,16 @@ class ImplementationConversationService
      */
     public function handle_form_submitted(Implementation $implementation): void
     {
+        // Defensa en profundidad: el job pudo encolarse antes de cancelar. Una cancelada está pausada:
+        // no completa etapas, no manda WhatsApp ni avanza.
+        if ($implementation->esta_cancelada()) {
+            Log::channel('daily')->info('ImplementationConversationService: handle_form_submitted sobre una implementación cancelada — sin efectos.', [
+                'implementation_id' => $implementation->id,
+            ]);
+
+            return;
+        }
+
         // Cargar el cliente y las etapas si no están cargadas.
         $implementation->loadMissing(['client', 'stages']);
 

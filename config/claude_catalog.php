@@ -2755,7 +2755,7 @@ return [
         /* ---------------------------------------------------------- Implementaciones de clientes nuevos (misión implementar-cliente, 5/10/2026) */
 
         'GET api/claude/implementations/{id}' => [
-            'para_que'     => 'El estado completo de UNA implementación de cliente nuevo, en una sola llamada: la etapa en la que está y cómo va cada una de las siete (con las acciones que se registraron; solo una implementación anterior al 15/10/2026 que ya llegó a la etapa 8 la trae como octava), dónde vive el sistema del cliente, las instalaciones y su estado, si el user setup corrió (sin_correr | en_curso | ok | error), los mails de hito que ya salieron y si el cliente escribió algo que nadie contestó (`entrantes`: mientras la implementación está abierta, lo que el cliente le escribe al número del sistema cae al hilo de la implementación y nadie lo mira). Trae el form_link (el link del formulario que se le manda al cliente). El bloque `cliente` trae `contract_sistemas` (los sistemas del contrato: gestion, ecommerce, agentes; null si el contrato no lo dice) y `tienda_contratada` (true si incluye ecommerce, false si la lista está cargada y no lo incluye, null si no se sabe: preguntale a Lucas). Cada instalación trae `colgada` (una instalando sin actividad hace más de 60 minutos: ni logs ni escrituras de la fila) y `ultima_actividad_at`. El contacto y el resumen del formulario NO vienen por defecto: se piden con include.',
+            'para_que'     => 'El estado completo de UNA implementación de cliente nuevo, en una sola llamada: la etapa en la que está y cómo va cada una de las siete (con las acciones que se registraron; solo una implementación anterior al 15/10/2026 que ya llegó a la etapa 8 la trae como octava), dónde vive el sistema del cliente, las instalaciones y su estado, si el user setup corrió (sin_correr | en_curso | ok | error), los mails de hito que ya salieron y si el cliente escribió algo que nadie contestó (`entrantes`: mientras la implementación está abierta, lo que el cliente le escribe al número del sistema cae al hilo de la implementación y nadie lo mira). Trae el form_link (el link del formulario que se le manda al cliente). El bloque `cliente` trae `contract_sistemas` (los sistemas del contrato: gestion, ecommerce, agentes; null si el contrato no lo dice) y `tienda_contratada` (true si incluye ecommerce, false si la lista está cargada y no lo incluye, null si no se sabe: preguntale a Lucas). Cada instalación trae `colgada` (una instalando sin actividad hace más de 60 minutos: ni logs ni escrituras de la fila) y `ultima_actividad_at`. El contacto y el resumen del formulario NO vienen por defecto: se piden con include. Trae también `eventos` (la bitácora auditable: cancelaciones y reaperturas, la más nueva primero) y, en `implementation`, los campos de la cancelación (status=cancelled, cancelled_at, cancelled_by, cancel_origin, cancel_reason, status_before_cancel; null si no está cancelada).',
             'escribe'      => false,
             'peligrosidad' => 'lectura',
             'frenos'       => [],
@@ -2804,6 +2804,7 @@ return [
             'escribe'      => true,
             'peligrosidad' => 'baja',
             'frenos'       => [
+                '🔴 Sobre una implementación CANCELADA (status=cancelled) es 409 motivo implementacion_cancelada, aun en simulacro, y no se hace nada: se reabre primero con POST claude/implementations/{id}/reopen.',
                 'dry_run por defecto true: sin dry_run=false explícito no avanza nada y devuelve de qué etapa a cuál pasaría, cómo la marcaría y si cerraría la implementación.',
                 'Lista blanca de parámetros: cualquier otra clave es 422 y no se avanza nada.',
                 '🔴 etapa_actual (obligatoria) tiene que ser la etapa real: si no, 409 con la verdadera y no se hace nada. Es lo que evita avanzar dos veces por un reintento o por dos sesiones que miraron el mismo estado.',
@@ -2871,6 +2872,7 @@ return [
             'escribe'      => true,
             'peligrosidad' => 'baja',
             'frenos'       => [
+                '🔴 Sobre una implementación CANCELADA (status=cancelled) es 409 motivo implementacion_cancelada, aun en simulacro, y no se hace nada: se reabre primero con POST claude/implementations/{id}/reopen.',
                 'No tiene dry_run: solo escribe la huella de algo que ya pasó, y no manda ningún mensaje ni toca ningún servidor.',
                 'Lista blanca de parámetros: cualquier otra clave es 422 (un `content` o un `enviar` suelen ser alguien esperando que acá se mande el mensaje).',
                 '🔴 El saliente del hilo lleva SIEMPRE whatsapp_message_id = "waweb-<uuid>", nunca null: un saliente con id nulo se lee como envío fallido (la tabla no tiene columna de estado) y no contaría como respuesta en `entrantes`.',
@@ -2893,6 +2895,7 @@ return [
             'escribe'      => true,
             'peligrosidad' => 'alta',
             'frenos'       => [
+                '🔴 Sobre una implementación CANCELADA (status=cancelled) es 409 motivo implementacion_cancelada, aun en simulacro, y no se hace nada: se reabre primero con POST claude/implementations/{id}/reopen.',
                 'dry_run por defecto true: sin dry_run=false explícito no crea ni encola nada y devuelve los NUEVE chequeos con su detalle, lo que crearía y con qué valores completaría las variables del .env.',
                 'Lista blanca de parámetros: cualquier otra clave es 422 y no se instala nada. No se acepta version, provision_hosting_type, kind ni nada que elija lo que está fijado a propósito.',
                 'confirm_client_name exacto (clients.name, trim + minúsculas), obligatorio con dry_run=false. No revela el correcto cuando falla.',
@@ -2914,6 +2917,7 @@ return [
             'escribe'      => true,
             'peligrosidad' => 'alta',
             'frenos'       => [
+                '🔴 Sobre una implementación CANCELADA (status=cancelled) es 409 motivo implementacion_cancelada, aun en simulacro, y no se hace nada: se reabre primero con POST claude/implementations/{id}/reopen.',
                 'dry_run por defecto true: sin dry_run=false explícito no encola nada y devuelve los chequeos y el payload que viajaría (con las claves de Serper/Google tapadas). 🔴 El mail, el documento y el teléfono del dueño salen ENMASCARADOS (p***@dominio, ***4567), y la dirección y las redes del negocio tapadas (***), salvo con include=contacto: quien lee la respuesta es una sesión que la pega en una conversación, y para decidir si se aplica no hacen falta enteros.',
                 'Lista blanca de parámetros: cualquier otra clave es 422 y no se aplica nada. 🔴 No existe ni se acepta force/forzar (reintentar y conciliar NO son un forzar: solo valen tras un error, nunca con el candado lleno).',
                 'confirm_client_name exacto (clients.name), obligatorio con dry_run=false. No revela el correcto cuando falla.',
@@ -2939,6 +2943,7 @@ return [
             'escribe'      => true,
             'peligrosidad' => 'baja',
             'frenos'       => [
+                '🔴 Sobre una implementación CANCELADA (status=cancelled) es 409 motivo implementacion_cancelada, aun en simulacro, y no se hace nada: se reabre primero con POST claude/implementations/{id}/reopen.',
                 'dry_run por defecto true: sin dry_run=false explícito no manda ni escribe nada (ni en implementation_mails ni en la ficha del cliente) y devuelve el mail para que Lucas lo vea.',
                 'Lista blanca de parámetros: cualquier otra clave es 422. No hay `para`, `asunto` ni `html`: el texto, la casilla y el remitente no se eligen desde afuera.',
                 'Los datos del hito se validan POR HITO antes de armar nada (422 con `errores` por campo y motivo faltan_datos): una clave que el hito no conoce también es error. bienvenida, instalando e instalado no llevan datos; acceso: articulos (int ≥ 0, obligatorio); imagenes: con_foto y total (ints, obligatorios; el total tiene que ser mayor que cero y con_foto no puede superarlo), a_revisar (int, opcional; no puede superar el total) y fuentes (texto ≤ 160, opcional); categorias: opciones (obligatorio: una opción —la lista de categorías que trajo el dueño, que el mail le pide revisar y confirmar— o 2 o 3 —dos o tres sistemas para elegir; desde el 6/10/2026 /categorizar arma DOS por defecto y tres solo si se pide—; cero o cuatro es 422 con "Tienen que ser una, dos o tres opciones (llegaron N)"; con nombres distintos entre sí, cada una con nombre ≤ 60, base ≤ 280, categorias int ≥ 1 y hasta 4 ejemplos ≤ 40; con 2 o 3 el asunto, el preheader y la introducción del mail dicen "dos" o "tres" según cuántas lleguen, y con una sola opción son otros textos genéricos —"Tu catálogo, ordenado en categorías"—, la tarjeta sale sin "Opción 1" y el cierre va en singular; el admin anterior al 7/10/2026 rechaza una sola opción con 422 "Tienen que ser dos o tres opciones") y como_elegir (≤ 220, opcional); listo: resumen ({articulos, con_foto, categorias, marcas, clientes, proveedores}, ints opcionales; con_foto no puede superar a articulos), recursos_url (url http/https sin usuario ni comillas, opcional) y arca (booleano, opcional: false saca del mail la línea de la facturación electrónica, para un cliente que no factura así). `nota` (un párrafo personal de hasta 600 caracteres; se le quitan los caracteres de control y de dirección del texto) lo acepta todo hito.',
@@ -2966,6 +2971,7 @@ return [
             'escribe'      => true,
             'peligrosidad' => 'media',
             'frenos'       => [
+                '🔴 Sobre una implementación CANCELADA (status=cancelled) es 409 motivo implementacion_cancelada, aun en simulacro, y no se hace nada: se reabre primero con POST claude/implementations/{id}/reopen.',
                 'dry_run por defecto true: sin dry_run=false explícito no manda ni escribe nada y devuelve lo que recibiría el cliente para que Lucas lo apruebe.',
                 'Lista blanca de parámetros: cualquier otra clave es 422 (no hay plantilla, ticket_id ni forzar: el ticket y texto-o-plantilla los decide el opener de soporte).',
                 'confirm_client_name exacto (clients.name) y operation_id, obligatorios con dry_run=false. No revela el nombre correcto cuando falla.',
@@ -2988,6 +2994,45 @@ return [
                 ['nombre' => 'operation_id', 'obligatorio' => false, 'validacion' => 'required_if:dry_run,false|nullable|string|min:8|max:80|regex:/^[A-Za-z0-9_-]+$/', 'que_es' => 'Clave idempotente del envío, una nueva por mensaje. Obligatoria con dry_run=false. En el dry_run, si se pasa, operacion_previa dice si ya existe y si es el mismo contenido.'],
                 ['nombre' => 'dry_run', 'obligatorio' => false, 'validacion' => 'nullable|boolean — 🔴 DEFAULT true', 'que_es' => 'Con false lo manda de verdad (200). Sin él, devuelve lo que haría y no escribe nada.'],
                 ['nombre' => 'confirm_client_name', 'obligatorio' => false, 'validacion' => 'required_if:dry_run,false|nullable|string|max:190', 'que_es' => 'El nombre exacto del cliente (clients.name). Obligatorio con dry_run=false.'],
+            ],
+        ],
+        'POST api/claude/implementations/{id}/cancel' => [
+            'para_que'     => 'CANCELA de forma auditable una implementación de sistema (por ejemplo una creada por error, de un cliente que sólo compró agentes). Cambia su estado a `cancelled`, guarda quién la canceló, desde dónde, cuándo y por qué (cancelled_by, cancel_origin, cancelled_at, cancel_reason) y el estado previo (status_before_cancel), y deja un evento en la bitácora (visible en `eventos` de GET claude/implementations/{id} y con include=eventos en claude/query model=implementation). NO borra nada (etapas, acciones, mensajes y mails quedan) y NO completa nada (completed_at sigue null). Pausa —no termina— el seguimiento proactivo del cliente. Se revierte con POST claude/implementations/{id}/reopen.',
+            'escribe'      => true,
+            'peligrosidad' => 'baja',
+            'frenos'       => [
+                'dry_run por defecto true: sin dry_run=false explícito no cancela nada y devuelve de qué estado saldría y qué seguimiento pausaría.',
+                'Lista blanca de parámetros: cualquier otra clave es 422 y no se hizo nada. reason (5 a 500 caracteres) y author (2 a 120) son obligatorios; origin es claude | lucas | martin | panel (default claude).',
+                '🔴 Una implementación COMPLETADA no se cancela: 422 motivo implementacion_completada.',
+                '🔴 Con una instalación (no colgada) o un user setup en curso contra el sistema del cliente: 409 motivo operacion_en_curso. Se espera a que termine.',
+                'Idempotente: una ya cancelada contesta 200 ya_estaba_cancelada=true, sin evento nuevo y sin mover cancelled_at ni el motivo original.',
+                'Lo que NO toca: etapas, acciones, mensajes, mails, completed_at, la implementación de agentes, el cliente (estado, activo) ni el asistente del cliente. Sobre una cancelada ninguna escritura de implementaciones opera (409 implementacion_cancelada) hasta reabrirla.',
+                'El seguimiento del cliente (activo o frenado) pasa a pausado con el motivo «implementación cancelada en el admin»; uno terminado no se toca; jamás pasa a terminado por esto.',
+            ],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico', 'que_es' => 'La implementación a cancelar.'],
+                ['nombre' => 'reason', 'obligatorio' => true, 'validacion' => 'required|string|min:5|max:500', 'que_es' => 'Por qué se cancela, en una frase que se entienda sola (queda en la auditoría).'],
+                ['nombre' => 'author', 'obligatorio' => true, 'validacion' => 'required|string|min:2|max:120', 'que_es' => 'Quién la cancela (por ejemplo lucas).'],
+                ['nombre' => 'origin', 'obligatorio' => false, 'validacion' => 'nullable|in:claude,lucas,martin,panel — default claude', 'que_es' => 'Desde dónde se pide.'],
+                ['nombre' => 'dry_run', 'obligatorio' => false, 'validacion' => 'nullable|boolean — 🔴 DEFAULT true', 'que_es' => 'Con false cancela de verdad (200). Sin él, simula y no escribe nada.'],
+            ],
+        ],
+        'POST api/claude/implementations/{id}/reopen' => [
+            'para_que'     => 'REABRE una implementación de sistema cancelada: vuelve al estado que tenía antes de cancelarla (status_before_cancel; en pausa si no hubiera uno válido), limpia los campos de la cancelación y deja un evento `reopened` en la bitácora. Reanuda el seguimiento proactivo si lo había pausado la cancelación. Una que no está cancelada contesta 200 sin_cambios=true y no escribe nada.',
+            'escribe'      => true,
+            'peligrosidad' => 'baja',
+            'frenos'       => [
+                'dry_run por defecto true: sin dry_run=false explícito no reabre nada y devuelve a qué estado volvería.',
+                'Lista blanca de parámetros: cualquier otra clave es 422 y no se hizo nada. reason (5 a 500) y author (2 a 120) obligatorios; origin es claude | lucas | martin | panel.',
+                'Idempotente: sobre una implementación que no está cancelada es 200 sin_cambios=true, sin evento.',
+                'No toca etapas, mensajes, mails, la implementación de agentes, el cliente ni el asistente del cliente.',
+            ],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico', 'que_es' => 'La implementación a reabrir.'],
+                ['nombre' => 'reason', 'obligatorio' => true, 'validacion' => 'required|string|min:5|max:500', 'que_es' => 'Por qué se reabre (queda en la auditoría).'],
+                ['nombre' => 'author', 'obligatorio' => true, 'validacion' => 'required|string|min:2|max:120', 'que_es' => 'Quién la reabre.'],
+                ['nombre' => 'origin', 'obligatorio' => false, 'validacion' => 'nullable|in:claude,lucas,martin,panel — default claude', 'que_es' => 'Desde dónde se pide.'],
+                ['nombre' => 'dry_run', 'obligatorio' => false, 'validacion' => 'nullable|boolean — 🔴 DEFAULT true', 'que_es' => 'Con false reabre de verdad (200). Sin él, simula y no escribe nada.'],
             ],
         ],
         /* Seguimiento proactivo de las implementaciones (misión cruzada seguimiento-de-implementaciones, 11/11/2026).
@@ -3276,7 +3321,7 @@ return [
                 ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico', 'que_es' => 'La implementación.'],
                 ['nombre' => '{n} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; 1 a 8', 'que_es' => 'La etapa.'],
                 ['nombre' => 'status', 'obligatorio' => true, 'validacion' => 'required|string|in:pending,in_progress,completed,skipped', 'que_es' => 'El estado de la etapa.'],
-                ['nombre' => 'data', 'obligatorio' => false, 'validacion' => 'nullable|array (objeto JSON)', 'que_es' => 'Preparación flujo2 exige true booleano en version_ok, extension_ok, numero_personal_solicitado, numero_personal_cargado, asistente_whatsapp_activo, agente_personal_probado, app_link_enviado, acceso_sistema_verificado, onboarding_completado y pdf_agentes_enviado; además pdf_agentes_url HTTPS terminada en .pdf. El PDF se registra después de WhatsApp y onboarding. onboarding_completado lo marca solo el admin (agentes:sincronizar-onboarding, cada 30 minutos) cuando la empresa del cliente informa que el dueño ya contó su negocio, en «Conozcámonos» o con los 13 temas esenciales por WhatsApp (versión con el onboarding conversacional); registrarlo a mano sigue valiendo. Convención de «quién frena» (la lee el despacho de OpenClaw; no cambia el contrato): data.frena = nosotros|cliente|tercero|lucas y data.frena_nota (texto de hasta 300 caracteres) en la etapa actual; para cargarlos sin crear evento mandá el mismo status que ya tiene la etapa y sin nota. Otras claves sugeridas en AgentImplementation::STAGES.'],
+                ['nombre' => 'data', 'obligatorio' => false, 'validacion' => 'nullable|array (objeto JSON)', 'que_es' => 'Preparación flujo2 exige true booleano en version_ok, extension_ok, numero_personal_solicitado, numero_personal_cargado, asistente_whatsapp_activo, agente_personal_probado, app_link_enviado, acceso_sistema_verificado, onboarding_completado y pdf_agentes_enviado; además pdf_agentes_url HTTPS terminada en .pdf. pdf_agentes_enviado=true se puede registrar en cualquier momento de la etapa 1 (no depende de WhatsApp ni onboarding), siempre con pdf_agentes_url HTTPS terminada en .pdf; completar la etapa 1 sigue exigiendo todos los hitos. onboarding_completado lo marca solo el admin (agentes:sincronizar-onboarding, cada 30 minutos) cuando la empresa del cliente informa que el dueño ya contó su negocio, en «Conozcámonos» o con los 13 temas esenciales por WhatsApp (versión con el onboarding conversacional); registrarlo a mano sigue valiendo. Convención de «quién frena» (la lee el despacho de OpenClaw; no cambia el contrato): data.frena = nosotros|cliente|tercero|lucas y data.frena_nota (texto de hasta 300 caracteres) en la etapa actual; para cargarlos sin crear evento mandá el mismo status que ya tiene la etapa y sin nota. Otras claves sugeridas en AgentImplementation::STAGES.'],
                 ['nombre' => 'nota', 'obligatorio' => false, 'validacion' => 'nullable|string|max:1000', 'que_es' => 'Una nota que queda como evento de la etapa.'],
             ],
         ],

@@ -14,6 +14,7 @@ use App\Http\Controllers\ClientApiController;
 use App\Http\Controllers\ClientEmployeeController;
 use App\Http\Controllers\ClientController;
 use App\Http\Controllers\ClientContratoController;
+use App\Http\Controllers\ClientCuotaFacturaController;
 use App\Http\Controllers\ClientImagenesController;
 use App\Http\Controllers\ClientModelosIaController;
 use App\Http\Controllers\ClientLicenciaController;
@@ -120,6 +121,22 @@ Route::get('landing/precios', [\App\Http\Controllers\LandingPreciosController::c
     ->withoutMiddleware('throttle:api')
     ->middleware('throttle:landing-precios');
 
+/*
+| Diagnóstico de comerciocity.com/diagnostico (misión formulario-calificacion-leads, 9/12/2026): el cuestionario al que llevan los anuncios de Meta.
+| `diagnostico` recibe las respuestas y el servidor clasifica; `{uuid}/turnos` y `{uuid}/reserva` son para el que CALIFICA (videollamada con
+| Lucas). Públicas, cada una con su cubeta por IP (`RouteServiceProvider`) y sin la de todo /api, como las demás `landing/*`. Contrato en
+| `LandingCuestionarioController`.
+*/
+Route::post('landing/diagnostico', [\App\Http\Controllers\LandingCuestionarioController::class, 'enviar'])
+    ->withoutMiddleware('throttle:api')
+    ->middleware('throttle:landing-diagnostico');
+Route::get('landing/diagnostico/{uuid}/turnos', [\App\Http\Controllers\LandingCuestionarioController::class, 'turnos'])
+    ->withoutMiddleware('throttle:api')
+    ->middleware('throttle:landing-diagnostico-turnos');
+Route::post('landing/diagnostico/{uuid}/reserva', [\App\Http\Controllers\LandingCuestionarioController::class, 'reservar'])
+    ->withoutMiddleware('throttle:api')
+    ->middleware('throttle:landing-diagnostico-reservas');
+
 Route::post('webhook/whatsapp', [WhatsappWebhookController::class, 'receive'])
     ->withoutMiddleware('throttle:api')
     ->middleware('throttle:whatsapp-webhook');
@@ -178,6 +195,21 @@ Route::get('mercadopago/callback', [\App\Http\Controllers\Api\MercadoPagoOAuthRe
 */
 Route::get('mercadolibre/callback', [\App\Http\Controllers\Api\MercadoLibreOAuthRelayController::class, 'callback'])
     ->middleware('throttle:60,1');
+
+/*
+| Conexión de Facebook e Instagram de los clientes (misión meta-conexion-clientes, 10/12/2026, contratos C2 y C5).
+|
+| PÚBLICAS: las pega el navegador del dueño (conectar y callback) o Meta (borrado de datos y desautorización,
+| con un `signed_request` firmado con el app secret). El destino de la redirección sale de `client_apis`, nunca
+| de la request. El canje del ticket (C4) va aparte, en `inbound/meta/canje`, con la clave del comercio.
+*/
+Route::prefix('meta')->middleware('throttle:60,1')->group(function () {
+    Route::get('conectar', [\App\Http\Controllers\Api\MetaOAuthController::class, 'conectar']);
+    Route::get('callback', [\App\Http\Controllers\Api\MetaOAuthController::class, 'callback']);
+    Route::post('borrado-de-datos', [\App\Http\Controllers\Api\MetaDatosController::class, 'borrar']);
+    Route::get('borrado-de-datos/{codigo}', [\App\Http\Controllers\Api\MetaDatosController::class, 'estado']);
+    Route::post('desautorizacion', [\App\Http\Controllers\Api\MetaDatosController::class, 'desautorizar']);
+});
 
 /*
 | Formulario público de configuración de implementación (acceso por token, sin auth).
@@ -287,6 +319,11 @@ Route::withoutMiddleware('throttle:api')
        sesión, uso, escaneos y respuestas del agente del negocio (lo manda la Fase 2). Mismo grupo que
        serper-usage: la clave X-Admin-Api-Key es obligatoria siempre y es lo único que dice qué cliente es. */
     Route::post('local/actividad', [\App\Http\Controllers\LocalActividadInboundController::class, 'store']);
+});
+
+/* Canje del ticket de Meta (misión meta-conexion-clientes, contrato C4): el ERP retira el token que el admin guardó. */
+Route::middleware(['admin.inbound.strict', 'throttle:60,1'])->prefix('inbound/meta')->group(function () {
+    Route::post('canje', [\App\Http\Controllers\Api\MetaCanjeController::class, 'canjear']);
 });
 
 Route::middleware('admin.inbound.strict')->prefix('inbound/agentes')->group(function () {
@@ -1137,6 +1174,15 @@ Route::middleware('claude.task.key')
         Route::post('implementations/{id}/whatsapp', 'Api\ClaudeImplementationOpsController@whatsapp_json')
             ->whereNumber('id');
 
+        /* CANCELAR y REABRIR una implementación de forma auditable (misión cancelar-implementacion-auditable, 10/12/2026):
+           cancelar no borra ni completa nada, guarda quién/desde dónde/por qué y deja un evento; pausa (no termina) el seguimiento.
+           Reabrir vuelve al estado previo. Frenos: lista blanca, reason y author obligatorios, dry_run por defecto, idempotentes,
+           una completada es 422 y una instalación o user setup en curso es 409. */
+        Route::post('implementations/{id}/cancel', 'Api\ClaudeImplementationOpsController@cancel_json')
+            ->whereNumber('id');
+        Route::post('implementations/{id}/reopen', 'Api\ClaudeImplementationOpsController@reopen_json')
+            ->whereNumber('id');
+
         /* Gestión de Lucas del seguimiento proactivo de las implementaciones (misión cruzada
            seguimiento-de-implementaciones, 11/11/2026): listar, alta manual y cambios (con evento source lucas). */
         Route::get('implementation-followups', 'Api\ClaudeImplementationFollowupController@index');
@@ -1267,9 +1313,10 @@ Route::prefix('admin')->group(function () {
         Route::delete('client/{id}', [ClientController::class, 'destroy_json']);
 
         /* Marcas «requiere actualización» (misión martin-descripcion-y-actualizaciones, contrato C6): listado por
-           cliente, alta idempotente por external_key y resolución manual. */
+           cliente, alta idempotente por external_key, texto para el dueño (aviso de tienda) y resolución manual. */
         Route::get('client-upgrade-marks', [\App\Http\Controllers\ClientUpgradeMarkController::class, 'index']);
         Route::post('client-upgrade-marks', [\App\Http\Controllers\ClientUpgradeMarkController::class, 'store']);
+        Route::patch('client-upgrade-marks/{id}', [\App\Http\Controllers\ClientUpgradeMarkController::class, 'update'])->whereNumber('id');
         Route::patch('client-upgrade-marks/{id}/resolve', [\App\Http\Controllers\ClientUpgradeMarkController::class, 'resolve'])->whereNumber('id');
 
         // Configuración fiscal (AFIP) propia de ComercioCity: fila única, GET/PUT.
@@ -1377,6 +1424,8 @@ Route::prefix('admin')->group(function () {
         Route::get('client/{clientId}/tokens', [ClientTokensController::class, 'show_json']);
         Route::post('client/{clientId}/tokens/sync', [ClientTokensController::class, 'sync_json']);
         Route::get('tokens/resumen', [TokensResumenController::class, 'index_json']);
+        Route::get('settings/serper-precio', [\App\Http\Controllers\SerperPrecioController::class, 'show_json']);
+        Route::put('settings/serper-precio', [\App\Http\Controllers\SerperPrecioController::class, 'update_json']);
         Route::get('serper/resumen', [\App\Http\Controllers\SerperUsageController::class, 'index']);
         Route::get('client/{clientId}/serper', [\App\Http\Controllers\SerperUsageController::class, 'client']);
 
@@ -1471,6 +1520,15 @@ Route::prefix('admin')->group(function () {
             ->where('cuotaId', '[0-9]+');
         Route::post('client/{clientId}/licencias/{cuotaId}/pago', [ClientLicenciaController::class, 'registrar_pago_json'])
             ->where('cuotaId', '[0-9]+');
+
+        /* Factura C de ARCA por cuota de venta (misión arca-cuotas-ventas, 9/12/2026). 404 si la cuota o la
+           factura no son de ese cliente. El PDF es autenticado y sin vencimiento (la SPA lo abre como blob). */
+        Route::post('client/{clientId}/licencias/{cuotaId}/factura', [ClientCuotaFacturaController::class, 'emitir_json'])
+            ->where('cuotaId', '[0-9]+');
+        Route::post('client/{clientId}/cuota-factura/{invoiceId}/reconciliar', [ClientCuotaFacturaController::class, 'reconciliar_json'])
+            ->where('invoiceId', '[0-9]+');
+        Route::get('client/{clientId}/cuota-factura/{invoiceId}/pdf', [ClientCuotaFacturaController::class, 'pdf'])
+            ->where('invoiceId', '[0-9]+');
         Route::delete('client/{clientId}/licencias/{cuotaId}', [ClientLicenciaController::class, 'destroy_json'])
             ->where('cuotaId', '[0-9]+');
 
@@ -1516,6 +1574,10 @@ Route::prefix('admin')->group(function () {
 
         Route::get('lead/atribucion/metricas', [\App\Http\Controllers\LeadAtribucionController::class, 'metricas']);
         Route::get('lead/{id}/atribucion', [\App\Http\Controllers\LeadAtribucionController::class, 'detalle'])->where('id', '[0-9]+');
+        // Respuestas del diagnóstico web del lead (misión formulario-calificacion-leads): resultado, las seis preguntas en texto, contacto y reunión.
+        Route::get('lead/{id}/cuestionarios', [\App\Http\Controllers\LeadCuestionarioController::class, 'index'])->where('id', '[0-9]+');
+        // Listado general de los diagnósticos web (misión diagnosticos-admin): todos los que completaron el formulario, con filtros, paginado y resumen. El perfil «Sólo Leads» queda afuera (403 por `admin.solo_leads`).
+        Route::get('cuestionarios', [\App\Http\Controllers\LeadCuestionarioController::class, 'listado']);
         Route::get('lead', [LeadController::class, 'index_json']);
         Route::get('lead/unread-badges', [LeadController::class, 'unread_badges_json']);
         // Ruta de recovery batch: debe ir antes de las rutas con {id} para evitar colisión.

@@ -304,7 +304,10 @@ class MetaConversionesService
         if ($promovido || $en_prueba || in_array($status, self::ESTADOS_LEAD_SUBMITTED, true)) {
             $eventos[] = $nombres[0];
         }
-        if ($promovido || in_array($status, self::ESTADOS_QUALIFIED_LEAD, true)) {
+        /* En el canal web, reservar la videollamada con Lucas desde el diagnóstico de la landing también alcanza el `Schedule` (misión
+           formulario-calificacion-leads): ese lead no pasa por «demo agendada». El canal WhatsApp no cambia. */
+        $reservo_reunion_web = $canal === LeadEventoMeta::CANAL_WEB && $lead->reunion_web_agendada_at !== null;
+        if ($promovido || $reservo_reunion_web || in_array($status, self::ESTADOS_QUALIFIED_LEAD, true)) {
             $eventos[] = $nombres[1];
         }
         if ($promovido) {

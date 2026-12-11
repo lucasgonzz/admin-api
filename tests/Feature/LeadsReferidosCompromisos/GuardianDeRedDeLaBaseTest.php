@@ -38,7 +38,7 @@ class GuardianDeRedDeLaBaseTest extends BaseDeReferidosYCompromisos
     {
         $this->fakear_la_ia_de_compromisos([['ok' => true]]);
 
-        $respuesta = Http::post('https://api.anthropic.com/v1/messages', ['x' => 1]);
+        $respuesta = Http::post('https://api.deepseek.com/anthropic/v1/messages', ['x' => 1]);
 
         $this->assertSame(200, $respuesta->status());
         $this->assertSame([], $this->pedidos_sin_stub());

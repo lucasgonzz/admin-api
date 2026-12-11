@@ -84,7 +84,7 @@ class RecorridoCompletoDeUnaImplementacionPorClaudeTest extends BaseDeImplementa
         });
 
         config([
-            'services.anthropic.api_key'                           => '',
+            'services.deepseek.api_key'                           => '',
             'services.hostinger.api_token'                         => 'token-de-prueba',
             /* El alta (`PromoteLeadToClientService`) escribe URLs de `comerciocity.com`, y las guardas de
                `HostingProvisioningStructure` comparan los hosts contra este dominio: el recorrido promueve de

@@ -184,6 +184,44 @@ class ReunionConLucasService
     }
 
     /**
+     * TODOS los horarios libres de los próximos días, en la forma que lee la landing (misión formulario-calificacion-leads, contrato C2): una
+     * entrada por fecha con sus horarios `{hora, hasta}` (`hasta` = inicio + duración). A diferencia de {@see horarios_libres()} no recorta a
+     * unos pocos: el lead elige entre todos. Vacío si no hay calendario o si Google falla (nunca se inventan horarios).
+     *
+     * @return array<int, array{fecha: string, horarios: array<int, array{hora: string, hasta: string}>}>
+     */
+    public static function horarios_para_la_web(): array
+    {
+        $duracion = self::duracion_en_minutos();
+        $dias     = [];
+
+        foreach (self::horarios_libres_por_dia() as $fecha => $horarios_del_dia) {
+            $horarios = [];
+            foreach ($horarios_del_dia as $horario) {
+                $horarios[] = [
+                    'hora'  => $horario['inicio']->format('H:i'),
+                    'hasta' => $horario['inicio']->copy()->addMinutes($duracion)->format('H:i'),
+                ];
+            }
+            if (! empty($horarios)) {
+                $dias[] = ['fecha' => (string) $fecha, 'horarios' => $horarios];
+            }
+        }
+
+        return $dias;
+    }
+
+    /**
+     * La duración de la reunión en minutos, para mostrarla en la landing.
+     *
+     * @return int
+     */
+    public static function duracion_para_la_web(): int
+    {
+        return self::duracion_en_minutos();
+    }
+
+    /**
      * ¿Es `$clave` (`AAAA-MM-DD HH:MM`) un horario libre del calendario de Lucas ahora mismo? Recalcula con los ocupados vigentes: el lead
      * puede pedir uno que no se le listó, y se acepta mientras esté libre.
      *
@@ -508,6 +546,180 @@ class ReunionConLucasService
     }
 
     /**
+     * Agenda la videollamada con Lucas que pidió un lead calificado desde el resultado del diagnóstico de la landing (misión
+     * formulario-calificacion-leads, contrato C3). Es la contraparte de {@see aplicar()} para un pedido que no viene del agente: reusa el
+     * mismo evento con Meet, la misma tarea para Lucas y la misma constancia en el hilo, y NO cambia nada de lo que hace `aplicar()`.
+     *
+     * Criterio (el mismo de `aplicar`, sin inventar nunca un horario):
+     *  - con calendario conectado y un `$inicio` que sigue libre y cuyo evento Google crea → `agendada` (evento con Meet, tarea con el link);
+     *  - un `$inicio` pedido que ya no está libre (o que Google no puede confirmar) → `turno_tomado`: NO se crea nada y quien llama le devuelve
+     *    los turnos frescos al visitante;
+     *  - sin calendario, o con `$dia` y `$franja` en lugar de un horario, o si Google no pudo crear el evento → `a_coordinar` (tarea
+     *    «Coordinar reunión … : <día> <franja>» para Lucas);
+     *  - si el lead ya tiene una tarea de la reunión abierta (la pidió antes, por acá o por Martín) → `ya_reservada`, sin crear otra.
+     *
+     * El llamador serializa los pedidos con un lock (`ReunionWebService`): entre «¿está libre?» y «crear el evento» no puede entrar otro.
+     *
+     * @param Lead   $lead    Lead calificado (con su teléfono y, si lo dio, su mail: Google lo invita).
+     * @param string $inicio  Horario pedido `AAAA-MM-DD HH:MM` (hora de Argentina), o '' si pidió día y franja.
+     * @param string $dia     Día pedido `AAAA-MM-DD` cuando pidió franja, o ''.
+     * @param string $franja  Clave de la franja pedida (`manana` o `tarde`), o ''.
+     * @param string $detalle Resumen de lo que respondió en el cuestionario: se agrega al contenido de la tarea para Lucas.
+     *
+     * @return array{estado: string, inicio: ?Carbon, meet_url: string, texto: string} `estado`: `agendada`, `a_coordinar`, `turno_tomado` o `ya_reservada`.
+     */
+    public static function agendar_desde_la_web(Lead $lead, string $inicio, string $dia, string $franja, string $detalle): array
+    {
+        $inicio = trim($inicio);
+        $dia    = trim($dia);
+        $franja = trim($franja);
+
+        /* Idempotencia: con una tarea de la reunión abierta no se crea otra tarea ni otro evento. */
+        $existente = AdminTask::query()
+            ->where('lead_id', (int) $lead->id)
+            ->where('created_via', self::CREATED_VIA)
+            ->where('is_done', false)
+            ->orderBy('id')
+            ->first();
+        if ($existente !== null) {
+            return [
+                'estado'   => 'ya_reservada',
+                'inicio'   => null,
+                'meet_url' => self::meet_de_la_tarea($existente),
+                /* El título de la tarea es interno («Coordinar reunión con …»): al lead se le cuenta con la forma pública del 201. */
+                'texto'    => self::texto_publico_de_la_tarea($existente),
+            ];
+        }
+
+        $conexion = self::conexion_del_calendario();
+
+        /* Camino principal: horario pedido + calendario conectado. */
+        if ($inicio !== '' && $conexion !== null) {
+            $libre = self::inicio_si_esta_libre($inicio);
+            if ($libre === null) {
+                /* Ya no está libre (o Google no respondió): no se crea nada. */
+                return ['estado' => 'turno_tomado', 'inicio' => null, 'meet_url' => '', 'texto' => ''];
+            }
+
+            $evento = self::crear_el_evento($conexion, $lead, $libre);
+            if ($evento !== null) {
+                /* El evento YA existe: está agendada aunque Google no haya devuelto el link de Meet (la tarea lo avisa), igual que en `aplicar`. */
+                $meet_url = isset($evento['meet_url']) ? trim((string) $evento['meet_url']) : '';
+                $texto    = self::texto_del_dia($libre) . ' a las ' . $libre->format('H:i');
+                $tarea    = self::crear_la_tarea($lead, 'agendada', $libre, '', '', $meet_url, $detalle);
+                self::avisar_si_no_se_creo_la_tarea($lead, $tarea);
+                self::dejar_constancia_en_el_hilo($lead, 'Reunión con ' . self::nombre() . ' agendada desde la web para el ' . $libre->format('d/m/Y') . ' a las ' . $libre->format('H:i') . '.');
+
+                return ['estado' => 'agendada', 'inicio' => $libre, 'meet_url' => $meet_url, 'texto' => $texto];
+            }
+            /* Google no pudo crear el evento: cae al respaldo, que le avisa a Lucas para que coordine. */
+        }
+
+        /* Respaldo: sin calendario, día y franja, o evento que no se pudo crear. Nada de horarios inventados. */
+        $palabras_franja = $franja;
+        $franjas         = (array) config('cuestionario.franjas', []);
+        if ($franja !== '' && isset($franjas[$franja]['en_palabras'])) {
+            $palabras_franja = (string) $franjas[$franja]['en_palabras'];
+        }
+
+        $dia_y_franja = '';
+        $texto        = '';
+        if ($dia !== '') {
+            $fecha        = Carbon::parse($dia, self::ZONA);
+            $dia_y_franja = trim(self::texto_del_dia($fecha) . ' ' . $franja);
+            $texto        = trim(self::texto_del_dia($fecha) . ' ' . $palabras_franja);
+        } elseif ($inicio !== '') {
+            /* Pidió un horario pero no hay con qué agendarlo: se lo lee como día + hora para que Lucas lo confirme. */
+            $pedido = Carbon::parse($inicio, self::ZONA);
+            $texto  = self::texto_del_dia($pedido) . ' a las ' . $pedido->format('H:i');
+        }
+
+        $tarea = self::crear_la_tarea($lead, 'a_coordinar', null, $dia === '' ? $inicio : '', $dia_y_franja, '', $detalle);
+        self::avisar_si_no_se_creo_la_tarea($lead, $tarea);
+        self::dejar_constancia_en_el_hilo($lead, 'Reunión con ' . self::nombre() . ' pedida desde la web (' . ($texto !== '' ? $texto : 'sin horario') . '): ' . self::nombre() . ' la confirma.');
+
+        return ['estado' => 'a_coordinar', 'inicio' => null, 'meet_url' => '', 'texto' => $texto];
+    }
+
+    /**
+     * Si la tarea para Lucas no se pudo crear (`crear_la_tarea()` devolvió null y ya dejó el error en el log), lo deja también en el hilo del
+     * lead: sin la tarea Lucas no se entera de la reunión, y un fallo silencioso la perdería.
+     *
+     * @param Lead           $lead
+     * @param AdminTask|null $tarea Lo que devolvió `crear_la_tarea()`.
+     *
+     * @return void
+     */
+    private static function avisar_si_no_se_creo_la_tarea(Lead $lead, ?AdminTask $tarea): void
+    {
+        if ($tarea !== null) {
+            return;
+        }
+
+        self::dejar_constancia_en_el_hilo($lead, 'No se pudo crear la tarea de la reunión con ' . self::nombre() . ': el lead pidió la videollamada desde la web, avisale a mano.');
+    }
+
+    /** Texto para el lead cuando de la tarea no se puede reconstruir el turno. */
+    const TEXTO_NEUTRO_DE_RESERVA_PREVIA = 'Ya tenés una reunión pedida con Lucas; te escribe para confirmarla';
+
+    /**
+     * Cuenta la reunión de una tarea ya abierta con la MISMA forma pública que `turno.texto` del 201: «jueves 10/12 a las 10:00» o, a
+     * coordinar, día + franja en palabras («jueves 10/12 a la tarde»). El título de la tarea es interno (lleva el nombre del lead y la clave
+     * cruda de la franja) y nunca sale al visitante. Si no se puede reconstruir el turno, un texto neutro.
+     *
+     * Se reconstruye de lo que escriben `crear_la_tarea()` y sus llamadores: el contenido «Videollamada agendada: dd/mm/aaaa a las HH:MM» (agendada), o
+     * el final del título de coordinar («… jueves 3/12 manana», «… jueves tarde» o «… 2026-12-03 11:00»).
+     *
+     * @param AdminTask $tarea Tarea `reunion_lucas` abierta.
+     *
+     * @return string
+     */
+    private static function texto_publico_de_la_tarea(AdminTask $tarea): string
+    {
+        /* Agendada: la fecha y la hora están en la primera línea del contenido. */
+        if (preg_match('#^Videollamada agendada: (\d{2})/(\d{2})/(\d{4}) a las (\d{2}:\d{2})#u', (string) $tarea->content, $m) === 1) {
+            return self::texto_del_dia(Carbon::create((int) $m[3], (int) $m[2], (int) $m[1], 0, 0, 0, self::ZONA)) . ' a las ' . $m[4];
+        }
+
+        /* A coordinar: lo que pidió es lo que sigue al último «: » del título. */
+        $titulo = (string) $tarea->title;
+        $corte  = strrpos($titulo, ': ');
+        if (strpos($titulo, 'Coordinar reunión') === 0 && $corte !== false) {
+            $pedido = trim(substr($titulo, $corte + 2));
+
+            /* Un horario pedido que no se pudo agendar: «2026-12-03 11:00». */
+            if (preg_match('/^(\d{4})-(\d{2})-(\d{2}) (\d{2}:\d{2})$/', $pedido, $m) === 1) {
+                return self::texto_del_dia(Carbon::create((int) $m[1], (int) $m[2], (int) $m[3], 0, 0, 0, self::ZONA)) . ' a las ' . $m[4];
+            }
+
+            /* Día y franja: «jueves 3/12 manana» o «jueves tarde». La franja se dice en palabras. */
+            if (preg_match('/^(\p{L}+(?: \d{1,2}\/\d{1,2})?) (\p{L}+)$/u', $pedido, $m) === 1) {
+                $clave = strtr(mb_strtolower($m[2]), ['ñ' => 'n']);
+                $franjas = (array) config('cuestionario.franjas', []);
+                if (isset($franjas[$clave]['en_palabras'])) {
+                    return $m[1] . ' ' . (string) $franjas[$clave]['en_palabras'];
+                }
+            }
+        }
+
+        return self::TEXTO_NEUTRO_DE_RESERVA_PREVIA;
+    }
+
+    /**
+     * Cómo se lee un día en los mensajes al lead: «jueves 3/12».
+     *
+     * @param Carbon $fecha
+     *
+     * @return string
+     */
+    private static function texto_del_dia(Carbon $fecha): string
+    {
+        $dias = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+
+        return $dias[(int) $fecha->dayOfWeek] . ' ' . $fecha->format('j/n');
+    }
+
+    /**
      * Crea el evento con Meet en el calendario de la reunión. Nunca tira: un fallo de Google deja al llamador en el respaldo.
      *
      * @param AdminCalendarConnection $conexion
@@ -550,10 +762,11 @@ class ReunionConLucasService
      * @param string      $inicio_pedido Horario que pidió el lead (respaldo, si lo dio).
      * @param string      $dia_y_franja Día y franja que pidió (respaldo).
      * @param string      $meet_url     Link de la videollamada (sólo `agendada`).
+     * @param string      $detalle      Texto extra para Lucas (el resumen del cuestionario web); '' = nada, como siempre.
      *
      * @return AdminTask|null null si no se pudo crear (se loguea).
      */
-    private static function crear_la_tarea(Lead $lead, string $tipo, ?Carbon $inicio, string $inicio_pedido, string $dia_y_franja, string $meet_url): ?AdminTask
+    private static function crear_la_tarea(Lead $lead, string $tipo, ?Carbon $inicio, string $inicio_pedido, string $dia_y_franja, string $meet_url, string $detalle = ''): ?AdminTask
     {
         $nombre_del_lead = self::nombre_del_lead($lead);
 
@@ -575,6 +788,10 @@ class ReunionConLucasService
             if ($inicio_pedido !== '') {
                 $lineas[] = 'Horario que pidió: ' . $inicio_pedido;
             }
+        }
+        if (trim($detalle) !== '') {
+            $lineas[] = '';
+            $lineas[] = trim($detalle);
         }
         $lineas[] = '';
         $lineas[] = self::ficha_del_lead($lead);

@@ -51,6 +51,14 @@ class SupportEcommerceDeploymentService extends EcommerceDeploymentService
         }
     }
 
+    /**
+     * En soporte programado una corrida completada todavía puede revertirse: el aviso al dueño se encola recién
+     * cuando la entrega queda verificada (`SupportScheduledUpgradeService::verify()`).
+     */
+    protected function despues_de_completar(): void
+    {
+    }
+
     protected function step_upload_spa()
     {
         $service = app(SupportStoreUpgradeService::class);
