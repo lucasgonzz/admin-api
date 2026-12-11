@@ -29,7 +29,7 @@ class PruebaEncuesta extends Model
         'soporte_sirvio'          => '¿Te sirvió el soporte que tuviste?',
         'probo_gestion'           => '¿Llegaste a entender y probar el sistema de gestión?',
         'probo_tienda'            => '¿Llegaste a entender y probar la tienda online?',
-        'probo_agentes'           => '¿Llegaste a entender y probar los Agentes (Soporte y tu Asistente personal)?',
+        'probo_agentes'           => '¿Llegaste a entender y probar los Agentes (Soporte y tu Agente personal)?',
         'atencion_buena'          => '¿La atención fue buena?',
     ];
 

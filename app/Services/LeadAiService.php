@@ -10936,17 +10936,17 @@ BLOQUE_DEL_MANUAL;
             $regla_de_aceptar = '';
         }
 
-        /* El asistente personal para probar durante la demo (misión mail-demo-turno-y-asistente). Solo se
+        /* El agente personal para probar durante la demo (misión mail-demo-turno-y-asistente). Solo se
          * nombra si el numero esta LISTO (`AsistenteDemoLeadService::disponible()`); si no, el agente no puede
          * prometerlo. El mail trae el detalle: el agente no lo explica por su cuenta. */
         if (AsistenteDemoLeadService::disponible_para($lead, $demo_para_tienda)) {
-            $linea_del_asistente_en_reglas = "  - Asistente personal para probar durante la demo: DISPONIBLE (" . AsistenteDemoLeadService::numero_visible() . "). El mail de\n"
-                . "    acceso se lo explica. Si el lead pregunta, decile que durante su turno puede escribir al numero dedicado del asistente indicado arriba y en el mail,\n"
+            $linea_del_asistente_en_reglas = "  - Agente personal para probar durante la demo: DISPONIBLE (" . AsistenteDemoLeadService::numero_visible() . "). El mail de\n"
+                . "    acceso se lo explica. Si el lead pregunta, decile que durante su turno puede escribir al numero dedicado del agente personal indicado arriba y en el mail,\n"
                 . "    en un chat separado del comercial, y pedirle cosas sobre los datos de su demo (ventas del dia, stock, cargar un cliente). No lo ofrezcas\n"
                 . "    por tu cuenta y no prometas mas que eso.\n";
         } else {
-            $linea_del_asistente_en_reglas = "  - Asistente personal para probar durante la demo: NO DISPONIBLE todavia. No lo menciones ni prometas un numero: en la\n"
-                . "    demo todavia no se prueba por WhatsApp. Si el lead pregunta por el asistente, respondele con lo que dice\n"
+            $linea_del_asistente_en_reglas = "  - Agente personal para probar durante la demo: NO DISPONIBLE todavia. No lo menciones ni prometas un numero: en la\n"
+                . "    demo todavia no se prueba por WhatsApp. Si el lead pregunta por el agente personal, respondele con lo que dice\n"
                 . "    posicionamiento (es parte del sistema real) y nada mas.\n";
         }
 
@@ -10972,7 +10972,7 @@ BLOQUE_DEL_MANUAL;
             . $regla_del_si
             . LeadOrigenService::linea_del_si_explicito($lead)
             . "  - La oferta, completa y una sola vez: es una instancia completa de la plataforma (el sistema de gestion, la tienda online\n"
-            . "    conectada y el sistema de agentes de IA: el asistente para el y su equipo y el agente que atiende a sus clientes), dura\n"
+            . "    conectada y el sistema de agentes de IA: el agente personal para el y su equipo y el agente de WhatsApp que atiende a sus clientes), dura\n"
             /* La duración sale de DemoTurnoTexto::duracion_en_palabras() («menos de una hora»), la misma
              * frase que dicta la reserva unas líneas más abajo y que dice el mail de acceso: una sola
              * fuente para que el agente y el mail no se contradigan. Lucas dictó «aproximadamente una hora»

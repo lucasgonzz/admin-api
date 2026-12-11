@@ -208,7 +208,7 @@ class AgentImplementationService
                 && (int) $locked->flujo_version >= AgentImplementation::FLUJO_ENTREGA_PERSONAL) {
                 $entrega = $this->entrega_personal($locked);
                 if (! $entrega['completa']) {
-                    throw new \DomainException('Primero hay que entregar el asistente personal: ' . implode(', ', $entrega['pendientes']) . '. No se escribió nada.');
+                    throw new \DomainException('Primero hay que entregar el agente personal: ' . implode(', ', $entrega['pendientes']) . '. No se escribió nada.');
                 }
                 $abiertas = AgentImplementationStage::where('agent_implementation_id', $locked->id)
                     ->whereNotIn('status', [AgentImplementationStage::STATUS_COMPLETED, AgentImplementationStage::STATUS_SKIPPED])->exists();
@@ -431,13 +431,13 @@ class AgentImplementationService
         }
         if ($numero > 1) {
             if ($implementation->paquete === AgentImplementation::PAQUETE_LITE) {
-                throw new \DomainException('El paquete Lite no implementa el agente que atiende a clientes por WhatsApp: las etapas 2 a 8 no aplican. No se escribió nada.');
+                throw new \DomainException('El paquete agente personal no implementa el agente de WhatsApp: las etapas 2 a 8 no aplican. No se escribió nada.');
             }
             if ($status !== AgentImplementationStage::STATUS_PENDING && ! $this->entrega_personal($implementation)['completa']) {
-                throw new \DomainException('Primero completá la configuración del asistente personal, el onboarding y la entrega del PDF antes de seguir con el agente de clientes. No se escribió nada.');
+                throw new \DomainException('Primero completá la configuración del agente personal, el onboarding y la entrega del PDF antes de seguir con el agente de WhatsApp. No se escribió nada.');
             }
             if ($status !== AgentImplementationStage::STATUS_PENDING && ! in_array($implementation->camino, AgentImplementation::CAMINOS, true)) {
-                throw new \DomainException('Antes de implementar el agente de clientes definí el camino nuevo o propio. La entrega del asistente personal no necesita esa elección. No se escribió nada.');
+                throw new \DomainException('Antes de implementar el agente de WhatsApp definí el camino nuevo o propio. La entrega del agente personal no necesita esa elección. No se escribió nada.');
             }
             return;
         }
@@ -446,7 +446,7 @@ class AgentImplementationService
         $merged = array_replace($stage !== null && is_array($stage->data) ? $stage->data : [], is_array($data) ? $data : []);
         $entrega = $this->entrega_personal($implementation, $merged);
         if ($status === AgentImplementationStage::STATUS_SKIPPED) {
-            throw new \DomainException('La entrega del asistente personal es obligatoria en Full y Lite y no se puede saltear. No se escribió nada.');
+            throw new \DomainException('La entrega del agente personal es obligatoria en los dos paquetes (agente personal y agente de WhatsApp) y no se puede saltear. No se escribió nada.');
         }
         if ($status === AgentImplementationStage::STATUS_COMPLETED && ! $entrega['completa']) {
             throw new \DomainException('Falta completar la primera entrega: ' . implode(', ', $entrega['pendientes']) . '. No se escribió nada.');

@@ -28,7 +28,7 @@ use Illuminate\Queue\SerializesModels;
  * El mail dejó de ser solo "las dos llaves": ahora lleva (1) el TURNO real de la demo —día, hora de
  * inicio y hora de fin, los mismos que el agente le dijo por el chat—, (2) qué es la instancia
  * (completa: gestión, tienda online y sistema de agentes), (3) cómo aprovecharla, y (4) si el
- * número del asistente personal está disponible, cómo probarlo durante el turno. Los tres datos
+ * número del agente personal está disponible, cómo probarlo durante el turno. Los tres datos
  * nuevos son OPCIONALES al final del constructor: un llamador viejo que arme el mail con los siete
  * argumentos de antes obtiene el mail de siempre, sin turno y sin asistente.
  *
@@ -69,14 +69,14 @@ class LeadDemoAccesoMail extends Mailable
      */
     public $turno;
 
-    /** @var string Número del asistente personal como se lee. Vacío = el bloque del asistente no se muestra. */
+    /** @var string Número del agente personal como se lee. Vacío = el bloque del asistente no se muestra. */
     public $asistente_numero;
 
     /** @var string Enlace `wa.me` al asistente. Vacío = el bloque del asistente no se muestra. */
     public $asistente_url;
 
     /**
-     * @var bool Si el blade muestra el bloque del asistente personal: hace falta el número Y el enlace.
+     * @var bool Si el blade muestra el bloque del agente personal: hace falta el número Y el enlace.
      *           Un número sin enlace (o al revés) es un bloque a medias que el lead no puede usar, y se
      *           omite entero. Se calcula una sola vez, acá, y el blade solo lo lee.
      */

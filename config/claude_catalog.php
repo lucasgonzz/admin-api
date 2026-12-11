@@ -3317,7 +3317,7 @@ return [
             ],
         ],
         'GET api/claude/agent-implementations/{id}' => [
-            'para_que'     => 'El estado completo de UNA implementación de Agentes de IA ({model: impl}, misma forma que el listado). Suma paquete full|lite, flujo_version (1 histórico, 2 altas nuevas) y entrega_personal con tres instancias: WhatsApp del dueño, acceso/onboarding y PDF. Cada instancia tiene hitos booleanos y pendientes; no se inventa la entrega de registros históricos. 404 si no existe.',
+            'para_que'     => 'El estado completo de UNA implementación de Agentes de IA ({model: impl}, misma forma que el listado). Suma paquete full|lite (full = agente de WhatsApp, lite = agente personal), flujo_version (1 histórico, 2 altas nuevas) y entrega_personal con tres instancias: WhatsApp del dueño, acceso/onboarding y PDF. Cada instancia tiene hitos booleanos y pendientes; no se inventa la entrega de registros históricos. 404 si no existe.',
             'escribe'      => false,
             'peligrosidad' => 'lectura',
             'frenos'       => [],
@@ -3326,7 +3326,7 @@ return [
             ],
         ],
         'POST api/claude/agent-implementations' => [
-            'para_que'     => 'Da de alta Agentes de IA Full (por defecto) o Lite con flujo_version=2. Ambos empiezan por entregar el asistente personal en Preparación: WhatsApp configurado y probado, acceso a ia.comerciocity.com y onboarding completado, y PDF de capacidades enviado. Conserva los números de etapas 1 a 8: Full continúa con entrenamiento, Meta y puesta en marcha; Lite deja 2 a 8 skipped con motivo paquete_lite. Camino puede definirse después de la primera entrega. Solo escribe filas del admin, no activa un paquete contratado ni cambia el teléfono del negocio. 201 {model}.',
+            'para_que'     => 'Da de alta Agentes de IA con paquete full (agente de WhatsApp, por defecto) o lite (agente personal) con flujo_version=2. Ambos empiezan por entregar el agente personal en Preparación: WhatsApp configurado y probado, acceso a ia.comerciocity.com y onboarding completado, y PDF de capacidades enviado. Conserva los números de etapas 1 a 8: el agente de WhatsApp (full) continúa con entrenamiento, Meta y puesta en marcha; el agente personal (lite) deja 2 a 8 skipped con motivo paquete_lite. Camino puede definirse después de la primera entrega. Solo escribe filas del admin, no activa un paquete contratado ni cambia el teléfono del negocio. 201 {model}.',
             'escribe'      => true,
             'peligrosidad' => 'baja',
             'frenos'       => [
@@ -3336,8 +3336,8 @@ return [
             ],
             'parametros'   => [
                 ['nombre' => 'client_id', 'obligatorio' => true, 'validacion' => 'required|integer|min:1', 'que_es' => 'El cliente.'],
-                ['nombre' => 'paquete', 'obligatorio' => false, 'validacion' => 'nullable|string|in:full,lite — default full', 'que_es' => 'Lite incluye los agentes excepto el que atiende los WhatsApp de los clientes. No modifica AiPlan, precios ni el paquete contratado.'],
-                ['nombre' => 'camino', 'obligatorio' => false, 'validacion' => 'nullable|string|in:nuevo,propio', 'que_es' => 'nuevo = línea nueva sin historial; propio = número actual. Solo Full lo necesita antes de iniciar etapas 2 a 8, después de entregar el asistente personal.'],
+                ['nombre' => 'paquete', 'obligatorio' => false, 'validacion' => 'nullable|string|in:full,lite — default full', 'que_es' => 'full = agente de WhatsApp, lite = agente personal. El agente de WhatsApp responde a los clientes del negocio e incluye al agente personal; el agente personal es el que usa el equipo del negocio y no incluye el que atiende los WhatsApp de los clientes. No modifica AiPlan, precios ni el paquete contratado.'],
+                ['nombre' => 'camino', 'obligatorio' => false, 'validacion' => 'nullable|string|in:nuevo,propio', 'que_es' => 'nuevo = línea nueva sin historial; propio = número actual. Solo el paquete full (agente de WhatsApp) lo necesita antes de iniciar etapas 2 a 8, después de entregar el agente personal.'],
             ],
         ],
         'PATCH api/claude/agent-implementations/{id}' => [
@@ -3369,7 +3369,7 @@ return [
             'frenos'       => [
                 'Lista blanca de parámetros: cualquier otra clave es 422.',
                 'Etapa fuera de 1–8: 422 motivo etapa_fuera_de_rango, sin escribir nada.',
-                'En flujo_version=2 no se puede saltear Preparación ni completarla sin la entrega personal. Full no inicia 2 a 8 antes de entregar ni sin camino definido; Lite no admite avanzar esas etapas. 422 motivo avance_no_permitido.',
+                'En flujo_version=2 no se puede saltear Preparación ni completarla sin la entrega personal. El paquete full (agente de WhatsApp) no inicia 2 a 8 antes de entregar ni sin camino definido; el paquete lite (agente personal) no admite avanzar esas etapas. 422 motivo avance_no_permitido.',
                 'Implementación cerrada (completed o cancelled): 409 implementacion_cerrada, sin escribir nada.',
                 'data tiene que ser un objeto (una lista es 422 data_no_es_objeto) y no puede traer whatsapp_ops (422 clave_reservada: es la memoria de la idempotencia de los envíos).',
             ],

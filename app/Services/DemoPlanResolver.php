@@ -29,7 +29,7 @@ class DemoPlanResolver
      * estructura se resolvió: `condiciones_secciones` y `evento_esperado` existen recién desde la
      * v2 (13/8/2026). La v3 (19/8) bifurcó el clip de precios por condicion_fiscal, y la v4
      * (24/8) sumó la sección S0 - Introduccion con el clip 0.1. La const acompaña a la version
-     * del JSON sincronizado. La v7 agrega el asistente personal y el recorrido por chat; la tienda
+     * del JSON sincronizado. La v7 agrega el agente personal y el recorrido por chat; la tienda
      * se muestra en todas las demos. Las v5 y v6 habían sumado el escaneo y el agente de clientes.
      */
     const VERSION_CATALOGO = 7;

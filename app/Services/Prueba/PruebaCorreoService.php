@@ -85,9 +85,9 @@ class PruebaCorreoService
             'texto'  => 'Tu prueba incluye una tienda online conectada a tu sistema. Entrá desde Tienda Online, hacé un pedido de prueba y mirá cómo te llega.',
         ],
         'agente' => [
-            'asunto' => 'Probá tu asistente personal',
-            'titulo' => 'Hablá con tu asistente personal',
-            'texto'  => 'En tu sistema, en Agentes, preguntale a tu Asistente personal cuánto vendiste hoy o pedile que cargue un gasto.',
+            'asunto' => 'Probá tu agente personal',
+            'titulo' => 'Hablá con tu agente personal',
+            'texto'  => 'En tu sistema, en Agentes, preguntale a tu Agente personal cuánto vendiste hoy o pedile que cargue un gasto.',
         ],
     ];
 
@@ -128,12 +128,12 @@ class PruebaCorreoService
             : ($novedades ? self::video_del_paso('ingreso') : null);
         $parrafos  = [
             'Tu sistema está listo para que lo pruebes con datos de ejemplo.',
-            'Tu asistente personal te atiende por WhatsApp en el ' . $asistente['numero'] . '. ' . PruebaAsistenteService::USO,
+            'Tu agente personal te atiende por WhatsApp en el ' . $asistente['numero'] . '. ' . PruebaAsistenteService::USO,
         ];
         if ($recorrido !== null) {
             $parrafos[] = 'Para empezar, abrí «Ver el primer recorrido» al entrar en el sistema. En el Centro de recursos tenés más guías y tutoriales.';
         } elseif ($novedades) {
-            $parrafos[] = 'Adentro del sistema, en Agentes, tenés dos ayudas: Soporte, que soy yo, Martín (te contesto y te paso los videos; pedime un recorrido guiado y te lo muestro en tu pantalla), y tu Asistente personal, al que le preguntás por tu negocio.';
+            $parrafos[] = 'Adentro del sistema, en Agentes, tenés dos ayudas: Soporte, que soy yo, Martín (te contesto y te paso los videos; pedime un recorrido guiado y te lo muestro en tu pantalla), y tu Agente personal, al que le preguntás por tu negocio.';
         }
         $mail = new ComercioCityMail(new ComercioCityMailPayload([
             'subject' => 'Tu prueba de ComercioCity ya está lista',
@@ -141,7 +141,7 @@ class PruebaCorreoService
             'paragraphs' => $parrafos,
             'cta' => ['text' => 'Entrar a mi sistema', 'url' => 'https://' . $hosts['erp_spa']],
             'links' => array_merge(
-                [['text' => 'Escribirle a mi asistente personal por WhatsApp', 'url' => $asistente['url']]],
+                [['text' => 'Escribirle a mi agente personal por WhatsApp', 'url' => $asistente['url']]],
                 $video !== null ? [['text' => 'Ver el video: «' . $video['titulo'] . '»', 'url' => $video['url']]] : []
             ),
             'closing' => 'Equipo de ComercioCity',
