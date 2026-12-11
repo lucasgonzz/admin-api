@@ -16,7 +16,7 @@ use Illuminate\Validation\ValidationException;
  *
  * Prende el modo nuevo en la producción del admin (que es nuestra, no de un cliente) y deja la oferta de implementaciones del 03/12/2026, sin tocar
  * nada a mano en la base:
- *  - precios: sistema de gestión USD 1.200 y tienda online, agentes y agentes full USD 400 cada uno, SIN descuento por combo y con USD 400 «para
+ *  - precios: sistema de gestión USD 1.200 y tienda online, agente personal y agente de WhatsApp USD 400 cada uno, SIN descuento por combo y con USD 400 «para
  *    arrancar». En pesos al dólar de referencia de la oferta ($1.571): $1.885.200 y $628.400. Se escriben sólo si difieren de lo vigente;
  *  - interruptores: `lead_whatsapp_prueba_y_reunion_activa` = '1' y `lead_whatsapp_charla_antes_de_la_demo_activa` = '0';
  *  - opcionalmente, el admin que hace la reunión (`--reunion-admin-id`, Lucas), validando que exista.
@@ -46,7 +46,7 @@ class EmbudoPruebaYReunionCommand extends Command
     /** Precio en pesos del sistema de gestión (USD 1.200 al dólar de referencia $1.571). */
     private const PRECIO_GESTION = 1885200;
 
-    /** Precio en pesos de la tienda, los agentes y los agentes full (USD 400 al dólar de referencia $1.571), y lo necesario para arrancar. */
+    /** Precio en pesos de la tienda, el agente personal y el agente de WhatsApp (USD 400 al dólar de referencia $1.571), y lo necesario para arrancar. */
     private const PRECIO_USD_400 = 628400;
 
     /**
@@ -167,8 +167,8 @@ class EmbudoPruebaYReunionCommand extends Command
             'items' => [
                 ['clave' => 'gestion', 'nombre' => 'Sistema de gestión', 'precio' => self::PRECIO_GESTION],
                 ['clave' => 'tienda', 'nombre' => 'Tienda online', 'precio' => self::PRECIO_USD_400],
-                ['clave' => 'agentes', 'nombre' => 'Agentes (sin el agente de WhatsApp)', 'precio' => self::PRECIO_USD_400],
-                ['clave' => 'agentes_full', 'nombre' => 'Agentes Full (con el agente que contesta tu WhatsApp)', 'precio' => self::PRECIO_USD_400],
+                ['clave' => 'agentes', 'nombre' => 'Agente personal', 'precio' => self::PRECIO_USD_400],
+                ['clave' => 'agentes_full', 'nombre' => 'Agente de WhatsApp', 'precio' => self::PRECIO_USD_400],
             ],
             'tres_juntos'   => ['descuento_porcentaje' => 0],
             'para_arrancar' => self::PRECIO_USD_400,

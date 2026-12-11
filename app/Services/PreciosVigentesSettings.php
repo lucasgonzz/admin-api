@@ -42,7 +42,7 @@ class PreciosVigentesSettings
     /** Tope de meses del descuento de bienvenida. */
     public const MAX_MESES_DESCUENTO = 24;
 
-    /** Claves de los items de implementación que entran en «los tres juntos» (el cuarto item, `agentes_full`, no suma ni descuenta). */
+    /** Claves de los items de implementación que entran en «los tres juntos» (el cuarto item, `agentes_full` (agente de WhatsApp), no suma ni descuenta). */
     public const CLAVES_DE_LOS_TRES_JUNTOS = ['gestion', 'tienda', 'agentes'];
 
     /** Lo que Martín no ofrece nunca (Lucas, 11/12/2026): la financiación y las cuotas las ofrece Lucas en la llamada, si el lead las necesita. */
@@ -87,7 +87,7 @@ class PreciosVigentesSettings
             ],
         ],
         /* Implementación: tres productos al mismo precio; los tres juntos con descuento. No hay combos de dos.
-           Misión embudo-prueba-y-reunion-lucas (3/12/2026): un cuarto item, `agentes_full` (el paquete que incluye al agente que contesta
+           Misión embudo-prueba-y-reunion-lucas (3/12/2026): un cuarto item, `agentes_full` («Agente de WhatsApp» desde el 11/12/2026, el paquete que incluye al agente que contesta
            WhatsApp, con la migración del número), y `para_arrancar`: monto fijo en pesos con el que ya se empieza a trabajar (null = rige el
            porcentaje de anticipo de siempre). Los montos de la oferta nueva no se cambian acá: los escribe el comando `embudo:prueba-y-reunion`.
            🔴 `precio_lista` y `precio` de `tres_juntos` son de SÓLO LECTURA (los calcula `recalcular()`) y suman SÓLO las claves de
@@ -98,8 +98,8 @@ class PreciosVigentesSettings
             'items'               => [
                 ['clave' => 'gestion', 'nombre' => 'Sistema de gestión', 'precio' => 628400],
                 ['clave' => 'tienda', 'nombre' => 'Tienda online', 'precio' => 628400],
-                ['clave' => 'agentes', 'nombre' => 'Agentes', 'precio' => 628400],
-                ['clave' => 'agentes_full', 'nombre' => 'Agentes Full (con el agente que contesta tu WhatsApp)', 'precio' => 628400],
+                ['clave' => 'agentes', 'nombre' => 'Agente personal', 'precio' => 628400],
+                ['clave' => 'agentes_full', 'nombre' => 'Agente de WhatsApp', 'precio' => 628400],
             ],
             'tres_juntos'         => ['descuento_porcentaje' => 30, 'precio_lista' => 1885200, 'precio' => 1319640],
             'para_arrancar'       => null,
@@ -509,7 +509,7 @@ class PreciosVigentesSettings
         }
 
         foreach ($implementaciones['items'] as $item) {
-            /* El cuarto producto (agentes full) sólo se ofrece con la oferta nueva (monto «para arrancar» fijo): sin él, el bloque sale como antes. */
+            /* El cuarto producto (agente de WhatsApp) sólo se ofrece con la oferta nueva (monto «para arrancar» fijo): sin él, el bloque sale como antes. */
             if (! $hay_para_arrancar && ! in_array($item['clave'], self::CLAVES_DE_LOS_TRES_JUNTOS, true)) {
                 continue;
             }
@@ -641,7 +641,7 @@ class PreciosVigentesSettings
         /* Precio de cada item por clave (gestion, tienda, agentes) y si todos coinciden. */
         $precios = [];
         foreach ($implementaciones['items'] as $item) {
-            /* Esta guía es la de la oferta de tres productos: el cuarto (agentes full) sólo aparece en la guía «para arrancar». */
+            /* Esta guía es la de la oferta de tres productos: el cuarto (agente de WhatsApp) sólo aparece en la guía «para arrancar». */
             if (in_array($item['clave'], self::CLAVES_DE_LOS_TRES_JUNTOS, true)) {
                 $precios[$item['clave']] = (float) $item['precio'];
             }
@@ -1145,7 +1145,7 @@ class PreciosVigentesSettings
             $contrato['agentes']['paquetes'][$i]['mensualidad'] = (int) round((float) $paquete['tokens_usd'] * $cotizacion * (1 + $ganancia / 100));
         }
 
-        /* Sólo suman los tres productos de «los tres juntos»: un item más (agentes full) no cambia ni el precio de lista ni el descuento. */
+        /* Sólo suman los tres productos de «los tres juntos»: un item más (agente de WhatsApp) no cambia ni el precio de lista ni el descuento. */
         $lista = 0.0;
         foreach ($contrato['implementaciones']['items'] as $item) {
             if (in_array($item['clave'], self::CLAVES_DE_LOS_TRES_JUNTOS, true)) {
