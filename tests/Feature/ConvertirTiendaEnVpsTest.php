@@ -73,6 +73,17 @@ class ConvertirTiendaEnVpsTest extends TestCase
         $this->assertSame('admin', $tienda->fresh()->carril());
     }
 
+    public function test_al_convertir_saca_public_de_la_api(): void
+    {
+        list($cliente, $tienda) = $this->tienda_shared($this->version('1.6.7'));
+        $tienda->api_url = 'https://api.' . $tienda->domain . '/public';
+        $tienda->save();
+
+        $this->vincular($tienda, $cliente, ['hosting_type' => 'vps', 'dry_run' => false])->assertStatus(200);
+
+        $this->assertSame('https://api.' . $tienda->domain, $tienda->fresh()->api_url);
+    }
+
     private function vincular(ClientEcommerce $tienda, Client $cliente, array $extra)
     {
         return $this->postJson('/api/claude/ecommerce/stores/' . $tienda->id . '/vps-ficha', array_merge([

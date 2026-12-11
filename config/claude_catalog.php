@@ -2523,12 +2523,12 @@ return [
             ],
         ],
         'POST api/claude/ecommerce/stores/{id}/vps-ficha' => [
-            'para_que'     => 'Ata una tienda VPS ya cargada a su ficha del carril (y le carga la versión instalada si no tenía ninguna). No toca ningún servidor.',
+            'para_que'     => 'Ata una tienda VPS ya cargada a su ficha del carril (y le carga la versión instalada si no tenía ninguna). Con hosting_type=vps además marca como del VPS una tienda cargada como shared que se mudó (le saca /public a api_url). No toca ningún servidor.',
             'escribe'      => true,
             'peligrosidad' => 'media',
             'frenos'       => [
                 'Lista blanca de parámetros y confirm_client_name exacto.',
-                'Sólo tiendas de un cliente, del VPS y que no sean de prueba.',
+                'Sólo tiendas de un cliente que no sean de prueba; del VPS, o shared con hosting_type=vps explícito y sin corrida en curso (409).',
                 'No pisa la versión instalada que ya figura.',
                 'dry_run por defecto true.',
             ],
@@ -2537,6 +2537,7 @@ return [
                 ['nombre' => 'confirm_client_name', 'obligatorio' => true, 'validacion' => 'required|string|max:190', 'que_es' => 'El nombre exacto del cliente dueño de la tienda.'],
                 ['nombre' => 'ficha', 'obligatorio' => true, 'validacion' => 'required|string|max:40; minúsculas, números y guiones', 'que_es' => 'Nombre de la ficha del carril.'],
                 ['nombre' => 'version_instalada', 'obligatorio' => false, 'validacion' => 'nullable|string|max:40; versión publicada', 'que_es' => 'Versión que la tienda ya tiene; sólo se escribe si no figuraba ninguna.'],
+                ['nombre' => 'hosting_type', 'obligatorio' => false, 'validacion' => 'nullable|string|in:vps', 'que_es' => 'Sólo para una tienda cargada como shared que se mudó al VPS: la convierte.'],
                 ['nombre' => 'dry_run', 'obligatorio' => false, 'validacion' => 'nullable|boolean', 'que_es' => 'Default true.'],
             ],
         ],

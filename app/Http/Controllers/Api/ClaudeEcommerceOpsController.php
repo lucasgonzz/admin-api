@@ -243,7 +243,7 @@ class ClaudeEcommerceOpsController extends Controller
     ];
 
     /** Lista blanca de POST claude/ecommerce/stores/{id}/vps-ficha. */
-    const PARAMETROS_DE_LA_FICHA = ['confirm_client_name', 'ficha', 'version_instalada', 'dry_run'];
+    const PARAMETROS_DE_LA_FICHA = ['confirm_client_name', 'ficha', 'version_instalada', 'hosting_type', 'dry_run'];
 
     /** Lista blanca de POST claude/ecommerce/vps-runs (inicio de una corrida del carril). */
     const PARAMETROS_DE_LA_CORRIDA_VPS = ['client_id', 'confirm_client_name', 'version', 'ficha', 'operacion'];
@@ -1680,9 +1680,12 @@ class ClaudeEcommerceOpsController extends Controller
 
     /**
      * POST claude/ecommerce/stores/{id}/vps-ficha — ata una tienda VPS ya cargada a su ficha del
-     * carril y, si no tenía versión instalada, se la carga.
+     * carril y, si no tenía versión instalada, se la carga. Con `hosting_type=vps` además marca como
+     * del VPS una tienda cargada como de hosting compartido (la que se acaba de mudar): sin eso el
+     * pipeline la seguiría "actualizando" en el hosting viejo.
      *
-     * @param Request    $request Body: confirm_client_name, ficha, version_instalada?, dry_run?.
+     * @param Request    $request Body: confirm_client_name, ficha, version_instalada?,
+     *                            hosting_type? (sólo `vps`), dry_run?.
      * @param int|string $id      Id de `client_ecommerces`.
      *
      * @return \Illuminate\Http\JsonResponse
@@ -1698,6 +1701,7 @@ class ClaudeEcommerceOpsController extends Controller
             'confirm_client_name' => 'required|string|max:190',
             'ficha'               => 'required|string|max:40',
             'version_instalada'   => 'nullable|string|max:40',
+            'hosting_type'        => 'nullable|string|in:vps',
             'dry_run'             => 'nullable|boolean',
         ]);
         if ($invalido !== null) {
@@ -1719,8 +1723,16 @@ class ClaudeEcommerceOpsController extends Controller
             return $rechazo;
         }
 
-        if (! $tienda->is_vps()) {
-            return $this->error_422('La tienda no está en el VPS: no lleva ficha del carril. No se escribió nada.');
+        /* Mudanza: una tienda del hosting compartido sólo pasa al VPS si se lo pide explícitamente. */
+        $convierte = ! $tienda->is_vps();
+        if ($convierte && $this->texto_o_null($request->input('hosting_type')) !== 'vps') {
+            return $this->error_422('La tienda no está en el VPS: no lleva ficha del carril. Si se mudó, repetí con '
+                . 'hosting_type=vps. No se escribió nada.');
+        }
+
+        /* Una corrida del pipeline en curso está desplegando en el hosting viejo: no se cambia de carril debajo. */
+        if ($convierte && $tienda->installations()->whereIn('status', self::ESTADOS_QUE_OCUPAN_LA_TIENDA)->exists()) {
+            return response()->json(['error' => 'La tienda tiene una corrida en curso. No se escribió nada.'], 409);
         }
 
         if ($tienda->is_prueba()) {
@@ -1748,6 +1760,15 @@ class ClaudeEcommerceOpsController extends Controller
         $datos        = (array) $tienda->ecommerce_setup_data;
         $vps          = isset($datos['vps']) && is_array($datos['vps']) ? $datos['vps'] : [];
         $datos['vps'] = array_merge($vps, $this->datos_de_la_ficha($ficha));
+        if ($convierte) {
+            $datos['hosting_type'] = 'vps';
+        }
+
+        /* El hosting compartido sirve la API bajo /public; el VPS, desde la raíz. */
+        $api_url = (string) $tienda->api_url;
+        if ($convierte) {
+            $api_url = preg_replace('#/public/?$#', '', $api_url);
+        }
 
         /* La versión sólo se carga si la tienda no tenía: la que ya figura la escribió una corrida. */
         $carga_version = $version !== null && $tienda->ecommerce_version_id === null;
@@ -1759,6 +1780,9 @@ class ClaudeEcommerceOpsController extends Controller
 
         if (! $dry_run) {
             $tienda->ecommerce_setup_data = $datos;
+            if ($convierte) {
+                $tienda->api_url = $api_url;
+            }
             if ($carga_version) {
                 $tienda->ecommerce_version_id = (int) $version->id;
             }
@@ -1771,6 +1795,8 @@ class ClaudeEcommerceOpsController extends Controller
             'client_id'           => (int) $client->id,
             'client_name'         => $client->name,
             'ficha'               => $ficha,
+            'convierte_a_vps'     => $convierte,
+            'api_url'             => $api_url,
             'carga_la_version'    => $carga_version,
             'version_instalada'   => $carga_version ? $version->compact_payload() : null,
             'nota'                => $dry_run
