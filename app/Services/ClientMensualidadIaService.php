@@ -30,8 +30,6 @@ use Illuminate\Support\Facades\Schema;
  *
  * Tolera el deploy a medias: si las columnas nuevas todavía no existen, lee y escribe como si no hubiera
  * confirmación (no se cobra nada) y no intenta escribirlas.
- *
- * PHP 7.4: sin `?->`, `match`, `str_contains`, argumentos nombrados, etc.
  */
 class ClientMensualidadIaService
 {
