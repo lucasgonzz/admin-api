@@ -623,10 +623,36 @@ class CobranzasMensualidadService
 
             if (! ($fila->importado && ! $quedan_pagos)) {
                 $this->recalcular_por_pagos($fila);
+
+                $this->liberar_esperado_con_paquete($fila, $quedan_pagos);
             }
         }
 
         return $this->estado_del_mes($client, $periodo);
+    }
+
+    /**
+     * Un mes que vuelve a pendiente sin pagos suelta el importe y el desglose del paquete de IA que se habían
+     * congelado al registrar el pago: se recalculan en vivo (tabla y factura coinciden). Sólo toca lo que
+     * congeló este cobro (tiene desglose del paquete), no un importe manual, importado o facturado.
+     *
+     * @param MensualidadPeriodo $fila
+     * @param bool               $quedan_pagos Si el mes todavía tiene algún pago.
+     *
+     * @return void
+     */
+    protected function liberar_esperado_con_paquete(MensualidadPeriodo $fila, bool $quedan_pagos): void
+    {
+        if ($quedan_pagos || $fila->importado || $fila->estado !== MensualidadPeriodo::ESTADO_PENDIENTE
+            || $fila->monto_esperado === null || ! ClientMensualidadIaService::columnas_listas()
+            || $this->ia()->paquete_para_tabla($this->ia()->detalle_array($fila->getAttribute('detalle'))) === null
+            || $this->factura_autorizada_de((int) $fila->client_id, (string) $fila->periodo) !== null) {
+            return;
+        }
+
+        $fila->monto_esperado = null;
+        $fila->detalle = null;
+        $fila->save();
     }
 
     /**
@@ -656,6 +682,11 @@ class CobranzasMensualidadService
 
         if ($monto_esperado !== null) {
             $fila->monto_esperado = round($monto_esperado, 2);
+
+            // Un importe puesto a mano ya no es el cálculo con paquete: se suelta el desglose congelado.
+            if (ClientMensualidadIaService::columnas_listas()) {
+                $fila->detalle = null;
+            }
         }
 
         $fila->save();

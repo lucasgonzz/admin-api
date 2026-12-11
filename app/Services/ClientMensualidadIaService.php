@@ -4,9 +4,11 @@ namespace App\Services;
 
 use App\Helpers\AppTime;
 use App\Models\AdminSetting;
+use App\Models\AiPlan;
 use App\Models\Client;
 use App\Models\MensualidadPeriodo;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
@@ -247,7 +249,218 @@ class ClientMensualidadIaService
                 'client_id' => (int) $client->id,
                 'error'     => mb_substr($e->getMessage(), 0, 200),
             ]);
+
+            return;
         }
+
+        // Activar o quitar Agentes de IA cambia qué paquete se cobra desde este mes.
+        $this->registrar_observacion($client);
+    }
+
+    /**
+     * ¿Existe la columna del historial mensual del paquete? (deploy antes que la migración).
+     *
+     * @return bool
+     */
+    public static function historial_listo(): bool
+    {
+        static $listos = [];
+
+        $conexion = DB::getDefaultConnection();
+
+        if (! isset($listos[$conexion])) {
+            try {
+                $listos[$conexion] = Schema::hasColumn('clients', 'ai_paquete_historial');
+            } catch (\Throwable $e) {
+                return false;
+            }
+        }
+
+        return $listos[$conexion];
+    }
+
+    /**
+     * Anota en el historial mensual qué paquete se cobra desde el mes corriente. Nunca lanza.
+     *
+     * Se lee el cliente FRESCO con lock dentro de una transacción corta (no pisa otros cambios ni se cruza con
+     * otra observación) y no hay IO remoto adentro. Sólo guarda transiciones: la misma clave del mes se
+     * actualiza (un mes abierto ve el cambio), una transición idéntica a la anterior no se repite y no se
+     * registra un null inicial. Un cliente ya asignado sin historial arranca con su primera observación activa.
+     *
+     * @param Client $client Cliente cuyo paquete o confirmación cambió.
+     *
+     * @return void
+     */
+    public function registrar_observacion(Client $client): void
+    {
+        if (! self::historial_listo() || ! self::columnas_listas()) {
+            return;
+        }
+
+        try {
+            $nuevo = DB::transaction(function () use ($client) {
+                $fresco = Client::where('id', $client->id)->lockForUpdate()->first();
+
+                if ($fresco === null) {
+                    return null;
+                }
+
+                $historial = $fresco->ai_paquete_historial;
+                $historial = is_array($historial) ? $historial : [];
+                $resultado = self::aplicar_transicion($historial, AppTime::now()->format('Y-m'), $this->snapshot_de($fresco));
+
+                if ($resultado !== $historial) {
+                    Client::where('id', $fresco->id)->update([
+                        'ai_paquete_historial' => $resultado === [] ? null : json_encode($resultado),
+                    ]);
+                }
+
+                return $resultado;
+            });
+
+            if ($nuevo !== null) {
+                $client->setAttribute('ai_paquete_historial', $nuevo === [] ? null : $nuevo);
+                $client->syncOriginalAttribute('ai_paquete_historial');
+            }
+        } catch (\Throwable $e) {
+            Log::warning('ClientMensualidadIaService: no se pudo anotar el historial del paquete de IA.', [
+                'client_id' => (int) $client->id,
+                'error'     => mb_substr($e->getMessage(), 0, 200),
+            ]);
+        }
+    }
+
+    /**
+     * El paquete que se cobra HOY al cliente como `{nombre, precio_usd}`, o null si no corresponde cobrar.
+     *
+     * @param Client $client
+     *
+     * @return array{nombre: string, precio_usd: float}|null
+     */
+    protected function snapshot_de(Client $client)
+    {
+        if ($client->ai_plan_id === null || $client->getAttribute('agentes_ia_confirmada') !== true) {
+            return null;
+        }
+
+        $plan = AiPlan::find($client->ai_plan_id);
+
+        if ($plan === null || (float) $plan->precio_usd <= 0) {
+            return null;
+        }
+
+        return ['nombre' => (string) $plan->nombre, 'precio_usd' => (float) $plan->precio_usd];
+    }
+
+    /**
+     * Aplica al historial la observación del mes: pura, sin base ni reloj.
+     *
+     * @param array<string, array|null>                     $historial Transiciones por 'YYYY-MM'.
+     * @param string                                        $mes       Mes corriente 'YYYY-MM'.
+     * @param array{nombre: string, precio_usd: float}|null $estado    Lo que se cobra hoy (null = nada).
+     *
+     * @return array<string, array|null>
+     */
+    public static function aplicar_transicion(array $historial, string $mes, $estado): array
+    {
+        ksort($historial);
+
+        // Último estado conocido ANTES de este mes (null = «no se cobra»).
+        $previo = null;
+        $hay_previo = false;
+        foreach ($historial as $clave => $valor) {
+            if ((string) $clave < $mes) {
+                $previo = $valor;
+                $hay_previo = true;
+            }
+        }
+
+        // Sin nada que cerrar no se registra un null inicial; una transición idéntica a la anterior tampoco se repite.
+        if (($estado === null && ! $hay_previo) || ($hay_previo && self::mismo_paquete($previo, $estado))) {
+            unset($historial[$mes]);
+
+            return $historial;
+        }
+
+        $historial[$mes] = $estado;
+        ksort($historial);
+
+        return $historial;
+    }
+
+    /**
+     * ¿Dos estados de paquete son el mismo (nombre y precio USD, o ambos null)?
+     *
+     * @param array|null $a
+     * @param array|null $b
+     *
+     * @return bool
+     */
+    protected static function mismo_paquete($a, $b): bool
+    {
+        if (! is_array($a) || ! is_array($b)) {
+            return ! is_array($a) && ! is_array($b);
+        }
+
+        return (string) ($a['nombre'] ?? '') === (string) ($b['nombre'] ?? '')
+            && abs((float) ($a['precio_usd'] ?? 0) - (float) ($b['precio_usd'] ?? 0)) < 0.005;
+    }
+
+    /**
+     * El cargo del paquete para un mes: del mes corriente en adelante el precio vivo; de un mes pasado el
+     * último registro mensual <= ese mes con la cotización de hoy (sin registro = no se retrocobra).
+     *
+     * @param Client $client
+     * @param string $periodo       'YYYY-MM'.
+     * @param string $mes_corriente 'YYYY-MM'.
+     *
+     * @return array{nombre: string, precio_usd: float, cotizacion: float|null, importe: float|null}|null
+     */
+    public function cargo_del_mes(Client $client, string $periodo, string $mes_corriente)
+    {
+        if ($periodo >= $mes_corriente) {
+            return $this->cargo_de($client);
+        }
+
+        $historial = $client->getAttribute('ai_paquete_historial');
+
+        if (! is_array($historial) || $historial === []) {
+            return null;
+        }
+
+        ksort($historial);
+        $vigente = null;
+        foreach ($historial as $clave => $valor) {
+            if ((string) $clave <= $periodo) {
+                $vigente = $valor;
+            }
+        }
+
+        if (! is_array($vigente) || (float) ($vigente['precio_usd'] ?? 0) <= 0) {
+            return null;
+        }
+
+        return $this->armar_cargo((string) ($vigente['nombre'] ?? ''), (float) $vigente['precio_usd']);
+    }
+
+    /**
+     * Pesifica un paquete con la cotización vigente.
+     *
+     * @param string $nombre
+     * @param float  $precio_usd
+     *
+     * @return array{nombre: string, precio_usd: float, cotizacion: float|null, importe: float|null}
+     */
+    protected function armar_cargo(string $nombre, float $precio_usd): array
+    {
+        $cotizacion = $this->cotizacion();
+
+        return [
+            'nombre'     => $nombre,
+            'precio_usd' => $precio_usd,
+            'cotizacion' => $cotizacion['valor'],
+            'importe'    => $cotizacion['valor'] !== null ? round($precio_usd * $cotizacion['valor'], 2) : null,
+        ];
     }
 
     /**
@@ -272,23 +485,15 @@ class ClientMensualidadIaService
             return null;
         }
 
-        $cotizacion = $this->cotizacion();
-        $precio = (float) $plan->precio_usd;
-
-        return [
-            'nombre'     => (string) $plan->nombre,
-            'precio_usd' => $precio,
-            'cotizacion' => $cotizacion['valor'],
-            'importe'    => $cotizacion['valor'] !== null ? round($precio * $cotizacion['valor'], 2) : null,
-        ];
+        return $this->armar_cargo((string) $plan->nombre, (float) $plan->precio_usd);
     }
 
     /**
      * Lo que se espera cobrar de un mes: lo congelado en la fila, si no el importe de la Factura C
      * autorizada, si no el cálculo vivo.
      *
-     * El cálculo vivo suma el paquete sólo del mes corriente en adelante: un mes pasado sin registro no
-     * recibe el cargo retroactivo.
+     * El cálculo vivo suma el paquete del mes corriente en adelante con el precio vivo; un mes pasado usa el
+     * historial mensual del paquete, y sin registro no recibe el cargo retroactivo.
      *
      * @param Client                  $client
      * @param string                  $periodo 'YYYY-MM'.
@@ -314,7 +519,7 @@ class ClientMensualidadIaService
     }
 
     /**
-     * El cálculo vivo de un mes: base del ERP más el paquete (del mes corriente en adelante).
+     * El cálculo vivo de un mes: base del ERP más el paquete que correspondía a ese mes (ver `cargo_del_mes`).
      *
      * @param Client $client
      * @param string $periodo
@@ -326,7 +531,7 @@ class ClientMensualidadIaService
     {
         $base = $client->total_mensualidad !== null ? (float) $client->total_mensualidad : null;
 
-        $cargo = $periodo >= $mes_corriente ? $this->cargo_de($client) : null;
+        $cargo = $this->cargo_del_mes($client, $periodo, $mes_corriente);
 
         if ($cargo === null) {
             return ['monto' => $base, 'detalle' => null];
@@ -355,8 +560,11 @@ class ClientMensualidadIaService
     {
         $fila = MensualidadPeriodo::where('client_id', $client->id)->where('periodo', $periodo)->first();
 
+        /* Un mes parcial o pagado, o uno que conserva el desglose del paquete congelado (por ejemplo un pendiente
+         * al que no se le liberó el esperado), se factura por lo mismo que muestra la tabla. */
         if ($fila !== null && $fila->monto_esperado !== null
-            && in_array($fila->estado, [MensualidadPeriodo::ESTADO_PARCIAL, MensualidadPeriodo::ESTADO_PAGADO], true)) {
+            && (in_array($fila->estado, [MensualidadPeriodo::ESTADO_PARCIAL, MensualidadPeriodo::ESTADO_PAGADO], true)
+                || $this->paquete_para_tabla($this->detalle_array($fila->getAttribute('detalle'))) !== null)) {
             return [
                 'total'   => round((float) $fila->monto_esperado, 2),
                 'detalle' => $this->detalle_array($fila->getAttribute('detalle')),

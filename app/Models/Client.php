@@ -56,6 +56,14 @@ class Client extends Model
                 $client->agentes_ia_confirmada = null;
             }
         });
+
+        /* Cambió el paquete asignado: se anota qué paquete se cobra desde este mes (historial mensual del paquete
+         * de IA). Nunca lanza; sólo mira cuando `ai_plan_id` cambió. */
+        static::saved(function (Client $client) {
+            if ($client->wasChanged('ai_plan_id')) {
+                app(\App\Services\ClientMensualidadIaService::class)->registrar_observacion($client);
+            }
+        });
     }
 
     protected $guarded = [];
@@ -109,6 +117,8 @@ class Client extends Model
         'ai_plan_id'                => 'integer',
         // Última confirmación del sistema del cliente sobre Agentes de IA (true/false; null = sin confirmar).
         'agentes_ia_confirmada'     => 'boolean',
+        // Transiciones mensuales del paquete de IA cobrable: {'YYYY-MM': {nombre, precio_usd}|null}.
+        'ai_paquete_historial'      => 'array',
         'ai_image_plan_id'          => 'integer',
         'ai_plan_synced_at'         => 'datetime',
         /* Contrato del cliente (misión modulo-cobranzas, 18/9/2026): los mismos casts que tiene
