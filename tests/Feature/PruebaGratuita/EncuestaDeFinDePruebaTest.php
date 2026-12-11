@@ -205,7 +205,7 @@ class EncuestaDeFinDePruebaTest extends BaseDeLaPrueba
         /* La página: las preguntas, las cinco estrellas y nada de terceros. */
         $pagina = $this->get($ruta)->assertOk();
         $pagina->assertSee('¿Te resultó fácil empezar a usar el sistema?', false);
-        $pagina->assertSee('los Agentes (Soporte y tu Asistente personal)', false);
+        $pagina->assertSee('los Agentes (Soporte y tu Agente personal)', false);
         $pagina->assertSee('¿La atención fue buena?', false);
         $pagina->assertSee('name="estrellas"', false);
         $pagina->assertSee('name="comentario"', false);

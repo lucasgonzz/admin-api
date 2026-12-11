@@ -526,7 +526,7 @@ class DemoDirectaCorreoPrimeroTest extends TestCase
 
         $bloque = $this->contexto($this->crear_lead());
 
-        $this->assertStringContainsString('Asistente personal para probar durante la demo: NO DISPONIBLE todavia', $bloque);
+        $this->assertStringContainsString('Agente personal para probar durante la demo: NO DISPONIBLE todavia', $bloque);
         $this->assertStringContainsString('No lo menciones ni prometas un numero', $bloque);
         $this->assertStringNotContainsString('DISPONIBLE (', $bloque);
         $this->assertStringNotContainsString('+1 201', $bloque);
@@ -544,7 +544,7 @@ class DemoDirectaCorreoPrimeroTest extends TestCase
 
         $bloque = $this->contexto($this->crear_lead());
 
-        $this->assertStringContainsString('Asistente personal para probar durante la demo: DISPONIBLE (+1 201 555 0123)', $bloque);
+        $this->assertStringContainsString('Agente personal para probar durante la demo: DISPONIBLE (+1 201 555 0123)', $bloque);
         $this->assertStringContainsString('numero dedicado del asistente', $bloque);
         $this->assertStringContainsString('un chat separado del comercial', $bloque);
         $this->assertStringNotContainsString('este mismo numero de ComercioCity funciona como su asistente', $bloque);

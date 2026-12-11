@@ -166,7 +166,7 @@ class SieteDiasDeLaPruebaTest extends BaseDeLaPrueba
 
             return $mail->payload->subject === 'Tu prueba de ComercioCity termina en 3 días'
                 && strpos($html, 'Mientras tanto, lo próximo para probar:') !== false
-                && strpos($html, 'preguntale a tu Asistente personal') !== false
+                && strpos($html, 'preguntale a tu Agente personal') !== false
                 && strpos($html, PruebaVideoCatalogoService::URLS_APROBADAS['09']) !== false;
         });
         /* Ese paso no contó como enviado: salió por WhatsApp al día siguiente, una sola vez. */
