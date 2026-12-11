@@ -451,10 +451,11 @@ class AgentImplementationService
         if ($status === AgentImplementationStage::STATUS_COMPLETED && ! $entrega['completa']) {
             throw new \DomainException('Falta completar la primera entrega: ' . implode(', ', $entrega['pendientes']) . '. No se escribió nada.');
         }
-        // El PDF se entrega después de dejar funcional el asistente y completar el contexto del negocio.
-        if (($merged['pdf_agentes_enviado'] ?? false) === true
-            && (! $entrega['instancias'][0]['completa'] || ! $entrega['instancias'][1]['completa'] || ! $this->es_url_de_guia($merged['pdf_agentes_url'] ?? null))) {
-            throw new \DomainException('Antes de registrar el PDF enviado, completá WhatsApp y onboarding y anotá la URL HTTPS del PDF. No se escribió nada.');
+        // El PDF es un hito independiente: se puede registrar en cualquier momento de la etapa 1, sin esperar
+        // WhatsApp ni onboarding (completar la etapa sigue exigiendo todos los hitos, ver arriba). Lo único que
+        // se exige al registrarlo es la URL HTTPS de la guía terminada en .pdf.
+        if (($merged['pdf_agentes_enviado'] ?? false) === true && ! $this->es_url_de_guia($merged['pdf_agentes_url'] ?? null)) {
+            throw new \DomainException('Para registrar el PDF enviado anotá la URL HTTPS del PDF (terminada en .pdf). No se escribió nada.');
         }
     }
 

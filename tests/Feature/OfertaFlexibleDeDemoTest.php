@@ -335,7 +335,7 @@ class OfertaFlexibleDeDemoTest extends TestCase
 
         $prompt = '';
         Http::assertSent(function ($request) use (&$prompt) {
-            if (strpos($request->url(), 'api.anthropic.com') === false) {
+            if (strpos($request->url(), 'api.deepseek.com') === false) {
                 return false;
             }
 
@@ -362,7 +362,7 @@ class OfertaFlexibleDeDemoTest extends TestCase
         Queue::fake();
 
         Http::fake([
-            'api.anthropic.com/*' => Http::response([
+            'api.deepseek.com/*' => Http::response([
                 'stop_reason' => 'end_turn',
                 'content'     => [[
                     'type' => 'text',

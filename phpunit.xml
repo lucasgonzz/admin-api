@@ -60,9 +60,13 @@
         <!-- El token real de Hostinger vive en una variable de entorno de esta máquina: con force="true" 
              ningún test lo ve (tests/TestCase.php también lo vacía en config). -->
         <env name="HOSTINGER_API_TOKEN" value="" force="true"/>
-        <!-- Lo mismo con la clave de DeepSeek (misión leads-agente-deepseek): si algún día existe como variable
-             de entorno de esta máquina, los tests del agente de leads que stubean solo api.anthropic.com
-             pasarían a hablar con DeepSeek. Los que quieren DeepSeek la cargan ellos con config(). -->
-        <env name="DEEPSEEK_API_KEY" value="" force="true"/>
+        <!-- La clave de DeepSeek de los tests es FALSA y no vacía (misión producto-sin-anthropic, 8/12/2026): los flujos
+             de IA del admin hablan sólo con DeepSeek y, sin clave, no hacen nada; con una clave falsa corren su camino
+             real contra un Http::fake(). Nada sale a internet: HttpFactorySinSalida frena todo lo que ningún fake
+             atiende y SIEMPRE frena a Anthropic. Con force="true" tampoco se cuela la clave real de esta máquina. -->
+        <env name="DEEPSEEK_API_KEY" value="sk-deepseek-falsa-de-tests" force="true"/>
+        <!-- La clave ANTIGUA de Anthropic ya no la lee nadie: se vacía para que una variable de esta máquina no
+             llegue a ningún test (los de configuración legada la cargan ellos con config()). -->
+        <env name="ANTHROPIC_API_KEY" value="" force="true"/>
     </php>
 </phpunit>

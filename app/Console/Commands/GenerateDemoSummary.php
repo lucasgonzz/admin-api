@@ -7,8 +7,7 @@ use App\Helpers\AppTime;
 use App\Services\LeadDemoSettings;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
-use Illuminate\Http\Client\PendingRequest;
-use Illuminate\Support\Facades\Http;
+use App\Services\DeepSeekClient;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -229,75 +228,44 @@ class GenerateDemoSummary extends Command
     }
 
     /**
-     * Envía el historial a Claude y devuelve el array con el resumen estructurado.
+     * Envía el historial a DeepSeek Flash y devuelve el array con el resumen estructurado.
      *
-     * Claude debe responder ÚNICAMENTE con un JSON válido con las claves:
+     * El modelo debe responder ÚNICAMENTE con un JSON válido con las claves:
      * resumen_textual, empresa, situacion_actual, funcionalidades, puntos_dolor,
      * precio_sugerido y temperatura.
      *
-     * Usa la misma configuración HTTP que LeadAiService (API key, headers, timeout, TLS).
+     * Usa `DeepSeekClient` (clave Bearer, timeout, TLS y modelo en un solo lugar).
      *
      * @param string $user_content Historial de mensajes del lead.
      *
-     * @throws \RuntimeException Si la API key no está configurada, falla la llamada,
-     *                           o Claude no devuelve JSON válido.
+     * @throws \RuntimeException Si la clave de DeepSeek no está configurada, falla la llamada,
+     *                           o el modelo no devuelve JSON válido.
      *
      * @return array Array PHP con las 7 claves del resumen estructurado.
      */
     protected function call_claude(string $user_content): array
     {
-        /* Validar que la API key esté configurada. */
-        $api_key = (string) config('services.anthropic.api_key');
-        if ($api_key === '') {
-            throw new \RuntimeException('ANTHROPIC_API_KEY no está configurada.');
-        }
+        /* Validar que la clave de DeepSeek esté configurada (no hay otro proveedor al que caer). */
+        DeepSeekClient::exigir_clave();
 
-        /* Construir cliente HTTP con la misma configuración que LeadAiService. */
-        $http = Http::withHeaders([
-            'x-api-key'         => $api_key,
-            'anthropic-version' => '2023-06-01',
-            'content-type'      => 'application/json',
-        ])->timeout(90);
-
-        /* Configuración TLS según entorno (cacert para WAMP en Windows). */
-        $verify_ssl = (bool) config('services.anthropic.verify_ssl', true);
-        $ca_bundle  = config('services.anthropic.ca_bundle');
-        if (! $verify_ssl) {
-            $http = $http->withoutVerifying();
-        } elseif (is_string($ca_bundle) && $ca_bundle !== '' && is_file($ca_bundle)) {
-            $http = $http->withOptions(['verify' => $ca_bundle]);
-        }
-
-        /* Modelo configurable, con fallback al sonnet actual. */
-        $model = (string) config('services.anthropic.model', 'claude-sonnet-4-20250514');
-
-        $response = $http->post('https://api.anthropic.com/v1/messages', [
-            'model'      => $model,
+        /* DeepSeek Flash: mismo cliente, headers y TLS que el resto del admin (ver DeepSeekClient). */
+        $response = DeepSeekClient::enviar(DeepSeekClient::FLASH, [
             /* max_tokens aumentado a 1000 para dar espacio al JSON estructurado de 7 claves. */
             'max_tokens' => 1000,
             'system'     => self::SYSTEM_PROMPT,
             'messages'   => [
                 ['role' => 'user', 'content' => $user_content],
             ],
-        ]);
+        ], 90, 'resumen_de_demo');
 
         if ($response->failed()) {
             throw new \RuntimeException(
-                'Error Anthropic HTTP ' . $response->status() . ': ' . $response->body()
+                'Error DeepSeek HTTP ' . $response->status() . ': ' . $response->body()
             );
         }
 
-        /* Concatenar todos los bloques de texto de la respuesta. */
-        $body = $response->json();
-        $raw  = '';
-        if (isset($body['content']) && is_array($body['content'])) {
-            foreach ($body['content'] as $block) {
-                if (is_array($block) && isset($block['text'])) {
-                    $raw .= (string) $block['text'];
-                }
-            }
-        }
-        $raw = trim($raw);
+        /* Concatenar los bloques de texto de la respuesta (sin el razonamiento). */
+        $raw = trim(DeepSeekClient::texto_de($response->json()));
 
         /* Limpiar posibles backticks de markdown que Claude podría agregar. */
         $raw = preg_replace('/```(?:json)?\s*([\s\S]*?)\s*```/i', '$1', $raw);
@@ -316,7 +284,7 @@ class GenerateDemoSummary extends Command
             }
         }
 
-        throw new \RuntimeException('Claude no devolvió JSON válido: ' . $raw);
+        throw new \RuntimeException('DeepSeek no devolvió JSON válido: ' . $raw);
     }
 
     /**

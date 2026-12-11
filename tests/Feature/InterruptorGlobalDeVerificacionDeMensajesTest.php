@@ -433,7 +433,7 @@ class InterruptorGlobalDeVerificacionDeMensajesTest extends TestCase
     {
         $this->sembrar_prompt_y_protocolo();
         Http::fake([
-            'api.anthropic.com/*' => Http::response([
+            'api.deepseek.com/*' => Http::response([
                 'stop_reason' => 'end_turn',
                 'content'     => [[
                     'type' => 'text',

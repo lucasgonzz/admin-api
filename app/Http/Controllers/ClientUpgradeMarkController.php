@@ -13,7 +13,7 @@ use Illuminate\Validation\Rule;
  * 25/11/2026, contrato C6). Las usan admin-spa (columna, botón y pestaña del cliente), OpenClaw (informe de las
  * 9:00 y 19:00) y `misiones_cc.py publicar-marcas`. La lógica vive en `ClientUpgradeMarkService`.
  *
- * Las tres rutas van en el grupo `auth:sanctum` + `admin.solo_leads`; con el token de un agente quedan `lectura`
+ * Las cuatro rutas van en el grupo `auth:sanctum` + `admin.solo_leads`; con el token de un agente quedan `lectura`
  * (GET) y `escritura` (POST/PATCH), sin código de confirmación y auditadas por `PanelAgentGuard`.
  */
 class ClientUpgradeMarkController extends BaseController
@@ -64,13 +64,43 @@ class ClientUpgradeMarkController extends BaseController
             'commits.*' => ['required', 'string', 'regex:/^[0-9a-f]{40}$/'],
             'merged_at' => 'sometimes|nullable|date',
             'support_ticket_id' => 'sometimes|nullable|integer|min:1',
+            // Texto para el dueño (aviso de tienda): los dos juntos o ninguno. Sin `sometimes`: con él,
+            // `required_with` no correría sobre la clave que falta.
+            'owner_notice_title' => 'nullable|string|min:3|max:120|required_with:owner_notice_body',
+            'owner_notice_body' => 'nullable|string|min:3|max:600|required_with:owner_notice_title',
         ]);
+        if (! empty($data['owner_notice_title']) || ! empty($data['owner_notice_body'])) {
+            abort_unless(($data['target'] ?? 'sistema') === 'tienda', 422, 'El texto para el dueño es sólo de las marcas de tienda.');
+        }
         $key = $data['external_key'] ?? null;
         $data['source'] = $key !== null && strncmp($key, 'cc:', 3) === 0 ? 'claude_code' : 'manual';
         list($mark, $created) = $service->create_or_get($data);
 
         return response()->json(['mark' => $this->fullModel('client_upgrade_mark', $mark->id)->to_api_array(), 'created' => $created],
             $created ? 201 : 200);
+    }
+
+    /**
+     * Carga o borra el texto para el dueño de una marca de tienda. Es lo ÚNICO que se puede editar de una marca:
+     * cualquier otro campo del cuerpo es 422. Las dos claves tienen que venir (con null las dos, se borra).
+     *
+     * @param Request                  $request
+     * @param int|string               $id
+     * @param ClientUpgradeMarkService $service
+     *
+     * @return \Illuminate\Http\JsonResponse
+     */
+    public function update(Request $request, $id, ClientUpgradeMarkService $service)
+    {
+        $extra = array_diff(array_keys($request->all()), ['owner_notice_title', 'owner_notice_body']);
+        abort_unless($extra === [], 422, 'Sólo se puede cambiar el texto para el dueño.');
+        $data = $request->validate([
+            'owner_notice_title' => 'present|nullable|string|min:3|max:120|required_with:owner_notice_body',
+            'owner_notice_body' => 'present|nullable|string|min:3|max:600|required_with:owner_notice_title',
+        ]);
+        $mark = $service->set_owner_notice(ClientUpgradeMark::findOrFail($id), $data['owner_notice_title'], $data['owner_notice_body']);
+
+        return response()->json(['mark' => $this->fullModel('client_upgrade_mark', $mark->id)->to_api_array()]);
     }
 
     /**

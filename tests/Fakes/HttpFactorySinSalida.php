@@ -27,6 +27,13 @@ use Illuminate\Http\Client\Factory;
  * `storage/logs/http-frenado-en-tests.log` al terminar el test, para que un test que se tragó la
  * excepción —la aplicación atrapa `\Throwable` casi en todas partes— no pase desapercibido.
  *
+ * 🔴 ANTHROPIC SE FRENA SIEMPRE (misión producto-sin-anthropic, 8/12/2026). Ningún componente de ComercioCity le
+ * habla a Anthropic. Un pedido a `anthropic.com` o a cualquier subdominio suyo se frena AUNQUE haya un
+ * `Http::fake()` que lo atienda (incluido el comodín `'*'`): antes ese fake devolvía una respuesta falsa y el test
+ * quedaba en verde, que es justo lo que escondió que los flujos de IA corrieran por Claude. Se compara el HOST, no
+ * un pedazo de la URL: el endpoint compatible de DeepSeek vive en `api.deepseek.com/anthropic/...` y pasa. El pedido
+ * queda en `frenados()` y también en `anthropic_frenados()`, y el `TestCase` hace fallar al test que lo intentó.
+ *
  * Esto es la primera de varias capas; las otras viven en `phpunit.xml` (un proxy muerto para todo lo
  * que use Guzzle sin pasar por acá) y en `ImplementationUserSetupService` (el user setup no apunta a
  * un host que no sea `.test` cuando `APP_ENV=testing`).
@@ -41,6 +48,13 @@ class HttpFactorySinSalida extends Factory
     protected static $frenados = [];
 
     /**
+     * Los pedidos a un host de Anthropic frenados desde el último `vaciar()` (también están en `$frenados`).
+     *
+     * @var array<int, string>
+     */
+    protected static $anthropic_frenados = [];
+
+    /**
      * @return array<int, string> Los pedidos que se frenaron desde el último `vaciar()`.
      */
     public static function frenados(): array
@@ -49,13 +63,39 @@ class HttpFactorySinSalida extends Factory
     }
 
     /**
-     * Borra la lista de pedidos frenados (el `TestCase` lo hace al arrancar cada test).
+     * @return array<int, string> Los pedidos a un host de Anthropic que se frenaron desde el último `vaciar()`.
+     */
+    public static function anthropic_frenados(): array
+    {
+        return self::$anthropic_frenados;
+    }
+
+    /**
+     * Borra las listas de pedidos frenados (el `TestCase` lo hace al arrancar cada test).
      *
      * @return void
      */
     public static function vaciar(): void
     {
-        self::$frenados = [];
+        self::$frenados            = [];
+        self::$anthropic_frenados = [];
+    }
+
+    /**
+     * ¿La URL apunta a `anthropic.com` o a un subdominio suyo? Se mira el host (no un pedazo del texto de la URL).
+     *
+     * @param string $url URL completa del pedido.
+     *
+     * @return bool
+     */
+    public static function es_host_de_anthropic(string $url): bool
+    {
+        /* No se confía en parse_url (con `:80:80` deja el puerto pegado al host): se mira la autoridad entera. */
+        $autoridad = (string) preg_replace('~^[a-z][a-z0-9+.-]*://~i', '', trim($url));
+        $autoridad = (string) preg_split('~[/?#]~', $autoridad)[0];
+        $autoridad = (string) preg_replace('~^.*@~', '', $autoridad);
+
+        return (bool) preg_match('~(^|\.)anthropic\.com\.?(:|$)~i', $autoridad);
     }
 
     /**
@@ -76,7 +116,30 @@ class HttpFactorySinSalida extends Factory
         $stubs = $this->stubCallbacks;
 
         $guarda = function ($request, $opciones) use ($stubs) {
-            $respuesta = $stubs->map->__invoke($request, $opciones)->filter()->first();
+            /* Anthropic no se atiende NUNCA, ni con un fake que lo cubra: se corta antes de mirar los stubs. */
+            if (self::es_host_de_anthropic($request->url())) {
+                $pedido = $request->method() . ' ' . $request->url();
+
+                self::$frenados[]           = $pedido;
+                self::$anthropic_frenados[] = $pedido;
+
+                throw new PedidoHttpRealBloqueado(
+                    'Pedido a Anthropic bloqueado en un test: ' . $pedido . '. ComercioCity no le habla a Anthropic '
+                    . '(todo va por DeepSeek): ni un Http::fake() puede atender este host.'
+                );
+            }
+
+            /* Un fake que corta el pedido lanzando una excepción (un timeout simulado, un `ConnectionException`) no deja
+             * nada en `Http::recorded()`, porque Laravel sólo anota los pares que tuvieron respuesta. Pero el pedido SE
+             * INTENTÓ, y un test que mira "¿se le pegó a este host?" tiene que poder verlo: se anota sin respuesta y se
+             * vuelve a lanzar la excepción tal cual. */
+            try {
+                $respuesta = $stubs->map->__invoke($request, $opciones)->filter()->first();
+            } catch (\Throwable $excepcion) {
+                $this->recordRequestResponsePair($request, null);
+
+                throw $excepcion;
+            }
 
             if ($respuesta !== null) {
                 return $respuesta;

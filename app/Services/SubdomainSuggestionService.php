@@ -2,30 +2,23 @@
 
 namespace App\Services;
 
-use Illuminate\Http\Client\PendingRequest;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 /**
- * Sugiere un subdominio corto para un cliente usando Anthropic Claude Haiku.
+ * Sugiere un subdominio corto para un cliente usando DeepSeek Flash.
  *
  * La lógica: nombre lo más corto posible, identificatorio, sin palabras
  * genéricas (distribuciones/mayorista/comercio/servicios). Solo letras,
  * números y guiones, máximo 20 caracteres.
  *
- * Si la API de Anthropic falla o no está configurada, devuelve un fallback
+ * Si la API de DeepSeek falla o no está configurada, devuelve un fallback
  * basado en Str::slug del nombre de empresa.
  */
 class SubdomainSuggestionService
 {
     /**
-     * Modelo Claude Haiku a usar (rápido y económico para esta tarea simple).
-     */
-    private const MODEL = 'claude-haiku-4-5-20251001';
-
-    /**
-     * System prompt que le indica a Claude cómo generar el subdominio.
+     * System prompt que le indica al modelo cómo generar el subdominio.
      */
     private const SYSTEM_PROMPT = <<<PROMPT
 Sos un asistente que sugiere nombres de subdominio cortos para clientes de ComercioCity.
@@ -38,7 +31,7 @@ PROMPT;
     /**
      * Sugiere un subdominio para el nombre de empresa dado.
      *
-     * Llama a Claude Haiku con el system prompt definido. Si la llamada
+     * Llama a DeepSeek Flash con el system prompt definido. Si la llamada
      * falla (API key ausente, timeout, respuesta vacía), devuelve un
      * fallback generado con Str::slug, truncado a 20 caracteres.
      *
@@ -54,25 +47,23 @@ PROMPT;
         }
 
         try {
-            /* API key de Anthropic: si no está configurada, usar fallback. */
-            $api_key = (string) config('services.anthropic.api_key');
-            if ($api_key === '') {
-                Log::debug('SubdomainSuggestionService: ANTHROPIC_API_KEY no configurada, usando fallback.');
+            /* Clave de DeepSeek: si no está configurada, usar fallback (no hay otro proveedor). */
+            if (! DeepSeekClient::disponible()) {
+                Log::debug('SubdomainSuggestionService: DEEPSEEK_API_KEY no configurada, usando fallback.');
                 return $this->build_fallback($company_name);
             }
 
-            /* Llamada a Claude Haiku: simple single-turn, sin tools. */
-            $response = $this->build_http_client()->post('https://api.anthropic.com/v1/messages', [
-                'model'      => self::MODEL,
+            /* Llamada a DeepSeek Flash: simple single-turn, sin tools. */
+            $response = DeepSeekClient::enviar(DeepSeekClient::FLASH, [
                 'max_tokens' => 30,
                 'system'     => self::SYSTEM_PROMPT,
                 'messages'   => [
                     ['role' => 'user', 'content' => $company_name],
                 ],
-            ]);
+            ], 30, 'subdominio_sugerido');
 
             if ($response->failed()) {
-                Log::warning('SubdomainSuggestionService: error Anthropic HTTP.', [
+                Log::warning('SubdomainSuggestionService: error DeepSeek HTTP.', [
                     'status' => $response->status(),
                     'body'   => substr($response->body(), 0, 300),
                 ]);
@@ -111,7 +102,7 @@ PROMPT;
     /**
      * Genera un subdominio de fallback usando Str::slug, truncado a 20 chars.
      *
-     * Se usa cuando la API de Anthropic no está disponible o devuelve error.
+     * Se usa cuando la API de DeepSeek no está disponible o devuelve error.
      *
      * @param  string $company_name Nombre de empresa.
      * @return string               Slug truncado a 20 caracteres.
@@ -120,34 +111,5 @@ PROMPT;
     {
         /* Str::slug genera slug seguro para URL desde el nombre libre. */
         return substr(Str::slug($company_name ?: 'cliente'), 0, 20);
-    }
-
-    /**
-     * Construye el cliente HTTP hacia Anthropic respetando la configuración
-     * de SSL del proyecto (igual que SupportAiSuggestionService).
-     *
-     * @return PendingRequest
-     */
-    private function build_http_client(): PendingRequest
-    {
-        /* Cabeceras requeridas por la API de Anthropic. */
-        $api_key = (string) config('services.anthropic.api_key');
-        $http    = Http::withHeaders([
-            'x-api-key'         => $api_key,
-            'anthropic-version' => '2023-06-01',
-            'content-type'      => 'application/json',
-        ])->timeout(30);
-
-        /* Configuración TLS: WAMP/Windows puede requerir ca_bundle o verify=false. */
-        $verify_ssl = (bool) config('services.anthropic.verify_ssl', true);
-        $ca_bundle  = config('services.anthropic.ca_bundle');
-
-        if (! $verify_ssl) {
-            $http = $http->withoutVerifying();
-        } elseif (is_string($ca_bundle) && $ca_bundle !== '' && is_file($ca_bundle)) {
-            $http = $http->withOptions(['verify' => $ca_bundle]);
-        }
-
-        return $http;
     }
 }

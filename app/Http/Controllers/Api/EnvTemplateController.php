@@ -628,7 +628,7 @@ class EnvTemplateController extends Controller
      * Prueba contra su proveedor la clave GUARDADA en la plantilla, sin gastar tokens.
      *
      * Prueba el valor que está en la plantilla (no uno que llegue en el body), así la clave nunca viaja
-     * hacia acá y nunca vuelve en la respuesta. Hoy sólo ANTHROPIC_API_KEY tiene prueba; el resto
+     * hacia acá y nunca vuelve en la respuesta. Hoy sólo DEEPSEEK_API_KEY tiene prueba; el resto
      * devuelve `no_soportada`.
      *
      * @param  Request  $request  { key: string, scope?: 'empresa'|'tienda' }

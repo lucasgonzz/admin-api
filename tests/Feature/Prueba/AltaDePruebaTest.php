@@ -57,17 +57,25 @@ class AltaDePruebaTest extends BaseDePruebaGratuita
         $this->assertTrue((bool) $client->tiene_ecommerce);
         $this->assertSame(40, strlen((string) $client->api_key));
 
-        /* Las dos ClientApi, en VPS, y la primera es la activa y la aprovisionada. */
+        /*
+         * Misión un-solo-frente-alta (09/12/2026, PLAN.md §6 CA1): el alta crea UN solo frente, el principal.
+         * Antes de esta misión se creaba además un `<slug>2` (vps_path `prueba-012`) que nadie aprovisionaba;
+         * cambiar esa aserción es el pedido, no una trampa. El frente es el activo y el aprovisionado.
+         */
         $apis = ClientApi::where('client_id', $client->id)->orderBy('id')->get();
-        $this->assertCount(2, $apis);
+        $this->assertCount(1, $apis);
         $this->assertSame('https://api-prueba-test.comerciocity.com', $apis[0]->url);
         $this->assertSame('https://prueba-test.comerciocity.com', $apis[0]->spa_url);
+        $this->assertSame('prueba-test/api', $apis[0]->path);
         $this->assertSame('vps', $apis[0]->hosting_type);
         $this->assertSame('prueba-01', $apis[0]->vps_path);
         $this->assertNotNull($apis[0]->hosting_provisioned_at);
-        $this->assertSame('prueba-012', $apis[1]->vps_path);
         $this->assertSame((int) $apis[0]->id, (int) $client->active_client_api_id);
         $this->assertSame((int) $apis[0]->id, $client->resolver_frente_principal_client_api_id());
+
+        /* Y en TODA la tabla (no sólo del cliente) no quedó el segundo frente fantasma. */
+        $this->assertFalse(ClientApi::where('vps_path', 'prueba-012')->exists(), 'No debe existir el frente fantasma prueba-012.');
+        $this->assertFalse(ClientApi::where('url', 'like', '%api-prueba-test2.%')->exists(), 'No debe existir la API api-prueba-test2.');
 
         /* La tienda (C7): un solo label. */
         $tienda = ClientEcommerce::where('client_id', $client->id)->first();
@@ -105,6 +113,32 @@ class AltaDePruebaTest extends BaseDePruebaGratuita
             ->assertStatus(200)
             ->assertJson(['estado' => 'creando', 'progreso' => 5, 'video_url' => 'https://videos.test/bienvenida.mp4', 'whatsapp_soporte' => '+5493410000000'])
             ->assertJsonPath('url_ingreso', null);
+    }
+
+    /**
+     * Misión un-solo-frente-alta (PLAN.md §6 CA2): dos altas seguidas dejan UNA ClientApi cada una
+     * (la tabla crece en 2, no en 4) y ninguna lleva el `vps_path` del frente fantasma.
+     */
+    public function test_el_alta_crea_un_solo_frente_por_prueba(): void
+    {
+        $this->crear_instancia_libre('prueba-01', 900100);
+        $this->crear_instancia_libre('prueba-02', 900200);
+
+        /* Cantidad de ClientApi antes de las dos altas. */
+        $apis_antes = ClientApi::count();
+
+        $uuid_uno = $this->postear_alta(['empresa' => 'Ferretería Norte', 'telefono' => '3444000001'])->assertStatus(201)->json('uuid');
+        $uuid_dos = $this->postear_alta(['empresa' => 'Pinturería Sur', 'telefono' => '3444000002'])->assertStatus(201)->json('uuid');
+
+        $this->assertSame($apis_antes + 2, ClientApi::count(), 'Cada alta crea un solo ClientApi (+2 en total, no +4).');
+
+        foreach ([$uuid_uno, $uuid_dos] as $uuid) {
+            $lead = $this->lead_del_alta($uuid);
+            $this->assertSame(1, ClientApi::where('client_id', $lead->promoted_client_id)->count());
+        }
+
+        $this->assertFalse(ClientApi::where('vps_path', 'prueba-012')->exists());
+        $this->assertFalse(ClientApi::where('vps_path', 'prueba-022')->exists());
     }
 
     public function test_el_slug_sale_de_la_empresa_y_no_pisa_uno_tomado(): void

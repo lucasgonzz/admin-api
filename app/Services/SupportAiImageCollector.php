@@ -17,8 +17,9 @@ use Illuminate\Support\Facades\Storage;
  *   1. El agentic loop reenvía el primer mensaje en cada iteración (hasta cinco), así que cada
  *      imagen se paga hasta cinco veces por consulta.
  *   2. Un request con más de veinte imágenes activa un límite de dimensión más estricto de la
- *      API de Anthropic para TODAS las imágenes del request, no solo las que sobran. (Es de
- *      Anthropic, no de Meta: acá el request va a api.anthropic.com, WhatsApp no participa.)
+ *      API de mensajes para TODAS las imágenes del request, no solo las que sobran. (Es un límite de la
+ *      API de mensajes, no de Meta: acá el request va a DeepSeek, WhatsApp no participa. DeepSeek no publica uno
+ *      distinto, así que se conserva el tope de siempre.)
  *   3. Las fotos viejas de un ticket largo casi nunca son de lo que el cliente está preguntando
  *      ahora; meterlas encima confunde al agente en vez de ayudarlo.
  */

@@ -740,7 +740,7 @@ class AgentesSoloLoExplicitoTest extends TestCase
 
         $llamadas = 0;
         Http::recorded(function ($request) use (&$llamadas) {
-            if (strpos($request->url(), 'api.anthropic.com') !== false) {
+            if (strpos($request->url(), 'api.deepseek.com') !== false) {
                 $llamadas++;
             }
 
@@ -855,10 +855,10 @@ class AgentesSoloLoExplicitoTest extends TestCase
      */
     private function fakear_claude(array $paquete): void
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         Http::fake([
-            'api.anthropic.com/*' => Http::response([
+            'api.deepseek.com/*' => Http::response([
                 'stop_reason' => 'end_turn',
                 'content'     => [[
                     'type' => 'text',

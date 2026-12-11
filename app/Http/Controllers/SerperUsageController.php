@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Client;
 use App\Models\ClientSerperUsage;
+use App\Services\SerperPrecio;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -95,7 +96,9 @@ class SerperUsageController extends Controller
         }
         $aggregate = 'COUNT(*) AS attempts, SUM(CASE WHEN ok = 1 THEN 1 ELSE 0 END) AS successful, '
             . 'SUM(CASE WHEN ok = 0 THEN 1 ELSE 0 END) AS failed, SUM(credits) AS credits, '
-            . 'COUNT(credits) AS known_credit_events, SUM(CASE WHEN credits IS NULL THEN 1 ELSE 0 END) AS unknown_credit_events';
+            . 'COUNT(credits) AS known_credit_events, SUM(CASE WHEN credits IS NULL THEN 1 ELSE 0 END) AS unknown_credit_events, '
+            // Consultas cobradas (misión serper-cobro-por-negocio): misma regla que empresa-api.
+            . SerperPrecio::EXPRESION_CONSULTAS_COBRADAS . ' AS billed';
         $totals = $this->castAggregate((array) (clone $base)->selectRaw($aggregate)->first()->getAttributes());
         $groups = [];
         foreach (['por_cliente' => ['client_id'], 'por_proceso' => ['process', 'endpoint'], 'por_usuario' => ['client_id', 'auth_user_id']] as $key => $columns) {
@@ -124,14 +127,19 @@ class SerperUsageController extends Controller
             return ['id' => (int) $client->id, 'name' => $client->company_name ?: $client->name,
                 'has_telemetry' => $last !== null, 'last_received_at' => $last];
         })->all();
+        // Costo en dólares: sólo con telemetría (un negocio que nunca reportó no se presenta como costo 0).
+        $has_telemetry = collect($clients)->contains('has_telemetry', true);
+        $cost_usd      = $has_telemetry ? SerperPrecio::costo($totals['billed']) : null;
         $detail = (clone $base)->orderByDesc('occurred_at')->orderByDesc('id')->paginate(50);
         return array_merge([
             'client_id' => $effectiveClient ? (int) $effectiveClient : null,
             'desde' => $since->toDateString(), 'hasta' => $until->toDateString(),
             'totales' => $totals, 'clientes' => $clients,
-            'has_telemetry' => collect($clients)->contains('has_telemetry', true),
-            'cost_usd' => null,
-            'nota' => 'Los créditos son los informados por Serper. Los intentos sin créditos confirmados pueden haber tenido costo. No se informa un importe facturado.',
+            'has_telemetry' => $has_telemetry,
+            'cost_usd' => $cost_usd,
+            'usd_por_consulta' => SerperPrecio::usd_por_consulta(),
+            'nota' => 'El costo se calcula con el precio por consulta de Paquetes de IA (US$ ' . rtrim(rtrim(number_format(SerperPrecio::usd_por_consulta(), 6, '.', ''), '0'), '.')
+                . '). Las consultas sin créditos confirmados se cuentan como una. Las fallidas no se cobran.',
             'events' => $detail->items(), 'current_page' => $detail->currentPage(),
             'last_page' => $detail->lastPage(), 'total_events' => $detail->total(),
         ], $groups);
@@ -143,6 +151,9 @@ class SerperUsageController extends Controller
             $row[$key] = (int) ($row[$key] ?? 0);
         }
         $row['credits'] = $row['credits'] === null ? null : (float) $row['credits'];
+        // Consultas cobradas y su costo (cada fila lleva el suyo).
+        $row['billed']   = (float) ($row['billed'] ?? 0);
+        $row['cost_usd'] = SerperPrecio::costo($row['billed']);
         if (isset($row['client_id'])) {
             $row['client_id'] = (int) $row['client_id'];
         }

@@ -69,6 +69,9 @@ abstract class BaseDeImplementaciones extends TestCase
         config([
             'services.claude_task_ingest.key' => self::CLAVE,
             'services.hostinger.domain'       => self::DOMINIO,
+            /* Sin clave de DeepSeek: el phpunit.xml la deja FALSA y no vacía, y el código de las rutas (que trata la IA
+               como opcional) intentaría el pedido, que el freno de egreso del TestCase corta. Sin clave no la intenta. */
+            'services.deepseek.api_key'       => '',
         ]);
 
         AdminSetting::whereIn('key', [

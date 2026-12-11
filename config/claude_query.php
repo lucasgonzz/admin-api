@@ -2488,6 +2488,8 @@ return [
                 'id', 'client_id', 'assigned_admin_id', 'current_stage', 'status',
                 'automation_mode', 'user_setup_executed_at', 'form_submitted_at',
                 'started_at', 'completed_at', 'notes', 'created_at', 'updated_at',
+                /* Cancelación auditable (misión cancelar-implementacion-auditable, 10/12/2026). */
+                'cancelled_at', 'cancelled_by', 'cancel_origin', 'cancel_reason', 'status_before_cancel',
             ],
             'columnas_opt_in' => [
                 'contacto' => ['migration_contact_phone'],
@@ -2502,9 +2504,10 @@ return [
                 'assigned_admin_id' => ['columna' => 'assigned_admin_id',      'tipo' => 'entero'],
                 'current_stage'     => ['columna' => 'current_stage',          'tipo' => 'entero'],
                 /* Enumeración de MySQL, leída de information_schema el 3/9/2026:
-                   enum('pending','in_progress','completed','paused'). Está en INGLÉS, al revés que
-                   client_version_upgrades.status, que está en español. */
-                'status'            => ['columna' => 'status',                 'tipo' => 'en', 'valores' => ['pending', 'in_progress', 'completed', 'paused']],
+                   enum('pending','in_progress','completed','paused') y, desde el 10/12/2026, `cancelled`
+                   (cancelación auditable: no borra nada, se revierte con POST claude/implementations/{id}/reopen).
+                   Está en INGLÉS, al revés que client_version_upgrades.status, que está en español. */
+                'status'            => ['columna' => 'status',                 'tipo' => 'en', 'valores' => ['pending', 'in_progress', 'completed', 'paused', 'cancelled']],
                 /* 🔴 Enumeración REAL, verificada en ImplementationController::update_automation_mode()
                    el 3/9/2026: `in_array($mode, ['manual', 'auto'], true)` o 422. La columna es un
                    varchar(20), no un enum de MySQL, así que la lista sale del código. */
@@ -2527,8 +2530,15 @@ return [
                     'columnas'    => ['id', 'stage_number', 'status', 'started_at', 'completed_at', 'alert_count'],
                     'limite'      => 10,
                 ],
+                /* La bitácora auditable: cancelaciones y reaperturas (tabla implementation_events). */
+                'eventos' => [
+                    'tipo'        => 'has_many', 'tabla' => 'implementation_events',
+                    'clave_local' => 'id', 'clave_externa' => 'implementation_id',
+                    'columnas'    => ['id', 'kind', 'from_status', 'to_status', 'reason', 'author', 'origin', 'created_at'],
+                    'limite'      => 20,
+                ],
             ],
-            'nota' => '🔴 Hay UNA implementación por client_id. automation_mode=manual (el default) NO significa parada: significa que cada paso lo dispara una persona desde el panel. Las respuestas del formulario NO se sirven acá: viven en implementation_stages.data.form_responses y son PII (ver la nota de implementation_stage).',
+            'nota' => '🔴 Hay UNA implementación por client_id. status=cancelled es una cancelación auditable (no borra nada ni completa nada; cancel_reason dice por qué; include=eventos trae la bitácora; se revierte con POST claude/implementations/{id}/reopen). automation_mode=manual (el default) NO significa parada: significa que cada paso lo dispara una persona desde el panel. Las respuestas del formulario NO se sirven acá: viven en implementation_stages.data.form_responses y son PII (ver la nota de implementation_stage).',
         ],
 
         /* ---------------------------------------------------------------

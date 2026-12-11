@@ -63,7 +63,7 @@ class EnvTemplateSeeder extends Seeder
             ['key' => 'MAIL_ENCRYPTION',   'value' => 'ssl',                             'group' => 'mail',   'is_common' => true,  'is_manual_on_create' => false, 'notes' => null,                                    'sort_order' => 6],
             ['key' => 'MAIL_FROM_ADDRESS', 'value' => 'sistema@comerciocity.com',        'group' => 'mail',   'is_common' => true,  'is_manual_on_create' => false, 'notes' => null,                                    'sort_order' => 7],
             ['key' => 'MAIL_FROM_NAME',    'value' => 'ComercioCity Sistemas',           'group' => 'mail',   'is_common' => true,  'is_manual_on_create' => false, 'notes' => null,                                    'sort_order' => 8],
-            // PUSHER_APP_ID/KEY/SECRET: sin valor a propósito (mismo patrón que ANTHROPIC_API_KEY,
+            // PUSHER_APP_ID/KEY/SECRET: sin valor a propósito (mismo patrón que DEEPSEEK_API_KEY,
             // abajo). Hasta el 18/9/2026 acá vivía hardcodeada la app 1561202 ("comerciocity"
             // vieja), que ya NO EXISTE en la cuenta de Pusher — instalar un cliente de cero con
             // esa key lo dejaba emitiendo al vacío desde el día uno. La app vigente de producción
@@ -78,7 +78,10 @@ class EnvTemplateSeeder extends Seeder
             ['key' => 'CACHE_DRIVER',      'value' => 'file',                            'group' => 'misc',   'is_common' => false, 'is_manual_on_create' => false, 'notes' => null,                                    'sort_order' => 2],
             ['key' => 'SESSION_DRIVER',    'value' => 'file',                            'group' => 'misc',   'is_common' => false, 'is_manual_on_create' => false, 'notes' => null,                                    'sort_order' => 3],
             ['key' => 'SESSION_LIFETIME',  'value' => '5256000',                         'group' => 'misc',   'is_common' => false, 'is_manual_on_create' => false, 'notes' => 'Minutos (~10 años). Sesión web hasta logout.', 'sort_order' => 4],
-            ['key' => 'ANTHROPIC_API_KEY', 'value' => null,                              'group' => 'misc',   'is_common' => true,  'is_manual_on_create' => false, 'notes' => 'Clave de API de Anthropic para funciones de IA. Configurar el valor en el panel de plantilla .env.', 'sort_order' => 5],
+            // DeepSeek es el ÚNICO proveedor de IA de ComercioCity (misión producto-sin-anthropic, 8/12/2026): la plantilla ya no
+            // siembra ANTHROPIC_API_KEY. Sin valor a propósito: la clave la carga Lucas desde el panel > plantilla .env (la
+            // variable es sensible: se guarda cifrada). La fila se agrega en producción con EnvTemplateDeepSeekSeeder.
+            ['key' => 'DEEPSEEK_API_KEY',  'value' => null,                              'group' => 'misc',   'is_common' => true,  'is_manual_on_create' => false, 'notes' => 'Clave de API de DeepSeek para funciones de IA. Configurar el valor en el panel de plantilla .env.', 'sort_order' => 5],
             ['key' => 'SANCTUM_EXPIRATION','value' => '',                              'group' => 'misc',   'is_common' => false, 'is_manual_on_create' => false, 'notes' => 'Ignorado: sanctum.php fuerza tokens sin vencimiento.', 'sort_order' => 6],
             // Dominio de la cookie de sesión: estático, común a todos los clientes (Sanctum SPA auth).
             ['key' => 'SESSION_DOMAIN',          'value' => '.comerciocity.com',    'group' => 'misc', 'is_common' => true,  'is_manual_on_create' => false, 'notes' => 'Dominio de la cookie de sesión — común a todos los clientes (Sanctum SPA auth).', 'sort_order' => 7],

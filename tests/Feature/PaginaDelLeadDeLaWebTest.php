@@ -335,10 +335,10 @@ class PaginaDelLeadDeLaWebTest extends TestCase
      */
     private function sembrar_entorno_del_agente(array $respuesta_del_modelo): void
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         Http::fake([
-            'api.anthropic.com/*' => Http::response([
+            'api.deepseek.com/*' => Http::response([
                 'stop_reason' => 'end_turn',
                 'content'     => [[
                     'type' => 'text',

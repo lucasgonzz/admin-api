@@ -563,7 +563,7 @@ abstract class BaseDeReferidosYCompromisos extends BaseDelTableroDeJuan
     /**
      * Deja la IA de los compromisos simulada: las respuestas del proveedor salen en orden, una por cada llamada
      * que haga el código (el servicio hace UNA llamada por método). Se fuerza Claude como proveedor y se carga una
-     * clave de mentira, así el pedido sale a `api.anthropic.com`, que es el stub de esta base; una cola vacía
+     * clave de mentira, así el pedido sale a `api.deepseek.com`, que es el stub de esta base; una cola vacía
      * contesta HTTP 500 (el caso «se cayó la IA»).
      *
      * 🔴 Contrato que fijan los tests (el PLAN no lo escribe): lo que el modelo devuelve para `detectar` y `reevaluar` es
@@ -576,7 +576,7 @@ abstract class BaseDeReferidosYCompromisos extends BaseDelTableroDeJuan
      */
     protected function fakear_la_ia_de_compromisos(array $respuestas): void
     {
-        config(['services.lead_ai.proveedor' => 'anthropic', 'services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.lead_ai.proveedor' => 'deepseek', 'services.deepseek.api_key' => 'clave-de-prueba']);
 
         $this->cola_ia         = [];
         $this->pedidos_a_la_ia = [];

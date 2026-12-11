@@ -67,6 +67,35 @@ class ClientVersionUpgradeMail extends ComercioCityMail
     }
 
     /**
+     * Arma el mail del aviso de TIENDA: lo que el dueño pidió ya está andando. Sin número de versión (el dueño no
+     * conoce las de tienda); las novedades son los textos que se escribieron para él en cada marca.
+     *
+     * @param string $nombre_del_negocio Nombre del comercio, para el saludo. Vacío = se saluda sin nombre.
+     * @param array<int, array<string, string>> $novedades Cada ítem: title y body. Nunca vacío.
+     *
+     * @return self
+     */
+    public static function armar_tienda(string $nombre_del_negocio, array $novedades): self
+    {
+        $saludo = trim($nombre_del_negocio) !== ''
+            ? 'Hola, ' . trim($nombre_del_negocio) . '.'
+            : 'Hola.';
+
+        return new self(new ComercioCityMailPayload([
+            'subject' => 'Actualizamos tu tienda online — lo que nos pediste ya está andando',
+            'title' => 'Ya está en tu tienda lo que nos pediste',
+            'preheader' => 'Actualizamos tu tienda online. Esto es lo que cambió.',
+            'paragraphs' => [
+                $saludo . ' Actualizamos tu tienda online. No tenés que hacer nada: ya está funcionando para '
+                    . 'tus clientes.',
+                'Esto es lo que cambió:',
+            ],
+            'detail_lines' => self::lineas_de_novedades($novedades),
+            'closing' => 'Si tenés alguna duda, escribinos por el WhatsApp de soporte, el de siempre.',
+        ]));
+    }
+
+    /**
      * Pasa las novedades al formato de `detail_lines` del payload, descartando las que quedarían
      * como una viñeta vacía.
      *

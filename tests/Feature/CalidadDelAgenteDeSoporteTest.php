@@ -680,10 +680,10 @@ class CalidadDelAgenteDeSoporteTest extends TestCase
      */
     public function test_el_request_a_anthropic_lleva_el_bloque_de_imagen()
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         Http::fake([
-            'api.anthropic.com/*' => Http::response([
+            'api.deepseek.com/*' => Http::response([
                 'stop_reason' => 'end_turn',
                 'content'     => [[
                     'type' => 'text',
@@ -702,7 +702,7 @@ class CalidadDelAgenteDeSoporteTest extends TestCase
         $esperado = base64_encode($this->png_de_verdad(64));
 
         Http::assertSent(function ($request) use ($esperado) {
-            if (strpos($request->url(), 'api.anthropic.com') === false) {
+            if (strpos($request->url(), 'api.deepseek.com') === false) {
                 return false;
             }
 
@@ -737,10 +737,10 @@ class CalidadDelAgenteDeSoporteTest extends TestCase
      */
     public function test_sin_imagenes_el_request_no_cambia()
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         Http::fake([
-            'api.anthropic.com/*' => Http::response([
+            'api.deepseek.com/*' => Http::response([
                 'stop_reason' => 'end_turn',
                 'content'     => [[
                     'type' => 'text',
@@ -756,7 +756,7 @@ class CalidadDelAgenteDeSoporteTest extends TestCase
         $this->agente_con_repositorio()->generate($ticket);
 
         Http::assertSent(function ($request) {
-            if (strpos($request->url(), 'api.anthropic.com') === false) {
+            if (strpos($request->url(), 'api.deepseek.com') === false) {
                 return false;
             }
 

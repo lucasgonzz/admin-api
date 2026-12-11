@@ -155,7 +155,7 @@ class PreciosVigentesRevisionE1Test extends TestCase
 
         $leido = PreciosVigentesSettings::to_array();
 
-        $this->assertEquals(PreciosVigentesSettingsTest::contrato_por_defecto(), $this->sin_sellos($leido));
+        $this->assertEquals(PreciosVigentesSettingsTest::contrato_esperado(), $this->sin_sellos($leido));
         Log::shouldHaveReceived('warning')->atLeast()->once();
     }
 
@@ -175,7 +175,7 @@ class PreciosVigentesRevisionE1Test extends TestCase
         $respuesta = $this->getJson(self::RUTA_PUBLICA);
 
         $respuesta->assertStatus(200);
-        $this->assertEquals(PreciosVigentesSettingsTest::contrato_por_defecto(), $this->sin_sellos($respuesta->json()));
+        $this->assertEquals(PreciosVigentesSettingsTest::contrato_esperado(), $this->sin_sellos($respuesta->json()));
     }
 
     /**
@@ -250,7 +250,7 @@ class PreciosVigentesRevisionE1Test extends TestCase
         }
 
         $this->assertStringContainsString('Inicial: hasta 200 operaciones por mes, 1 usuario: $55.900', $bloque);
-        $this->assertEquals(PreciosVigentesSettingsTest::contrato_por_defecto(), $this->sin_sellos($publico));
+        $this->assertEquals(PreciosVigentesSettingsTest::contrato_esperado(), $this->sin_sellos($publico));
         $this->assertSame('$27.950', $desde);
         Log::shouldHaveReceived('warning')->atLeast()->once();
     }

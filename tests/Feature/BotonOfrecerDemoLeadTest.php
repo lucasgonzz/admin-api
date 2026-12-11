@@ -44,7 +44,7 @@ class BotonOfrecerDemoLeadTest extends TestCase
 
         Carbon::setTestNow(Carbon::parse(self::HOY . ' 09:00:00', 'America/Argentina/Buenos_Aires'));
         Queue::fake();
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->sembrar_prompt_base();
     }
 
@@ -170,7 +170,7 @@ class BotonOfrecerDemoLeadTest extends TestCase
             ->assertStatus(200);
 
         Http::assertSent(function ($request) {
-            if (! Str::contains($request->url(), 'api.anthropic.com')) {
+            if (! Str::contains($request->url(), 'api.deepseek.com')) {
                 return false;
             }
             // El body sale con los acentos escapados (ó) -- decodificar antes de comparar
@@ -234,7 +234,7 @@ class BotonOfrecerDemoLeadTest extends TestCase
         $this->sembrar_agenda_amplia();
 
         Http::fake([
-            'api.anthropic.com/*' => Http::sequence()
+            'api.deepseek.com/*' => Http::sequence()
                 ->push([
                     'stop_reason' => 'end_turn',
                     'content'     => [[
@@ -273,7 +273,7 @@ class BotonOfrecerDemoLeadTest extends TestCase
         $llamadas_a_anthropic   = 0;
         $llamadas_con_intencion = 0;
         Http::assertSent(function ($request) use (&$llamadas_a_anthropic, &$llamadas_con_intencion) {
-            if (! Str::contains($request->url(), 'api.anthropic.com')) {
+            if (! Str::contains($request->url(), 'api.deepseek.com')) {
                 return false;
             }
             $llamadas_a_anthropic++;
@@ -336,7 +336,7 @@ class BotonOfrecerDemoLeadTest extends TestCase
     private function fake_claude(array $respuesta): void
     {
         Http::fake([
-            'api.anthropic.com/*' => Http::response([
+            'api.deepseek.com/*' => Http::response([
                 'stop_reason' => 'end_turn',
                 'content'     => [[
                     'type' => 'text',

@@ -16,7 +16,7 @@ use Illuminate\Support\Facades\Http;
  * preguntas (responder, ocultar, borrador con IA), videos peor puntuados primero, avance por cliente
  * y el link personal del dueño.
  *
- * 🔴 La IA está SIEMPRE falseada (`Http::fake` de api.anthropic.com): ningún test sale a internet.
+ * 🔴 La IA está SIEMPRE falseada (`Http::fake` de api.deepseek.com): ningún test sale a internet.
  */
 class PanelDelCentroTest extends BaseDelCentroDeRecursos
 {
@@ -141,7 +141,7 @@ class PanelDelCentroTest extends BaseDelCentroDeRecursos
     public function test_el_borrador_sale_de_la_ia_con_el_video_y_se_guarda(): void
     {
         $this->admin_logueado();
-        config(['services.anthropic.api_key' => 'clave-de-prueba', 'services.anthropic.model' => 'modelo-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba', 'services.deepseek.model_flash' => 'modelo-de-prueba']);
 
         $this->crear_video('T1.9', ['titulo' => 'Importar desde Excel', 'orden' => 9]);
         $video  = $this->crear_video('T1.1', ['transcripcion' => 'Para cargar un artículo tocá el botón verde.', 'relacionados' => ['T1.9']]);
@@ -149,7 +149,7 @@ class PanelDelCentroTest extends BaseDelCentroDeRecursos
         list($autor) = $this->usuario_con_sesion($client);
         $pregunta = $this->pregunta($video->id, $autor->id, '¿Puedo importar muchos de una?');
 
-        Http::fake(['https://api.anthropic.com/*' => Http::response([
+        Http::fake(['https://api.deepseek.com/*' => Http::response([
             'content' => [['type' => 'text', 'text' => '  Eso no está en este video: fijate en «Importar desde Excel».  ']],
         ], 200)]);
 
@@ -164,8 +164,8 @@ class PanelDelCentroTest extends BaseDelCentroDeRecursos
         Http::assertSent(function (PedidoHttp $pedido) {
             $prompt = (string) $pedido['messages'][0]['content'];
 
-            return $pedido->url() === 'https://api.anthropic.com/v1/messages'
-                && $pedido->header('x-api-key') === ['clave-de-prueba']
+            return $pedido->url() === 'https://api.deepseek.com/anthropic/v1/messages'
+                && $pedido->header('Authorization') === ['Bearer clave-de-prueba']
                 && $pedido['model'] === 'modelo-de-prueba'
                 && strpos($prompt, 'tocá el botón verde') !== false
                 && strpos($prompt, 'T1.9 · Importar desde Excel') !== false
@@ -177,7 +177,7 @@ class PanelDelCentroTest extends BaseDelCentroDeRecursos
     public function test_sin_clave_de_ia_el_borrador_da_422_sin_llamar_a_nadie(): void
     {
         $this->admin_logueado();
-        config(['services.anthropic.api_key' => '']);
+        config(['services.deepseek.api_key' => '']);
 
         $video  = $this->crear_video('T1.1');
         $client = $this->crear_cliente('api-a.test');
@@ -197,14 +197,14 @@ class PanelDelCentroTest extends BaseDelCentroDeRecursos
     public function test_si_la_ia_falla_el_borrador_da_422_con_el_motivo(): void
     {
         $this->admin_logueado();
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         $video  = $this->crear_video('T1.1');
         $client = $this->crear_cliente('api-a.test');
         list($autor) = $this->usuario_con_sesion($client);
         $pregunta = $this->pregunta($video->id, $autor->id, 'hola');
 
-        Http::fake(['https://api.anthropic.com/*' => Http::response(['error' => 'sobrecargado'], 529)]);
+        Http::fake(['https://api.deepseek.com/*' => Http::response(['error' => 'sobrecargado'], 529)]);
 
         $this->postJson('/api/admin/recursos/preguntas/' . $pregunta->id . '/borrador')
             ->assertStatus(422)

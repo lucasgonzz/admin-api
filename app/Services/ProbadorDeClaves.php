@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Exceptions\DeepSeekUrlInvalida;
 use Illuminate\Support\Facades\Http;
 
 /**
@@ -9,8 +10,9 @@ use Illuminate\Support\Facades\Http;
  *
  * Sirve para la plantilla .env del admin: antes de aplicarle una clave nueva a toda la flota (env-bulk)
  * y desde el botón "Probar" de la pantalla, se confirma que el proveedor la acepta. Hoy sólo se sabe
- * probar ANTHROPIC_API_KEY (un GET a /v1/models, que no consume tokens); cualquier otra clave devuelve
- * `no_soportada` y se agrega acá cuando haga falta.
+ * probar DEEPSEEK_API_KEY (un GET a la lista de modelos de DeepSeek, que no consume tokens); cualquier otra clave
+ * —incluida la vieja ANTHROPIC_API_KEY: ComercioCity ya no le habla a Anthropic ni para probar una clave— devuelve
+ * `no_soportada` sin salir a la red, y se agrega acá cuando haga falta.
  *
  * 🔴 La clave NUNCA aparece en el mensaje devuelto, en un log ni en una excepción que salga de acá:
  * viaja sólo en el header de la request. No se loguea ninguna cabecera ni el mensaje de las
@@ -35,11 +37,19 @@ class ProbadorDeClaves
     const SIN_VALOR      = 'sin_valor';
 
     /**
-     * Endpoint de Anthropic que lista los modelos: valida la clave y no consume tokens.
+     * Endpoint de DeepSeek que lista los modelos (valida la clave y no consume tokens) si la config no lo define
+     * (`services.deepseek.models_url`).
      *
      * @var string
      */
-    const ANTHROPIC_URL_MODELOS = 'https://api.anthropic.com/v1/models';
+    const DEEPSEEK_URL_MODELOS = 'https://api.deepseek.com/models';
+
+    /**
+     * Variable de la plantilla .env que se sabe probar.
+     *
+     * @var string
+     */
+    const VARIABLE_SOPORTADA = 'DEEPSEEK_API_KEY';
 
     /**
      * Segundos de espera máxima por la respuesta del proveedor.
@@ -51,12 +61,12 @@ class ProbadorDeClaves
     /**
      * Indica si hay una prueba disponible para esa variable.
      *
-     * @param  string  $key  Nombre de la variable (ej: ANTHROPIC_API_KEY).
+     * @param  string  $key  Nombre de la variable (ej: DEEPSEEK_API_KEY).
      * @return bool
      */
     public function es_soportada(string $key): bool
     {
-        return strtoupper($key) === 'ANTHROPIC_API_KEY';
+        return strtoupper($key) === self::VARIABLE_SOPORTADA;
     }
 
     /**
@@ -76,39 +86,44 @@ class ProbadorDeClaves
             return $this->resultado(self::SIN_VALOR, $key . ' no tiene un valor cargado para probar.', null);
         }
 
-        return $this->probar_anthropic((string) $valor);
+        return $this->probar_deepseek((string) $valor);
     }
 
     /**
-     * Prueba una clave de Anthropic con GET /v1/models.
+     * Prueba una clave de DeepSeek con un GET a la lista de modelos (no consume tokens).
      *
-     * @param  string  $clave  Clave en claro (sólo viaja en el header).
+     * @param  string  $clave  Clave en claro (sólo viaja en el header Authorization: Bearer).
      * @return array{estado: string, mensaje: string, http: int|null}
      */
-    private function probar_anthropic(string $clave): array
+    private function probar_deepseek(string $clave): array
     {
         $http = Http::withHeaders([
-            'x-api-key'         => $clave,
-            'anthropic-version' => '2023-06-01',
-        ])->timeout(self::TIMEOUT_SEGUNDOS);
+            'Authorization' => 'Bearer ' . trim($clave),
+        ])->timeout(self::TIMEOUT_SEGUNDOS)
+            /* Sin seguir redirecciones: la clave no puede viajar a otro host por un `Location`. */
+            ->withOptions(['allow_redirects' => false]);
 
-        /* Configuración TLS según entorno, igual que CallSummaryService (WAMP en Windows requiere cacert explícito). */
-        $verificar_ssl = (bool) config('services.anthropic.verify_ssl', true);
-        $ca_bundle     = config('services.anthropic.ca_bundle');
-
-        if (! $verificar_ssl) {
+        /* Configuración TLS según entorno (WAMP en Windows requiere cacert explícito). */
+        if (! DeepSeekClient::verify_ssl()) {
             $http = $http->withoutVerifying();
-        } elseif (is_string($ca_bundle) && $ca_bundle !== '' && is_file($ca_bundle)) {
-            $http = $http->withOptions(['verify' => $ca_bundle]);
+        } elseif (DeepSeekClient::ca_bundle() !== null && is_file((string) DeepSeekClient::ca_bundle())) {
+            $http = $http->withOptions(['verify' => DeepSeekClient::ca_bundle()]);
+        }
+
+        /* URL validada en DeepSeekClient: hacia Anthropic no se prueba nada (la clave no viaja a ningún lado). */
+        try {
+            $url = DeepSeekClient::url_modelos();
+        } catch (DeepSeekUrlInvalida $e) {
+            return $this->resultado(self::NO_SOPORTADA, 'No se probó la clave: ' . $e->getMessage(), null);
         }
 
         try {
-            $respuesta = $http->get(self::ANTHROPIC_URL_MODELOS);
+            $respuesta = $http->get($url);
         } catch (\Throwable $e) {
             /* No se usa el mensaje de la excepción: no hace falta y no se arriesga a filtrar nada. */
             return $this->resultado(
                 self::NO_CONCLUYENTE,
-                'No se pudo conectar con Anthropic para probar la clave. Reintentá en un momento.',
+                'No se pudo conectar con DeepSeek para probar la clave. Reintentá en un momento.',
                 null
             );
         }
@@ -116,16 +131,16 @@ class ProbadorDeClaves
         $codigo = $respuesta->status();
 
         if ($codigo === 200) {
-            return $this->resultado(self::VALIDA, 'Anthropic aceptó la clave.', $codigo);
+            return $this->resultado(self::VALIDA, 'DeepSeek aceptó la clave.', $codigo);
         }
 
         if ($codigo === 401 || $codigo === 403) {
-            return $this->resultado(self::RECHAZADA, 'Anthropic rechazó la clave (HTTP ' . $codigo . '): no es válida o fue revocada.', $codigo);
+            return $this->resultado(self::RECHAZADA, 'DeepSeek rechazó la clave (HTTP ' . $codigo . '): no es válida o fue revocada.', $codigo);
         }
 
         return $this->resultado(
             self::NO_CONCLUYENTE,
-            'Anthropic respondió HTTP ' . $codigo . ' y no se pudo confirmar si la clave sirve.',
+            'DeepSeek respondió HTTP ' . $codigo . ' y no se pudo confirmar si la clave sirve.',
             $codigo
         );
     }

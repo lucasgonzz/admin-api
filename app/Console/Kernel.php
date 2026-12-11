@@ -34,6 +34,10 @@ class Kernel extends ConsoleKernel
          * 90 días y los chats que quedan vacíos. De madrugada, cuando nadie está escribiendo. */
         $schedule->command('whatsapp:personal-depurar')->dailyAt('04:10')->withoutOverlapping();
 
+        /* Conexión de Meta de los clientes (misión meta-conexion-clientes, 10/12/2026): cada hora reintenta las órdenes
+         * de borrado de datos que el ERP del cliente no pudo atender (hasta 7 días). */
+        $schedule->command('meta:reintentar-borrados')->hourly()->withoutOverlapping(30);
+
         // Una vez por día alcanza: un cliente se queda sin teléfono cargado una vez, no cada cinco minutos.
         $schedule->command('support:check-clients-without-phone')->dailyAt('09:00');
 
@@ -52,17 +56,28 @@ class Kernel extends ConsoleKernel
         /* Los informes de la mañana del mostrador, por WhatsApp, a los dueños con el asistente por
          * WhatsApp prendido (misión asistente-por-whatsapp, 16/9/2026).
          *
-         * 08:30 hora de Argentina sin hacer nada especial: `config('app.timezone')` de este repo ya
-         * es `America/Argentina/Buenos_Aires`, así que `dailyAt()` lee esa hora y no la del sistema
-         * operativo. Y 08:30 y no 09:00 porque el informe es para leerlo antes de abrir el negocio.
+         * 08:30, 09:30, 10:30, 11:30 y 12:30 hora de Argentina sin hacer nada especial:
+         * `config('app.timezone')` de este repo ya es `America/Argentina/Buenos_Aires`, así que
+         * `cron()` lee esa hora y no la del sistema operativo. Arranca 08:30 y no 09:00 porque el
+         * informe es para leerlo antes de abrir el negocio.
+         *
+         * 🔴 Repite toda la mañana a propósito (misión informes-diarios-reintento, 10/12/2026): los
+         * informes pueden depositarse en el sistema del cliente después de las 08:30 (el 10/12 el
+         * depósito terminó 08:44) y con una sola pasada esos no salían ese día. No lo vuelvas a un
+         * `dailyAt()`. Repetir no duplica avisos: la idempotencia es `mostrador_reportes.avisado_at`,
+         * del lado del cliente, así que cada pasada manda sólo lo que todavía no se avisó.
          *
          * `withoutOverlapping()` porque el barrido le pega al `empresa-api` de cada cliente con el
          * canal prendido, uno atrás del otro: si un día hay cuarenta y alguno tarda, la corrida se
-         * estira y no puede haber dos mandando los mismos informes a la vez. La idempotencia de
-         * `avisado_at` cubre el doble envío, pero recién DESPUÉS de mandarlo — que es tarde. */
+         * estira y no puede haber dos mandando los mismos informes a la vez. `avisado_at` no alcanza
+         * para eso: se estampa recién DESPUÉS de mandar — que es tarde.
+         *
+         * El candado vence a los 55 minutos, antes de la pasada siguiente: con el default de Laravel
+         * (24 h), una corrida que muera sin soltarlo dejaría sin aviso los reintentos de la mañana y
+         * el día siguiente. */
         $schedule->command('asistente:enviar-informes')
-            ->dailyAt('08:30')
-            ->withoutOverlapping();
+            ->cron('30 8-12 * * *')
+            ->withoutOverlapping(55);
 
         /* Los avisos del asistente por WhatsApp: "terminé de leer tu factura, revisala acá" (misión
          * asistente-aviso-escaneo-factura, 16/10/2026).

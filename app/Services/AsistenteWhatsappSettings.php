@@ -109,6 +109,15 @@ Este número queda para hablar con el equipo de ComercioCity.";
     /** Idioma por defecto de la plantilla del aviso de actualización. */
     private const DEFAULT_ACTUALIZACION_TEMPLATE_LANGUAGE = 'es_AR';
 
+    /**
+     * Plantilla aprobada para avisar fuera de la ventana de 24 hs que se actualizó la TIENDA. Mientras la fila no
+     * exista no se manda el WhatsApp (el mail sale igual): no se cae a la del sistema, que dice "sistema".
+     */
+    public const KEY_ACTUALIZACION_TIENDA_TEMPLATE_NAME = 'asistente_actualizacion_tienda_template_name';
+
+    /** Idioma de la plantilla anterior (default `es_AR`). */
+    public const KEY_ACTUALIZACION_TIENDA_TEMPLATE_LANGUAGE = 'asistente_actualizacion_tienda_template_language';
+
     /** Clave: nombre de la plantilla de Meta con la que salen los recordatorios de la Agenda. */
     public const KEY_RECORDATORIO_TEMPLATE_NAME = 'asistente_recordatorio_template_name';
 
@@ -241,6 +250,28 @@ Este número queda para hablar con el equipo de ComercioCity.";
     public static function idioma_de_la_plantilla_de_actualizaciones(): string
     {
         $idioma = trim((string) AdminSetting::get(self::KEY_ACTUALIZACION_TEMPLATE_LANGUAGE, ''));
+
+        return $idioma !== '' ? $idioma : self::DEFAULT_ACTUALIZACION_TEMPLATE_LANGUAGE;
+    }
+
+    /**
+     * Nombre de la plantilla del aviso de tienda; vacío = no hay.
+     *
+     * @return string
+     */
+    public static function plantilla_de_actualizaciones_de_tienda(): string
+    {
+        return trim((string) AdminSetting::get(self::KEY_ACTUALIZACION_TIENDA_TEMPLATE_NAME, ''));
+    }
+
+    /**
+     * Idioma de la plantilla del aviso de tienda.
+     *
+     * @return string
+     */
+    public static function idioma_de_la_plantilla_de_actualizaciones_de_tienda(): string
+    {
+        $idioma = trim((string) AdminSetting::get(self::KEY_ACTUALIZACION_TIENDA_TEMPLATE_LANGUAGE, ''));
 
         return $idioma !== '' ? $idioma : self::DEFAULT_ACTUALIZACION_TEMPLATE_LANGUAGE;
     }

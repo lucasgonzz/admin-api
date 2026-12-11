@@ -46,7 +46,7 @@ class AltaDeImplementacionPorClaudeTest extends BaseDeImplementaciones
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => '']);
+        config(['services.deepseek.api_key' => '']);
         config(['services.claude_task_ingest.default_creator_admin_id' => null]);
 
         /* El alta PROMUEVE de verdad (`PromoteLeadToClientService` escribe URLs de `comerciocity.com`) y su

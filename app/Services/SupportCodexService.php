@@ -1049,18 +1049,11 @@ class SupportCodexService
             if ($input['action'] === 'cerrar') {
                 $confirmation = $this->confirmation_message($ticket, $input);
                 if (! $this->confirms_explicit_closure($ticket, $case, $confirmation)) {
-                    if (! empty($input['thread_id'])) {
-                        $this->bind_thread($case, $input['thread_id']);
-                    }
-                    $case->state = 'manual_review';
-                    if (! $case->is_agent_requested_review()) {
-                        $case->review_reason = self::CONFIRMATION_REVIEW_REASON;
-                        $case->review_requested_message_id = null;
-                    }
-                    $case->lease_hash = null;
-                    $case->lease_expires_at = null;
-                    $case->save();
-                    $this->request_attention($ticket);
+                    // Ticket 168: el cierre sin confirmación explícita del cliente no se entrega ni se degrada. No se
+                    // toca el caso, la reserva ni la atención: el rechazo se resuelve fuera de la transacción con un
+                    // 422 con el código `confirmation_required` (el único que el monitor ya traduce a texto para Martín;
+                    // un código nuevo cae en el rechazo genérico y deja al cliente sin respuesta) y Martín reintenta `responder` en el mismo turno. Si no
+                    // reintenta, la reserva vence y el mensaje sin contestar vuelve a la cola del monitor.
                     return null;
                 }
                 $this->assert_mission_allows_action($case, $input['action'], isset($input['mission_id']) ? (int) $input['mission_id'] : null);
@@ -1118,8 +1111,8 @@ class SupportCodexService
             return $operation;
         });
         if ($operation === null) {
-            // El freno del entrante queda confirmado antes de devolver el rechazo del cierre.
-            $this->fail(422, 'confirmation_required', 'El mensaje no confirma de forma suficiente que el caso quedó resuelto.');
+            // Cierre sin confirmación explícita: nada se envió ni se modificó. El agente debe responder sin cerrar.
+            $this->fail(422, 'confirmation_required', 'El cliente no confirmó que esté resuelto: no se cierra. Respondé con acción `responder` con tu mensaje (sin cerrar) y dejá el ticket abierto.');
         }
         if (! $operation->wasRecentlyCreated || $operation->status === 'awaiting_approval') {
             return $this->operation_result($operation);
