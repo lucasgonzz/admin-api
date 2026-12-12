@@ -22,7 +22,9 @@ class SupportCodexMission extends Model
             'installed_at' => $this->installed_at === null ? null : $this->installed_at->toIso8601String()];
         if ($private) {
             $result += ['mission' => $this->mission, 'mission_hash' => $this->mission_hash,
-                'scope_confirmed_message_id' => $this->scope_confirmed_message_id];
+                'scope_confirmed_message_id' => $this->scope_confirmed_message_id,
+                'origin_message_id' => $this->origin_message_id === null ? null : (int) $this->origin_message_id,
+                'manual_start_requested' => $this->local_mission_request_id !== null];
         }
         return $result;
     }

@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Jobs\EnviarAvisoDeActualizacionJob;
+use App\Jobs\ReintentarWhatsappDeActualizacionJob;
 use App\Mail\ClientVersionUpgradeMail;
 use App\Mail\Helpers\RechazosDeCorreoHelper;
 use App\Models\Client;
@@ -465,7 +467,8 @@ class AvisoDeActualizacionService
             foreach ($marcas as $marca) {
                 if ($contenidas[$marca->id]) {
                     $notas[$marca->id] = 'No se avisó: la tienda ya lo tenía antes de esta actualización.';
-                } elseif ($marca->support_ticket_id !== null && in_array((int) $marca->support_ticket_id, $tickets, true)) {
+                } elseif ($marca->support_ticket_id !== null && in_array((int) $marca->support_ticket_id, $tickets, true)
+                    && $marca->source !== 'soporte') {
                     $notas[$marca->id] = 'No se avisó por mail: se comunica en el ticket de soporte.';
                 } elseif (! $marca->has_owner_text()) {
                     $notas[$marca->id] = 'No se avisó: la marca no tiene texto para el dueño.';
@@ -748,24 +751,34 @@ class AvisoDeActualizacionService
     }
 
     /**
-     * Lo que se le cuenta al dueño: los textos de las marcas que entraron en este aviso.
+     * Lee el texto acordado con el dueño y, en las misiones de soporte, la fecha de su pedido.
      *
      * @param ClientUpgradeNotice $aviso
+     * @param bool $solo_pedidos Omite los textos de tienda que no nacen de una misión de soporte.
      *
      * @return array<int, array<string, string>> Cada ítem: title, body.
      */
-    private function novedades_de_tienda(ClientUpgradeNotice $aviso): array
+    private function novedades_de_las_marcas(ClientUpgradeNotice $aviso, bool $solo_pedidos = false): array
     {
-        $salida = [];
+        $marks = ClientUpgradeMark::where('owner_notice_id', $aviso->id)->where('client_id', $aviso->client_id)
+            ->orderBy('id')->get();
+        $news = [];
 
-        foreach (ClientUpgradeMark::where('owner_notice_id', $aviso->id)->orderBy('id')->get() as $marca) {
-            $salida[] = [
-                'title' => (string) $marca->owner_notice_title,
-                'body'  => (string) $marca->owner_notice_body,
+        foreach ($marks as $mark) {
+            $from_support = $mark->source === 'soporte' && $mark->support_codex_mission_id !== null;
+            if (! $mark->has_owner_text() || ($solo_pedidos && ! $from_support)) {
+                continue;
+            }
+
+            // Se reutiliza el detalle público de la evidencia. El diagnóstico técnico nunca sale.
+            $date = $from_support ? app(ClientUpgradeMarkService::class)->owner_request_date($mark) : null;
+            $news[] = [
+                'title' => (string) $mark->owner_notice_title,
+                'body' => ($date === null ? '' : 'El ' . $date . ' nos pediste este cambio. ') . $mark->owner_notice_body,
             ];
         }
 
-        return $salida;
+        return $news;
     }
 
     /**
@@ -860,9 +873,14 @@ class AvisoDeActualizacionService
             $aviso->email = $casilla;
 
             /* 3. Las novedades de las versiones que trajo ESTE upgrade, para ESTE cliente. */
-            $novedades = $aviso->es_de_tienda()
-                ? $this->novedades_de_tienda($aviso)
-                : $this->novedades_del_upgrade($upgrade, $client);
+            if ($upgrade !== null) {
+                app(ClientUpgradeMarkService::class)->link_system_notice_marks($upgrade, $aviso);
+            }
+            $contiene_pedidos = $this->novedades_de_las_marcas($aviso, true) !== [];
+            $novedades = $this->novedades_de_las_marcas($aviso);
+            if ($upgrade !== null) {
+                $novedades = array_merge($novedades, $this->novedades_del_upgrade($upgrade, $client));
+            }
 
             if (empty($novedades)) {
                 $aviso->estado = ClientUpgradeNotice::ESTADO_SIN_NOVEDADES;
@@ -890,8 +908,8 @@ class AvisoDeActualizacionService
 
             try {
                 $mail = $aviso->es_de_tienda()
-                    ? ClientVersionUpgradeMail::armar_tienda($client->resolve_display_name(), $novedades)
-                    : ClientVersionUpgradeMail::armar($client->resolve_display_name(), $this->version_de_destino($upgrade), $novedades);
+                    ? ClientVersionUpgradeMail::armar_tienda($client->resolve_display_name(), $novedades, $contiene_pedidos)
+                    : ClientVersionUpgradeMail::armar($client->resolve_display_name(), $this->version_de_destino($upgrade), $novedades, $contiene_pedidos);
                 Mail::mailer(self::MAILER)->to($casilla)->send($mail);
             } catch (\Throwable $exception) {
                 Log::channel('daily')->error('AvisoDeActualizacion: no se pudo mandar el mail.', [
@@ -1056,6 +1074,25 @@ class AvisoDeActualizacionService
             return;
         }
 
+        // Nunca recuperar un intento incierto por antigüedad: pudo haber llegado a Meta.
+        $aviso->refresh();
+        $estado_anterior = $aviso->whatsapp_delivery_status;
+        $reclamado = ClientUpgradeNotice::whereKey($aviso->id)->whereNull('whatsapp_enviado_at')
+            ->where('whatsapp_delivery_status', $estado_anterior)
+            ->where(function ($query) {
+                $query->whereNull('whatsapp_delivery_status')
+                    ->orWhereIn('whatsapp_delivery_status', ['fallido', 'ventana_cerrada']);
+            })->update(['whatsapp_delivery_status' => 'procesando']);
+        if (! $reclamado) {
+            return;
+        }
+        $aviso->refresh();
+
+        // Un rechazo certificado de texto libre mantiene el carril de plantilla en los reintentos.
+        $forzar_plantilla = $estado_anterior === 'ventana_cerrada';
+        $pedidos = [];
+        $envio_en_curso = false;
+        $canal = 'texto';
         try {
             /*
              * 🔴 EL AVISO SALE POR EL NÚMERO DEL ASISTENTE, y la ventana de 24 hs se mide sobre ESE
@@ -1086,74 +1123,235 @@ class AvisoDeActualizacionService
             $this->whatsapp->paraProposito($proposito);
 
             $estado_de_la_ventana = $this->ventana->window_state($telefono, $proposito);
-            $abierta = ! empty($estado_de_la_ventana['open']);
+            $pedidos = $this->novedades_de_las_marcas($aviso, true);
+            if ($pedidos !== []) {
+                // No reintentar un POST de Kapso cuyo resultado puede ser incierto.
+                $this->whatsapp->sin_reintentos();
+            }
+            $contexto = 'Aviso de actualización al cliente ' . $client->id;
+            $whatsapp_message_id = null;
 
-            if ($abierta) {
-                $whatsapp_message_id = $this->whatsapp->send_text(
-                    $telefono,
-                    $aviso->es_de_tienda()
-                        ? $this->texto_del_whatsapp_de_tienda($aviso->email)
-                        : $this->texto_del_whatsapp($aviso->email),
-                    'Aviso de actualización al cliente ' . $client->id
-                );
-            } else {
-                /*
-                 * 🔴 Fuera de la ventana de 24 hs solo entra una plantilla aprobada, y mientras esa
-                 * fila no exista NO SE MANDA NADA. Un send_template con una plantilla que no está
-                 * creada en Meta lo rechaza Meta; inventarle un nombre por defecto sería garantizar
-                 * el rechazo y encima ensuciar la calidad del número.
-                 */
-                $plantilla = $aviso->es_de_tienda()
-                    ? AsistenteWhatsappSettings::plantilla_de_actualizaciones_de_tienda()
-                    : AsistenteWhatsappSettings::plantilla_de_actualizaciones();
-                $clave_de_la_plantilla = $aviso->es_de_tienda()
-                    ? AsistenteWhatsappSettings::KEY_ACTUALIZACION_TIENDA_TEMPLATE_NAME
-                    : AsistenteWhatsappSettings::KEY_ACTUALIZACION_TEMPLATE_NAME;
-
-                if ($plantilla === '') {
-                    $this->anotar_en_el_aviso(
-                        $aviso,
-                        'La ventana de 24 hs está cerrada y todavía no hay plantilla de Meta cargada '
-                        . 'en el AdminSetting "' . $clave_de_la_plantilla
-                        . '", así que el WhatsApp quedó pendiente. El mail sí salió.'
-                    );
+            if (! $forzar_plantilla && ! empty($estado_de_la_ventana['open'])) {
+                $texto = $aviso->es_de_tienda()
+                    ? $this->texto_del_whatsapp_de_tienda($aviso->email)
+                    : $this->texto_del_whatsapp($aviso->email);
+                if ($pedidos !== []) {
+                    $destino = $aviso->es_de_tienda() ? 'la tienda online' : 'el sistema';
+                    $texto = 'Hola! Te actualizamos ' . $destino . '. Te mandamos un mail con las novedades. '
+                        . "Esta versión incluye lo que nos pediste.\n\n" . $this->detalle_para_whatsapp($pedidos, false);
+                }
+                $envio_en_curso = true;
+                $whatsapp_message_id = $this->whatsapp->send_text($telefono, $texto, $contexto);
+                $envio_en_curso = false;
+                if ($whatsapp_message_id === null && ! $this->rechazo_por_ventana()) {
+                    $this->registrar_rechazo_whatsapp($aviso, $pedidos !== []);
 
                     return;
                 }
+            }
 
-                $whatsapp_message_id = $this->whatsapp->send_template(
-                    $telefono,
-                    $plantilla,
-                    // Una sola variable: el nombre del negocio.
-                    [$client->resolve_display_name()],
-                    $aviso->es_de_tienda()
-                        ? AsistenteWhatsappSettings::idioma_de_la_plantilla_de_actualizaciones_de_tienda()
-                        : AsistenteWhatsappSettings::idioma_de_la_plantilla_de_actualizaciones(),
-                    'Aviso de actualización al cliente ' . $client->id
-                );
+            if ($whatsapp_message_id === null) {
+                $canal = 'plantilla';
+                $envio_en_curso = true;
+                $whatsapp_message_id = $this->enviar_plantilla_del_aviso($telefono, $client, $aviso, $pedidos, $contexto);
+                $envio_en_curso = false;
+                if ($whatsapp_message_id === null) {
+                    return;
+                }
             }
         } catch (\Throwable $exception) {
-            $this->anotar_en_el_aviso($aviso, 'El WhatsApp se cayó: ' . $exception->getMessage() . '. El mail sí salió.');
+            $estado = $envio_en_curso ? 'incierto' : ($forzar_plantilla ? 'ventana_cerrada' : 'fallido');
+            $this->guardar_estado_whatsapp($aviso, $estado, 'El WhatsApp se interrumpió: ' . $exception->getMessage()
+                . '. El mail sí salió.');
 
             return;
-        }
-
-        if ($whatsapp_message_id === null) {
-            $motivo = $this->whatsapp->last_send_error !== null
-                ? $this->whatsapp->last_send_error
-                : 'sin motivo informado';
-
-            $this->anotar_en_el_aviso($aviso, 'Meta rechazó el WhatsApp (' . $motivo . '). El mail sí salió.');
-
-            return;
+        } finally {
+            if ($pedidos !== []) {
+                $this->whatsapp->sin_reintentos(false);
+            }
         }
 
         $aviso->whatsapp_enviado_at = now();
         $aviso->whatsapp_message_id = $whatsapp_message_id;
+        $aviso->whatsapp_attempt_channel = $canal;
+        $aviso->whatsapp_delivery_status = 'pendiente_entrega';
         // Se limpia la nota: si este envío es un reintento, el `error` traía por qué no había
         // salido la vez anterior y dejarlo escrito haría pensar que sigue debiendo algo.
         $aviso->error               = null;
         $aviso->save();
+    }
+
+    /**
+     * Une los detalles públicos de los pedidos. Meta admite texto plano en la variable y el
+     * mail conserva el detalle completo si en el WhatsApp hay que recortar.
+     *
+     * @param array<int, array<string, string>> $pedidos Pedidos incluidos en el aviso.
+     * @param bool $plantilla Aplana saltos de línea y respeta el límite de una plantilla.
+     * @return string
+     */
+    private function detalle_para_whatsapp(array $pedidos, bool $plantilla): string
+    {
+        $lineas = array_map(function (array $pedido) {
+            return $pedido['title'] . '. ' . $pedido['body'];
+        }, $pedidos);
+        $detalle = implode("\n\n", $lineas);
+        if ($plantilla) {
+            $detalle = preg_replace('/\s+/u', ' ', $detalle) ?? $detalle;
+        }
+        $limite = $plantilla ? 750 : 3800;
+
+        return mb_strlen($detalle) > $limite
+            ? mb_substr($detalle, 0, $limite - 45) . '… El detalle completo está en el mail.'
+            : $detalle;
+    }
+
+    /**
+     * Sólo un rechazo inequívoco por ventana dispara una segunda llamada, con plantilla.
+     *
+     * @return bool
+     */
+    private function rechazo_por_ventana(): bool
+    {
+        $status = $this->whatsapp->last_send_status_code;
+        $error = strtolower((string) $this->whatsapp->last_send_error);
+
+        return (($status === null || $status === 400) && strpos($error, '131047') !== false)
+            || ($status === 400 && (strpos($error, '24 hours') !== false || strpos($error, '24 horas') !== false));
+    }
+
+    /**
+     * Usa la plantilla aprobada del destino. Las genéricas conservan la única variable que ya
+     * admiten; las que cuentan un pedido admiten también el texto que se envió en el correo.
+     *
+     * @param string $telefono Número del dueño.
+     * @param Client $client Negocio que recibió el correo.
+     * @param ClientUpgradeNotice $aviso Aviso que conserva los reintentos.
+     * @param array<int, array<string, string>> $pedidos Detalle público de los pedidos.
+     * @param string $contexto Contexto de registro para el canal.
+     * @return string|null Identificador aceptado por el proveedor.
+     */
+    private function enviar_plantilla_del_aviso(
+        string $telefono,
+        Client $client,
+        ClientUpgradeNotice $aviso,
+        array $pedidos,
+        string $contexto
+    ): ?string {
+        $tienda = $aviso->es_de_tienda();
+        $variables = [$client->resolve_display_name()];
+        if ($pedidos !== []) {
+            $configuracion = AsistenteWhatsappSettings::plantilla_de_pedido_actualizado($tienda);
+            $plantilla = $configuracion['name'];
+            $clave = $configuracion['key'];
+            $idioma = $configuracion['language'];
+            $variables[] = $this->detalle_para_whatsapp($pedidos, true);
+        } else {
+            $plantilla = $tienda
+                ? AsistenteWhatsappSettings::plantilla_de_actualizaciones_de_tienda()
+                : AsistenteWhatsappSettings::plantilla_de_actualizaciones();
+            $clave = $tienda
+                ? AsistenteWhatsappSettings::KEY_ACTUALIZACION_TIENDA_TEMPLATE_NAME
+                : AsistenteWhatsappSettings::KEY_ACTUALIZACION_TEMPLATE_NAME;
+            $idioma = $tienda
+                ? AsistenteWhatsappSettings::idioma_de_la_plantilla_de_actualizaciones_de_tienda()
+                : AsistenteWhatsappSettings::idioma_de_la_plantilla_de_actualizaciones();
+        }
+        if ($plantilla === '') {
+            $this->guardar_estado_whatsapp($aviso, 'ventana_cerrada', 'La ventana de 24 hs está cerrada y todavía no hay plantilla de Meta cargada '
+                . 'en el AdminSetting "' . $clave . '", así que el WhatsApp quedó pendiente. El mail sí salió.');
+
+            return null;
+        }
+
+        $id = $this->whatsapp->send_template($telefono, $plantilla, $variables, $idioma, $contexto);
+        if ($id === null) {
+            $this->registrar_rechazo_whatsapp($aviso, $pedidos !== [], true);
+        }
+
+        return $id;
+    }
+
+    /**
+     * Registra el motivo de un rechazo. Un fallo indeterminado del envío particular espera
+     * conciliación y no reintenta a ciegas. El aviso genérico conserva sus reintentos habituales.
+     *
+     * @param ClientUpgradeNotice $aviso Aviso cuyo correo ya se mandó.
+     * @param bool $personalizado Indica si el mensaje contiene pedidos específicos del cliente.
+     * @param bool $plantilla Indica si se intentó usar plantilla por ventana cerrada.
+     */
+    private function registrar_rechazo_whatsapp(ClientUpgradeNotice $aviso, bool $personalizado, bool $plantilla = false): void
+    {
+        $motivo = $this->whatsapp->last_send_error ?? 'sin motivo informado';
+        $codigo_http = $this->whatsapp->last_send_status_code;
+        if ($personalizado && ($codigo_http === null || $codigo_http === 408 || $codigo_http >= 500)) {
+            $this->guardar_estado_whatsapp($aviso, 'incierto', 'WhatsApp pendiente de conciliación con el proveedor ('
+                . $motivo . '). El mail sí salió.');
+
+            return;
+        }
+        $this->guardar_estado_whatsapp($aviso, $plantilla ? 'ventana_cerrada' : 'fallido',
+            'Meta rechazó el WhatsApp (' . $motivo . '). El mail sí salió.');
+    }
+
+    /**
+     * Libera un intento concluido por el que no se recibió wamid.
+     *
+     * @param ClientUpgradeNotice $aviso Aviso reclamado por el worker actual.
+     * @param string $estado Resultado del intento.
+     * @param string $nota Motivo visible del resultado.
+     */
+    private function guardar_estado_whatsapp(ClientUpgradeNotice $aviso, string $estado, string $nota): void
+    {
+        $aviso->whatsapp_delivery_status = $estado;
+        $this->anotar_en_el_aviso($aviso, $nota);
+    }
+
+    /**
+     * Aplica un recibo firmado de Kapso al aviso que tiene ese identificador. Un recibo de
+     * lectura implica entrega y un fallo atrasado no puede degradar el resultado.
+     *
+     * @param string $wamid Identificador aceptado por Meta.
+     * @param string $estado Estado normalizado por el webhook.
+     * @param array<string, mixed> $payload Recibo ya autenticado.
+     * @return bool Si el mensaje saliente corresponde a un aviso.
+     */
+    public function registrar_entrega_whatsapp(string $wamid, string $estado, array $payload): bool
+    {
+        return DB::transaction(function () use ($wamid, $estado, $payload) {
+            $aviso = ClientUpgradeNotice::where('whatsapp_message_id', $wamid)->lockForUpdate()->first();
+            if ($aviso === null) {
+                return false;
+            }
+            $orden = ['fallido' => 1, 'ventana_cerrada' => 1, 'entregado' => 2, 'leido' => 3];
+            // Mientras sale la plantilla, el identificador que quedó en la fila es del intento anterior.
+            if (! isset($orden[$estado]) || $aviso->whatsapp_delivery_status === 'procesando'
+                || ($orden[$aviso->whatsapp_delivery_status] ?? 0) >= $orden[$estado]) {
+                return true;
+            }
+
+            $aviso->whatsapp_delivery_status = $estado;
+            $aviso->error = null;
+            if ($estado === 'fallido') {
+                $aviso->whatsapp_enviado_at = null;
+                $motivo = WhatsappErrorDeMeta::extraer($payload);
+                $aviso->error = 'Meta confirmó que el WhatsApp no se entregó'
+                    . ($motivo['texto'] === '' ? '.' : ' (' . $motivo['texto'] . ').');
+                if ($aviso->whatsapp_attempt_channel === 'texto' && $motivo['codigo'] === 131047) {
+                    // La confirmación de no entrega del texto habilita exactamente un paso al carril de plantilla.
+                    $aviso->whatsapp_delivery_status = 'ventana_cerrada';
+                    $aviso->save();
+                    ReintentarWhatsappDeActualizacionJob::dispatch((int) $aviso->id)
+                        ->onConnection(EnviarAvisoDeActualizacionJob::CONEXION_DE_COLA)->afterCommit();
+
+                    return true;
+                }
+            } else {
+                $aviso->whatsapp_enviado_at = $aviso->whatsapp_enviado_at ?: now();
+            }
+            $aviso->save();
+
+            return true;
+        });
     }
 
     /**

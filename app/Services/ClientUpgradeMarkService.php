@@ -5,9 +5,13 @@ namespace App\Services;
 use App\Models\Client;
 use App\Models\ClientEcommerceInstallation;
 use App\Models\ClientUpgradeMark;
+use App\Models\ClientUpgradeNotice;
+use App\Models\ClientVersionUpgrade;
 use App\Models\EcommerceVersion;
 use App\Models\SupportCodexMission;
 use App\Models\SupportCodexMissionFixEvidence;
+use App\Models\SupportCodexOperation;
+use App\Models\SupportMessage;
 use App\Models\SupportTicket;
 use App\Models\Version;
 use Illuminate\Support\Facades\DB;
@@ -137,6 +141,8 @@ class ClientUpgradeMarkService
                     'merged_at' => $mission->completed_at ?: now(),
                     'support_ticket_id' => (int) $ticket->id,
                     'support_codex_mission_id' => (int) $mission->id,
+                    'owner_notice_title' => $evidence->payload['owner_notice'][$target]['title'] ?? null,
+                    'owner_notice_body' => $evidence->payload['owner_notice'][$target]['body'] ?? null,
                 ]);
                 $marks[] = $mark;
             }
@@ -340,6 +346,77 @@ class ClientUpgradeMarkService
     }
 
     /**
+     * Vincula al aviso de sistema los pedidos que esta actualización incorporó para el cliente.
+     * Los commits deben estar en el tag de destino. La comparación contra el tag de partida y el
+     * vínculo único por marca evitan repetir el pedido en actualizaciones posteriores.
+     *
+     * @param ClientVersionUpgrade $upgrade Actualización terminada con su versión efectiva.
+     * @param ClientUpgradeNotice  $notice  Aviso cuyo correo todavía no salió.
+     */
+    public function link_system_notice_marks(ClientVersionUpgrade $upgrade, ClientUpgradeNotice $notice): void
+    {
+        if ($upgrade->status !== 'terminada' || (int) $upgrade->client_id !== $notice->client_id
+            || $notice->client_version_upgrade_id !== (int) $upgrade->id) {
+            return;
+        }
+
+        // También se miran marcas resueltas por el job de refresco antes que el aviso.
+        $candidates = ClientUpgradeMark::where('client_id', $notice->client_id)->where('target', 'sistema')
+            ->whereNotNull('support_codex_mission_id')->whereNull('owner_notice_id')
+            ->whereNotNull('owner_notice_title')->whereNotNull('owner_notice_body')
+            ->where(function ($query) {
+                $query->whereNull('resolved_at')->orWhere('resolved_reason', 'instalada');
+            })->orderBy('id')->get();
+
+        if ($candidates->isEmpty() || $upgrade->to_version === null) {
+            return;
+        }
+
+        // Sin una versión de partida conocida sólo se incluyen los pedidos efectivamente contenidos.
+        $installed = (string) $upgrade->to_version->version;
+        $previous = $upgrade->from_version === null ? null : (string) $upgrade->from_version->version;
+        foreach ($candidates as $mark) {
+            if (! $mark->has_owner_text() || ! $this->commits_in_version($mark, $installed)
+                || ($previous !== null && $this->commits_in_version($mark, $previous))) {
+                continue;
+            }
+
+            // Si otro aviso pidió la misma marca en simultáneo, el que la reclamó primero la conserva.
+            ClientUpgradeMark::whereKey($mark->id)->whereNull('owner_notice_id')
+                ->update(['owner_notice_id' => (int) $notice->id]);
+        }
+    }
+
+    /**
+     * Fecha del mensaje en que el dueño planteó este pedido. En una misión anterior que no
+     * registró el mensaje inicial se puede usar la fecha de apertura de su propio ticket.
+     *
+     * @param ClientUpgradeMark $mark Marca de una misión que se va a comunicar al cliente.
+     * @return string|null Fecha local o null si el ticket no está vinculado al mismo negocio.
+     */
+    public function owner_request_date(ClientUpgradeMark $mark): ?string
+    {
+        $mission = SupportCodexMission::where('support_ticket_id', $mark->support_ticket_id)->find($mark->support_codex_mission_id);
+        $ticket = SupportTicket::where('client_id', $mark->client_id)->find($mark->support_ticket_id);
+        if ($mission === null || $ticket === null) {
+            return null;
+        }
+        // En misiones de corrección anteriores se conservó el entrante de la operación de escalación.
+        $message_id = $mission->origin_message_id;
+        if ($message_id === null && $mission->escalation_operation_id !== null) {
+            $operation = SupportCodexOperation::where('support_ticket_id', $ticket->id)->where('action', 'escalar')
+                ->where('status', 'sent')->find($mission->escalation_operation_id);
+            $message_id = $operation === null ? null : $operation->expected_message_id;
+        }
+        $message = $message_id === null ? null : SupportMessage::where('support_ticket_id', $ticket->id)
+            ->where('sender_type', 'user')->find($message_id);
+        $date = ($message === null ? null : ($message->delivered_at ?: $message->created_at))
+            ?: ($ticket->opened_at ?: $ticket->created_at);
+
+        return $date === null ? null : $date->copy()->setTimezone('America/Argentina/Cordoba')->format('d/m/Y');
+    }
+
+    /**
      * Lee y consulta GitHub, SIN escribir: cuáles candidatas están contenidas en la versión que instaló la corrida y
      * cuáles de esas la tienda ya tenía de antes.
      *
@@ -429,7 +506,7 @@ class ClientUpgradeMarkService
     }
 
     /**
-     * Si todos los commits de tienda de la marca están en el tag de la versión.
+     * Si hay commits del destino de la marca y están todos en el tag indicado.
      *
      * @param ClientUpgradeMark $mark
      * @param string            $version
@@ -438,8 +515,13 @@ class ClientUpgradeMarkService
      */
     private function commits_in_version(ClientUpgradeMark $mark, string $version): bool
     {
+        $allowed_repositories = ClientUpgradeMark::REPOS_POR_TARGET[$mark->target] ?? [];
+        $commits = array_intersect_key($mark->commits ?: [], array_flip($allowed_repositories));
+        if ($commits === []) {
+            return false;
+        }
         $github = app(ReleaseArtifactService::class);
-        foreach ($this->store_commits($mark) as $repo => $sha) {
+        foreach ($commits as $repo => $sha) {
             if (! $github->commit_in_tag($repo, $sha, $version)) {
                 return false;
             }

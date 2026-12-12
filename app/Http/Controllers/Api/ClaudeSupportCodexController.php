@@ -307,6 +307,7 @@ class ClaudeSupportCodexController extends Controller
             'mission_id' => 'sometimes|integer|min:1',
             'mission_type' => 'sometimes|in:bug,funcionalidad',
             'scope_confirmed_message_id' => 'sometimes|integer|min:1',
+            'origin_message_id' => 'sometimes|required|integer|min:1|prohibited_unless:action,escalar',
             'close_on_mission_start' => 'sometimes|boolean|prohibited_unless:action,escalar',
             'review_reason' => 'required_if:action,pedir_revision|nullable|string|max:500',
             'migration_blocked_reason' => 'sometimes|required|string|max:2000|prohibited_unless:action,pedir_revision',
@@ -391,9 +392,11 @@ class ClaudeSupportCodexController extends Controller
     public function mission_started(Request $request, $id, SupportCodexService $service)
     {
         $data = $request->validate([
-            'mission_id' => 'sometimes|integer|min:1',
+            'mission_id' => 'required_with:origin_message_id|integer|min:1',
             'mission_thread_id' => 'required|string|max:150|regex:/^[a-zA-Z0-9_-]+$/',
             'mission_hash' => 'required|string|size:64|regex:/^[a-f0-9]{64}$/',
+            'origin_message_id' => 'required_with:operation_id|integer|min:1',
+            'operation_id' => 'required_with:origin_message_id|string|max:120|regex:/^[a-zA-Z0-9_-]+$/',
         ]);
         if ($request->has('mission_type')) {
             $request->validate(['mission_type' => 'required|in:bug,funcionalidad']);
@@ -433,6 +436,10 @@ class ClaudeSupportCodexController extends Controller
             'bases_verificadas' => 'required|array:' . $repos . '|min:1|max:6',
             'bases_verificadas.*' => $sha,
             'estado' => 'required|string|in:verificada',
+            'owner_notice' => 'sometimes|array:sistema,tienda|min:1|max:2',
+            'owner_notice.*' => 'required|array:title,body',
+            'owner_notice.*.title' => 'required|string|min:1|max:120',
+            'owner_notice.*.body' => 'required|string|min:1|max:1500',
         ]);
         unset($data['ticket_id']);
 

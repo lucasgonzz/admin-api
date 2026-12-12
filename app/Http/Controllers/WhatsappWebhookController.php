@@ -28,6 +28,7 @@ use App\Services\BuscadorDeLeadPorTelefono;
 use App\Services\AsistenteWhatsappService;
 use App\Services\Prueba\PruebaAsistenteService;
 use App\Services\AsistenteWhatsappSettings;
+use App\Services\AvisoDeActualizacionService;
 use App\Services\EcommerceImplementationBroadcastService;
 use App\Services\EcommerceImplementationConversationService;
 use App\Services\ImplementationBroadcastService;
@@ -458,6 +459,12 @@ class WhatsappWebhookController extends Controller
                 // Segundo destino posible: un mensaje saliente del hilo de soporte (ticks de WhatsApp).
                 // El camino de leads NO se toca: esto solo corre cuando el wamid no es de un lead.
                 if ($this->handle_support_outbound_status_event((string) $event_type, (string) $wamid, $payload)) {
+                    return;
+                }
+
+                // Los avisos de actualización también distinguen aceptación y entrega por recibo de Meta.
+                if (app(AvisoDeActualizacionService::class)
+                    ->registrar_entrega_whatsapp((string) $wamid, self::STATUS_EVENTS[$event_type], $payload)) {
                     return;
                 }
 

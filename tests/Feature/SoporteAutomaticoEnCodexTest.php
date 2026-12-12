@@ -246,6 +246,21 @@ class SoporteAutomaticoEnCodexTest extends TestCase
             ->assertJsonCount(2, 'ticket.missions');
     }
 
+    public function test_evidencia_vincula_el_aviso_publico_solo_al_destino_de_sus_commits(): void
+    {
+        $ticket = $this->ticket();
+        $case = $this->prepare_mission($ticket);
+        $this->register_mission($ticket, $case)->assertOk();
+        $path = $this->base . '/tickets/' . $ticket->id . '/mission-fix-evidence';
+        $evidence = $this->mission_evidence($case);
+        $aviso = ['title' => 'Foto del listado', 'body' => 'Al ampliar la foto se muestra completa.'];
+
+        $this->postJson($path, $evidence + ['owner_notice' => ['tienda' => $aviso]], $this->headers)
+            ->assertStatus(422)->assertSee('invalid_notice_target');
+        $this->postJson($path, $evidence + ['owner_notice' => ['sistema' => $aviso]], $this->headers)
+            ->assertOk()->assertJsonPath('mission_fix_evidence.owner_notice.sistema.body', $aviso['body']);
+    }
+
     public function test_evidencia_de_mision_rechaza_identidad_y_campos_invalidos(): void
     {
         $ticket = $this->ticket();

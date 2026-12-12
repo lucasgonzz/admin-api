@@ -118,6 +118,14 @@ Este número queda para hablar con el equipo de ComercioCity.";
     /** Idioma de la plantilla anterior (default `es_AR`). */
     public const KEY_ACTUALIZACION_TIENDA_TEMPLATE_LANGUAGE = 'asistente_actualizacion_tienda_template_language';
 
+    /** Plantillas aprobadas con dos variables: nombre del negocio y detalle de los pedidos instalados. */
+    public const KEY_ACTUALIZACION_PEDIDO_SISTEMA_TEMPLATE_NAME = 'asistente_actualizacion_pedido_sistema_template_name';
+    public const KEY_ACTUALIZACION_PEDIDO_TIENDA_TEMPLATE_NAME = 'asistente_actualizacion_pedido_tienda_template_name';
+
+    /** Idioma con el que quedaron aprobadas las plantillas de aviso personalizado. */
+    public const KEY_ACTUALIZACION_PEDIDO_SISTEMA_TEMPLATE_LANGUAGE = 'asistente_actualizacion_pedido_sistema_template_language';
+    public const KEY_ACTUALIZACION_PEDIDO_TIENDA_TEMPLATE_LANGUAGE = 'asistente_actualizacion_pedido_tienda_template_language';
+
     /** Clave: nombre de la plantilla de Meta con la que salen los recordatorios de la Agenda. */
     public const KEY_RECORDATORIO_TEMPLATE_NAME = 'asistente_recordatorio_template_name';
 
@@ -274,6 +282,26 @@ Este número queda para hablar con el equipo de ComercioCity.";
         $idioma = trim((string) AdminSetting::get(self::KEY_ACTUALIZACION_TIENDA_TEMPLATE_LANGUAGE, ''));
 
         return $idioma !== '' ? $idioma : self::DEFAULT_ACTUALIZACION_TEMPLATE_LANGUAGE;
+    }
+
+    /**
+     * Configuración para contar el detalle de lo pedido en la misma plantilla que anuncia el mail.
+     * La clave de nombre se devuelve para que el aviso pendiente identifique qué hay que configurar.
+     *
+     * @param bool $tienda Indica el destino actualizado.
+     * @return array{key: string, name: string, language: string}
+     */
+    public static function plantilla_de_pedido_actualizado(bool $tienda): array
+    {
+        $name_key = $tienda ? self::KEY_ACTUALIZACION_PEDIDO_TIENDA_TEMPLATE_NAME : self::KEY_ACTUALIZACION_PEDIDO_SISTEMA_TEMPLATE_NAME;
+        $language_key = $tienda ? self::KEY_ACTUALIZACION_PEDIDO_TIENDA_TEMPLATE_LANGUAGE : self::KEY_ACTUALIZACION_PEDIDO_SISTEMA_TEMPLATE_LANGUAGE;
+        $language = trim((string) AdminSetting::get($language_key, ''));
+
+        return [
+            'key' => $name_key,
+            'name' => trim((string) AdminSetting::get($name_key, '')),
+            'language' => $language !== '' ? $language : self::DEFAULT_ACTUALIZACION_TEMPLATE_LANGUAGE,
+        ];
     }
 
     /**
