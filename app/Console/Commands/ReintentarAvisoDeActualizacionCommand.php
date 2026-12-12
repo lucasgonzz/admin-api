@@ -231,7 +231,17 @@ class ReintentarAvisoDeActualizacionCommand extends Command
 
         $this->info('Resultado: estado "' . $resultado->estado . '".');
         $this->line('Mail: ' . (is_null($resultado->mail_enviado_at) ? 'no salió' : 'salió a ' . $resultado->email) . '.');
-        $this->line('WhatsApp: ' . (is_null($resultado->whatsapp_enviado_at) ? 'no salió' : 'salió') . '.');
+        $status = $resultado->whatsapp_delivery_status;
+        if ($status === null) {
+            $status = $resultado->whatsapp_enviado_at === null ? 'pendiente' : 'pendiente de confirmación del proveedor';
+        }
+        $estado_legible = [
+            'pendiente_entrega' => 'aceptado por WhatsApp, entrega pendiente',
+            'ventana_cerrada'   => 'pendiente por ventana cerrada',
+            'incierto'         => 'pendiente de conciliación con el proveedor',
+            'leido'            => 'leído',
+        ];
+        $this->line('WhatsApp: ' . ($estado_legible[$status] ?? $status) . '.');
 
         if (! is_null($resultado->error)) {
             $this->warn('Nota: ' . $resultado->error);

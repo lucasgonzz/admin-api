@@ -30,9 +30,10 @@ class ClientVersionUpgradeMail extends ComercioCityMail
      *                                                     y body (el texto). Nunca vacío: si no hay
      *                                                     novedades, este mail no se arma.
      *
+     * @param bool $contiene_pedidos Incluye pedidos que podrían necesitar una activación.
      * @return self
      */
-    public static function armar(string $nombre_del_negocio, string $version, array $novedades): self
+    public static function armar(string $nombre_del_negocio, string $version, array $novedades, bool $contiene_pedidos = false): self
     {
         $saludo = trim($nombre_del_negocio) !== ''
             ? 'Hola, ' . trim($nombre_del_negocio) . '.'
@@ -51,8 +52,10 @@ class ClientVersionUpgradeMail extends ComercioCityMail
             'preheader' => 'Actualizamos tu sistema. Esto es lo que trae de nuevo.',
 
             'paragraphs' => [
-                $saludo . ' Actualizamos tu sistema y ya está andando con lo último. No tenés que '
-                    . 'hacer nada: la próxima vez que entres, lo vas a tener ahí.',
+                $saludo . ($contiene_pedidos
+                    ? ' Actualizamos tu sistema. Abajo te contamos qué se hizo y cómo usarlo.'
+                    : ' Actualizamos tu sistema y ya está andando con lo último. No tenés que '
+                        . 'hacer nada: la próxima vez que entres, lo vas a tener ahí.'),
                 'Esto es lo que trae de nuevo:',
             ],
 
@@ -73,21 +76,25 @@ class ClientVersionUpgradeMail extends ComercioCityMail
      * @param string $nombre_del_negocio Nombre del comercio, para el saludo. Vacío = se saluda sin nombre.
      * @param array<int, array<string, string>> $novedades Cada ítem: title y body. Nunca vacío.
      *
+     * @param bool $contiene_pedidos Incluye pedidos que podrían necesitar una activación.
      * @return self
      */
-    public static function armar_tienda(string $nombre_del_negocio, array $novedades): self
+    public static function armar_tienda(string $nombre_del_negocio, array $novedades, bool $contiene_pedidos = false): self
     {
         $saludo = trim($nombre_del_negocio) !== ''
             ? 'Hola, ' . trim($nombre_del_negocio) . '.'
             : 'Hola.';
 
         return new self(new ComercioCityMailPayload([
-            'subject' => 'Actualizamos tu tienda online — lo que nos pediste ya está andando',
+            'subject' => $contiene_pedidos
+                ? 'Actualizamos tu tienda online — incluimos lo que nos pediste'
+                : 'Actualizamos tu tienda online — lo que nos pediste ya está andando',
             'title' => 'Ya está en tu tienda lo que nos pediste',
             'preheader' => 'Actualizamos tu tienda online. Esto es lo que cambió.',
             'paragraphs' => [
-                $saludo . ' Actualizamos tu tienda online. No tenés que hacer nada: ya está funcionando para '
-                    . 'tus clientes.',
+                $saludo . ($contiene_pedidos
+                    ? ' Actualizamos tu tienda online. Abajo te contamos qué se hizo y cómo usarlo.'
+                    : ' Actualizamos tu tienda online. No tenés que hacer nada: ya está funcionando para tus clientes.'),
                 'Esto es lo que cambió:',
             ],
             'detail_lines' => self::lineas_de_novedades($novedades),
