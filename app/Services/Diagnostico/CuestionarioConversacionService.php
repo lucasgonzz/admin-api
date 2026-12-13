@@ -46,6 +46,9 @@ class CuestionarioConversacionService
     /** Máximo de caracteres de una burbuja (el tope de WhatsApp para un texto). */
     const MAXIMO_DE_CARACTERES = 4096;
 
+    /** Máximo de caracteres, sumadas todas las burbujas, de un texto que sale por la cola de WhatsApp Web (el worker lo tipea en el navegador). */
+    const MAXIMO_DE_CARACTERES_POR_WHATSAPP_WEB = 1200;
+
     /** Tamaño máximo de un audio, en bytes (16 MB, el tope de WhatsApp para audio). */
     const MAXIMO_DE_AUDIO = 16777216;
 
@@ -682,6 +685,7 @@ class CuestionarioConversacionService
      *    el reintento del navegador que perdió el 202;
      *  - si la misma `op` ya mandó burbujas por la Cloud API (la ventana se cerró a mitad del pedido, filas `op_id = "<op>:<n>"` enviadas, entregadas o leídas),
      *    sólo se encolan las que no salieron; si salieron todas no se encola nada y se responde 200 como un envío por la Cloud API.
+     * El total de caracteres de lo que se encola no puede pasar de {@see MAXIMO_DE_CARACTERES_POR_WHATSAPP_WEB} (hallazgo F4).
      * Además se mantiene el antiduplicado por contenido: un pedido idéntico (mismas burbujas, mismo admin, mismo diagnóstico) que sigue en la cola desde hace
      * menos de 10 minutos devuelve ese mismo envío (doble click con otra `op`).
      *
@@ -690,7 +694,7 @@ class CuestionarioConversacionService
      * @param array<int, string> $burbujas     Los textos, ya validados.
      * @param string             $op           Id de la operación del pedido.
      *
-     * @return array{status: int, body: array<string, mixed>} 202 con el envío encolado, 200 si ya salió todo por la Cloud API.
+     * @return array{status: int, body: array<string, mixed>} 202 con el envío encolado, 200 si ya salió todo por la Cloud API, 422 `demasiado_largo_para_whatsapp_web` si pasa de 1200 caracteres.
      */
     private function encolar_para_whatsapp_web(LeadCuestionario $cuestionario, Admin $admin, array $burbujas, string $op): array
     {
@@ -724,6 +728,15 @@ class CuestionarioConversacionService
             return ['status' => 200, 'body' => ['canal' => 'cloud_api', 'enviados' => $enviados]];
         }
         $burbujas = $pendientes;
+
+        /* Tope de largo para WhatsApp Web (hallazgo F4): el worker escribe todo a mano en el navegador y no puede con textos largos. */
+        $total_de_caracteres = 0;
+        foreach ($burbujas as $texto) {
+            $total_de_caracteres += mb_strlen($texto);
+        }
+        if ($total_de_caracteres > self::MAXIMO_DE_CARACTERES_POR_WHATSAPP_WEB) {
+            return $this->error(422, 'demasiado_largo_para_whatsapp_web', 'Con la ventana cerrada el mensaje sale por WhatsApp Web y tiene que tener hasta ' . self::MAXIMO_DE_CARACTERES_POR_WHATSAPP_WEB . ' caracteres en total. Acortalo o esperá a que el cliente escriba.');
+        }
 
         /* 3. Antiduplicado por contenido. */
         $repetido = WhatsappWebEnvio::query()
