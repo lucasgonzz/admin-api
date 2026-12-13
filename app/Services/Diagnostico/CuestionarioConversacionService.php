@@ -83,16 +83,21 @@ class CuestionarioConversacionService
     /** @var PrimerContactoService Rearma las burbujas y re-chequea la charla previa del primer contacto. */
     private $primer_contacto;
 
+    /** @var DiagnosticoSugerenciaService Sugerencias de respuesta de la IA. */
+    private $sugerencias;
+
     /**
      * @param SubjectConversationsService   $conversaciones  Lectura de los mensajes del chat.
      * @param WhatsappPersonalEnvioService  $personal        Envío por la Cloud API.
      * @param PrimerContactoService         $primer_contacto Servicio del primer contacto.
+     * @param DiagnosticoSugerenciaService  $sugerencias     Sugerencias de respuesta.
      */
-    public function __construct(SubjectConversationsService $conversaciones, WhatsappPersonalEnvioService $personal, PrimerContactoService $primer_contacto)
+    public function __construct(SubjectConversationsService $conversaciones, WhatsappPersonalEnvioService $personal, PrimerContactoService $primer_contacto, DiagnosticoSugerenciaService $sugerencias)
     {
         $this->conversaciones  = $conversaciones;
         $this->personal        = $personal;
         $this->primer_contacto = $primer_contacto;
+        $this->sugerencias     = $sugerencias;
     }
 
     /**
@@ -330,10 +335,58 @@ class CuestionarioConversacionService
         $telefono = (string) $cuestionario->telefono;
 
         if ($this->puede_salir_por_la_api($telefono)) {
-            return $this->enviar_por_la_api($cuestionario, $admin, $pedido['burbujas'], $pedido['op']);
+            $resultado = $this->enviar_por_la_api($cuestionario, $admin, $pedido['burbujas'], $pedido['op']);
+            $envio_web = null;
+        } else {
+            $resultado = $this->encolar_para_whatsapp_web($cuestionario, $admin, $pedido['burbujas']);
+            $envio_web = WhatsappWebEnvio::query()->find((int) $resultado['body']['envio']['id']);
         }
 
-        return $this->encolar_para_whatsapp_web($cuestionario, $admin, $pedido['burbujas']);
+        /* La sugerencia que Lucas aprobó queda `enviada`, con lo que mandó (ya editado), sólo si el envío salió (200) o quedó en la cola (202). */
+        if ($pedido['sugerencia_id'] !== null && ($resultado['status'] === 200 || $resultado['status'] === 202)) {
+            $this->sugerencias->marcar_enviada($cuestionario, $pedido['sugerencia_id'], $admin, $pedido['burbujas'], $envio_web);
+        }
+
+        return $resultado;
+    }
+
+    /**
+     * Pide una sugerencia de respuesta a la IA (C1, `POST conversacion/sugerencia`). La anterior `lista` pasa a `reemplazada` al terminar la nueva.
+     *
+     * @param LeadCuestionario $cuestionario El diagnóstico.
+     * @param Admin            $admin        Quien la pide.
+     *
+     * @return array{status: int, body: array<string, mixed>} 200 con `sugerencia`; 409 `sugerencia_en_curso`; 502 `ia_no_disponible`.
+     */
+    public function sugerir(LeadCuestionario $cuestionario, Admin $admin): array
+    {
+        $resultado = $this->sugerencias->pedir_a_mano($cuestionario, $admin);
+
+        if ($resultado['status'] !== 200) {
+            return $this->error($resultado['status'], (string) $resultado['code'], (string) $resultado['message']);
+        }
+
+        return ['status' => 200, 'body' => ['sugerencia' => $this->presentar_sugerencia($resultado['sugerencia'])]];
+    }
+
+    /**
+     * Descarta una sugerencia lista (C1, `POST conversacion/sugerencia/{sid}/descartar`).
+     *
+     * @param LeadCuestionario $cuestionario  El diagnóstico.
+     * @param int              $sugerencia_id Id de la sugerencia.
+     * @param Admin            $admin         Quien la descarta.
+     *
+     * @return array{status: int, body: array<string, mixed>} 200 con `sugerencia`; 404 `sugerencia_inexistente`; 409 `sugerencia_no_vigente`.
+     */
+    public function descartar_sugerencia(LeadCuestionario $cuestionario, int $sugerencia_id, Admin $admin): array
+    {
+        $resultado = $this->sugerencias->descartar($cuestionario, $sugerencia_id, $admin);
+
+        if ($resultado['status'] !== 200) {
+            return $this->error($resultado['status'], (string) $resultado['code'], (string) $resultado['message']);
+        }
+
+        return ['status' => 200, 'body' => ['sugerencia' => $this->presentar_sugerencia($resultado['sugerencia'])]];
     }
 
     /**

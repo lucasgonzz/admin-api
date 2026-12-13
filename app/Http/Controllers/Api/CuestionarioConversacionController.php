@@ -102,10 +102,7 @@ class CuestionarioConversacionController extends Controller
     }
 
     /**
-     * `POST {id}/conversacion/sugerencia`: pide una sugerencia de respuesta a la IA.
-     *
-     * Transitorio: las sugerencias llegan en el pedazo siguiente de la misión (API-4); hasta entonces la ruta existe, con su protección, y contesta que
-     * la IA todavía no está disponible.
+     * `POST {id}/conversacion/sugerencia` (`reemplazar` opcional): le pide una sugerencia de respuesta a la IA. Nunca la manda: la aprueba Lucas.
      *
      * @param Request $request Pedido.
      * @param int     $id      Id del diagnóstico.
@@ -114,15 +111,18 @@ class CuestionarioConversacionController extends Controller
      */
     public function sugerir(Request $request, int $id): JsonResponse
     {
-        if ($this->conversacion->buscar($id) === null) {
+        $cuestionario = $this->conversacion->buscar($id);
+        if ($cuestionario === null) {
             return $this->cuestionario_inexistente();
         }
 
-        return $this->error(502, 'ia_no_disponible', 'Las sugerencias de respuesta todavía no están habilitadas.');
+        $respuesta = $this->conversacion->sugerir($cuestionario, $this->admin($request));
+
+        return response()->json($respuesta['body'], $respuesta['status']);
     }
 
     /**
-     * `POST {id}/conversacion/sugerencia/{sid}/descartar`: descarta una sugerencia (se completa junto con {@see sugerir()}).
+     * `POST {id}/conversacion/sugerencia/{sid}/descartar`: descarta una sugerencia que sigue lista.
      *
      * @param Request $request Pedido.
      * @param int     $id      Id del diagnóstico.
@@ -132,11 +132,14 @@ class CuestionarioConversacionController extends Controller
      */
     public function descartar(Request $request, int $id, int $sid): JsonResponse
     {
-        if ($this->conversacion->buscar($id) === null) {
+        $cuestionario = $this->conversacion->buscar($id);
+        if ($cuestionario === null) {
             return $this->cuestionario_inexistente();
         }
 
-        return $this->error(404, 'sugerencia_inexistente', 'No hay una sugerencia con ese id.');
+        $respuesta = $this->conversacion->descartar_sugerencia($cuestionario, $sid, $this->admin($request));
+
+        return response()->json($respuesta['body'], $respuesta['status']);
     }
 
     /**
