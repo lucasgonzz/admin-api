@@ -137,6 +137,34 @@ class PrimerContactoService
     }
 
     /**
+     * Ajusta un momento a la franja en la que se puede escribir (08:30 a 21:30, hora de Argentina; ambos extremos incluidos).
+     *
+     * Si cae dentro de la franja lo devuelve igual. Si no, devuelve la próxima apertura: las 08:30 de hoy si todavía es de madrugada, las 08:30 de
+     * mañana si ya pasó el cierre. Lo usan los envíos manuales a la cola de WhatsApp Web y «volver a programar» (hallazgo F2 de la ronda 2).
+     *
+     * @param Carbon $momento Momento en que querría salir el envío.
+     *
+     * @return Carbon Momento ajustado, en hora de Argentina.
+     */
+    public function ajustar_a_la_franja(Carbon $momento): Carbon
+    {
+        $local = $momento->copy()->setTimezone(self::ZONA);
+
+        /* Segundos desde la medianoche de su día: así 21:30:00 entra y 21:30:40 no. */
+        $segundos_del_dia = ((int) $local->format('G') * 3600) + ((int) $local->format('i') * 60) + (int) $local->format('s');
+        if ($segundos_del_dia >= self::DESDE_MINUTO_DEL_DIA * 60 && $segundos_del_dia <= self::HASTA_MINUTO_DEL_DIA * 60) {
+            return $local;
+        }
+
+        $apertura = $local->copy()->startOfDay()->addMinutes(self::DESDE_MINUTO_DEL_DIA);
+        if ($segundos_del_dia > self::HASTA_MINUTO_DEL_DIA * 60) {
+            $apertura->addDay();
+        }
+
+        return $apertura;
+    }
+
+    /**
      * Vuelve a armar las burbujas de un envío que todavía no salió, con las respuestas y la reunión de hoy.
      *
      * Lo llama la reserva de turno (la persona pide reunión DESPUÉS de enviar el diagnóstico). Un envío que ya no está `programado`, o que

@@ -509,7 +509,7 @@ class CuestionarioConversacionService
     }
 
     /**
-     * Vuelve a programar un envío que no salió (C1, `POST envios-web/{eid}/reprogramar`): sale en 1 minuto y vale 6 horas más.
+     * Vuelve a programar un envío que no salió (C1, `POST envios-web/{eid}/reprogramar`): sale en 1 minuto (o en la próxima apertura 08:30 si cae fuera de la franja) y vale 6 horas más.
      *
      * Un primer contacto se vuelve a mirar antes: si mientras tanto Lucas le escribió (o el lead escribió), no sale y queda omitido.
      *
@@ -540,10 +540,12 @@ class CuestionarioConversacionService
             }
         }
 
+        /* Sale en 1 minuto si cae dentro de la franja 08:30–21:30; si no, a la próxima apertura. Vale 6 horas desde que sale. */
         $ahora                    = Carbon::now();
+        $salida                   = $this->primer_contacto->ajustar_a_la_franja($ahora->copy()->addMinute());
         $envio->estado            = WhatsappWebEnvio::ESTADO_PROGRAMADO;
-        $envio->programado_para   = $ahora->copy()->addMinute();
-        $envio->vence_at          = $ahora->copy()->addHours(PrimerContactoService::HORAS_DE_VIGENCIA);
+        $envio->programado_para   = $salida;
+        $envio->vence_at          = $salida->copy()->addHours(PrimerContactoService::HORAS_DE_VIGENCIA);
         $envio->intentos          = 0;
         $envio->burbujas_enviadas = 0;
         $envio->resultado_detalle = null;
@@ -671,7 +673,7 @@ class CuestionarioConversacionService
     }
 
     /**
-     * Deja el texto en la cola de WhatsApp Web (origen `admin`) para que lo escriba el worker: programado para ya y vigente 6 horas.
+     * Deja el texto en la cola de WhatsApp Web (origen `admin`) para que lo escriba el worker: programado para ya (o, fuera de la franja 08:30–21:30, para la próxima apertura) y vigente 6 horas desde que sale.
      *
      * Un pedido idéntico (mismas burbujas, mismo admin, mismo diagnóstico) que sigue en la cola desde hace menos de 10 minutos no se duplica: devuelve
      * ese mismo envío (doble click, reintento del navegador).
@@ -685,6 +687,9 @@ class CuestionarioConversacionService
     private function encolar_para_whatsapp_web(LeadCuestionario $cuestionario, Admin $admin, array $burbujas): array
     {
         $ahora = Carbon::now();
+
+        /* Fuera de la franja 08:30–21:30 (hora de Argentina) el envío espera a la próxima apertura; vale 6 horas desde que sale. */
+        $salida = $this->primer_contacto->ajustar_a_la_franja($ahora);
 
         $repetido = WhatsappWebEnvio::query()
             ->where('lead_cuestionario_id', $cuestionario->id)
@@ -709,8 +714,8 @@ class CuestionarioConversacionService
             'contacto_nombre'      => mb_substr(trim((string) $cuestionario->nombre), 0, 80),
             'burbujas'             => $burbujas,
             'estado'               => WhatsappWebEnvio::ESTADO_PROGRAMADO,
-            'programado_para'      => $ahora,
-            'vence_at'             => $ahora->copy()->addHours(PrimerContactoService::HORAS_DE_VIGENCIA),
+            'programado_para'      => $salida,
+            'vence_at'             => $salida->copy()->addHours(PrimerContactoService::HORAS_DE_VIGENCIA),
             'creado_por_admin_id'  => (int) $admin->id,
         ]);
 
