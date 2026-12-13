@@ -60,7 +60,7 @@ class CreateWhatsappWebEnviosTable extends Migration
             $table->dateTime('cancelado_at')->nullable();
             $table->unsignedBigInteger('diagnostico_sugerencia_id')->nullable();
 
-            /* `op` del pedido de envío manual (idempotencia: repetir el pedido con la misma `op` devuelve este mismo envío). Sólo el origen `admin` la trae. */
+            /* `op` del pedido de envío manual, para la idempotencia (repetir el pedido con la misma `op` devuelve este mismo envío). Sólo el origen `admin` la trae. */
             $table->string('op', 80)->nullable()->index('wwe_op_idx');
 
             $table->timestamps();
