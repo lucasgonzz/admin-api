@@ -150,11 +150,7 @@ class CuestionarioConversacionService
             $envios_web[] = $this->presentar_envio($manual);
         }
 
-        $sugerencia = DiagnosticoSugerencia::query()
-            ->where('lead_cuestionario_id', $cuestionario->id)
-            ->whereIn('estado', [DiagnosticoSugerencia::ESTADO_LISTA, DiagnosticoSugerencia::ESTADO_FALLIDA])
-            ->orderByDesc('id')
-            ->first();
+        $sugerencia = $this->sugerencia_vigente($cuestionario);
 
         return [
             'cuestionario'    => ['lead_id' => $cuestionario->lead_id !== null ? (int) $cuestionario->lead_id : null] + CuestionarioPresenter::presentar($cuestionario),
@@ -168,6 +164,39 @@ class CuestionarioConversacionService
             'sugerencia'      => $sugerencia !== null ? $this->presentar_sugerencia($sugerencia) : null,
             'worker'          => $this->estado_del_worker(),
         ];
+    }
+
+    /**
+     * La sugerencia que se muestra en la conversación: la más reciente de las que están `lista` o `fallida`, salvo una `fallida` que quedó vieja.
+     *
+     * Una `fallida` deja de valer apenas hay una fila MÁS NUEVA de cualquier estado (una `generando`, o una que ya se `enviada`, `descartada` o
+     * `reemplazada`): así una fallida vieja no reaparece después de enviar o descartar la lista que la superó (hallazgo F1 de la ronda 2). Una `lista`
+     * se sigue mostrando aunque haya una fila posterior que no sea lista: mientras se genera la nueva, la lista anterior sigue vigente (pasa a
+     * `reemplazada` recién cuando la nueva termina).
+     *
+     * @param LeadCuestionario $cuestionario El diagnóstico.
+     *
+     * @return DiagnosticoSugerencia|null
+     */
+    private function sugerencia_vigente(LeadCuestionario $cuestionario): ?DiagnosticoSugerencia
+    {
+        $candidata = DiagnosticoSugerencia::query()
+            ->where('lead_cuestionario_id', $cuestionario->id)
+            ->whereIn('estado', [DiagnosticoSugerencia::ESTADO_LISTA, DiagnosticoSugerencia::ESTADO_FALLIDA])
+            ->orderByDesc('id')
+            ->first();
+
+        if ($candidata === null || $candidata->estado === DiagnosticoSugerencia::ESTADO_LISTA) {
+            return $candidata;
+        }
+
+        /* Fallida: sólo vale si es la fila más nueva del diagnóstico. */
+        $hay_mas_nueva = DiagnosticoSugerencia::query()
+            ->where('lead_cuestionario_id', $cuestionario->id)
+            ->where('id', '>', $candidata->id)
+            ->exists();
+
+        return $hay_mas_nueva ? null : $candidata;
     }
 
     /**
