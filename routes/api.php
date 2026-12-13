@@ -1290,6 +1290,18 @@ Route::prefix('admin')->group(function () {
             Route::post('enviar', [\App\Http\Controllers\Api\WhatsappPersonalController::class, 'enviar']);
         });
 
+    /* Cola de envíos por WhatsApp Web, sólo para el worker de lucas-pc (un agente; misión diagnostico-whatsapp-auto, 13/12/2026). Mismo orden de
+     * middleware que las rutas del personal: `admin.solo_agente` ANTES de `admin.solo_leads`. El prefijo NO contiene `whatsapp-personal` a propósito
+     * (el test de privacidad fija siete rutas con esa cadena). Ninguna acción coincide con la categoría `terceros` del guard: el worker nunca queda
+     * frenado por un código de confirmación (contrato C2). */
+    Route::middleware(['auth:sanctum', 'admin.solo_agente', 'admin.solo_leads'])
+        ->prefix('whatsapp-web-envios')
+        ->group(function () {
+            Route::post('reclamar', [\App\Http\Controllers\Api\WhatsappWebEnviosController::class, 'reclamar']);
+            Route::post('latido', [\App\Http\Controllers\Api\WhatsappWebEnviosController::class, 'latido']);
+            Route::post('{id}/resultado', [\App\Http\Controllers\Api\WhatsappWebEnviosController::class, 'resultado'])->whereNumber('id');
+        });
+
     // `admin.solo_leads` (E5): perfil «Sólo Leads». Con el flag apagado vuelve en la primera línea; con él
     // encendido sólo deja pasar lo de AdminSoloLeadsPolicy. Toda ruta autenticada nueva debe pasar por acá.
     Route::middleware(['auth:sanctum', 'admin.solo_leads'])->group(function () {

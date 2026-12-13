@@ -37,6 +37,8 @@ return [
     */
     'sin_contenido_en_auditoria' => [
         '~^[A-Z]+ whatsapp-personal/~',
+        /* Cola de WhatsApp Web (misión diagnostico-whatsapp-auto): las burbujas del reclamo y el detalle del resultado son chats privados de Lucas. */
+        '~^[A-Z]+ whatsapp-web-envios(/|$)~',
     ],
 
     /* Caracteres máximos que se guardan del payload (query + body) en la auditoría. */
