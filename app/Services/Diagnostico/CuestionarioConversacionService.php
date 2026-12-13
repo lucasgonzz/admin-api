@@ -367,8 +367,9 @@ class CuestionarioConversacionService
             $resultado = $this->enviar_por_la_api($cuestionario, $admin, $pedido['burbujas'], $pedido['op']);
             $envio_web = null;
         } else {
-            $resultado = $this->encolar_para_whatsapp_web($cuestionario, $admin, $pedido['burbujas']);
-            $envio_web = WhatsappWebEnvio::query()->find((int) $resultado['body']['envio']['id']);
+            $resultado = $this->encolar_para_whatsapp_web($cuestionario, $admin, $pedido['burbujas'], $pedido['op']);
+            /* Sólo hay envío en la cola si quedó encolado (202): con la `op` ya cumplida por la Cloud API (200) o con un error no lo hay. */
+            $envio_web = $resultado['status'] === 202 ? WhatsappWebEnvio::query()->find((int) $resultado['body']['envio']['id']) : null;
         }
 
         /* La sugerencia que Lucas aprobó queda `enviada`, con lo que mandó (ya editado), sólo si el envío salió (200) o quedó en la cola (202). */
@@ -673,24 +674,58 @@ class CuestionarioConversacionService
     }
 
     /**
-     * Deja el texto en la cola de WhatsApp Web (origen `admin`) para que lo escriba el worker: programado para ya (o, fuera de la franja 08:30–21:30, para la próxima apertura) y vigente 6 horas desde que sale.
+     * Deja el texto en la cola de WhatsApp Web (origen `admin`) para que lo escriba el worker: programado para ya (o, fuera de la franja 08:30–21:30, para la próxima
+     * apertura) y vigente 6 horas desde que sale.
      *
-     * Un pedido idéntico (mismas burbujas, mismo admin, mismo diagnóstico) que sigue en la cola desde hace menos de 10 minutos no se duplica: devuelve
-     * ese mismo envío (doble click, reintento del navegador).
+     * Es idempotente por `op` (hallazgo F3 de la ronda 2):
+     *  - si ya hay un envío de este diagnóstico con esa `op` (en cualquier estado) se devuelve ESE envío (202, mismo cuerpo) y no se crea otro: sirve para
+     *    el reintento del navegador que perdió el 202;
+     *  - si la misma `op` ya mandó burbujas por la Cloud API (la ventana se cerró a mitad del pedido, filas `op_id = "<op>:<n>"` enviadas, entregadas o leídas),
+     *    sólo se encolan las que no salieron; si salieron todas no se encola nada y se responde 200 como un envío por la Cloud API.
+     * Además se mantiene el antiduplicado por contenido: un pedido idéntico (mismas burbujas, mismo admin, mismo diagnóstico) que sigue en la cola desde hace
+     * menos de 10 minutos devuelve ese mismo envío (doble click con otra `op`).
      *
      * @param LeadCuestionario   $cuestionario El diagnóstico.
      * @param Admin              $admin        Quien manda.
      * @param array<int, string> $burbujas     Los textos, ya validados.
+     * @param string             $op           Id de la operación del pedido.
      *
-     * @return array{status: int, body: array<string, mixed>}
+     * @return array{status: int, body: array<string, mixed>} 202 con el envío encolado, 200 si ya salió todo por la Cloud API.
      */
-    private function encolar_para_whatsapp_web(LeadCuestionario $cuestionario, Admin $admin, array $burbujas): array
+    private function encolar_para_whatsapp_web(LeadCuestionario $cuestionario, Admin $admin, array $burbujas, string $op): array
     {
         $ahora = Carbon::now();
 
-        /* Fuera de la franja 08:30–21:30 (hora de Argentina) el envío espera a la próxima apertura; vale 6 horas desde que sale. */
-        $salida = $this->primer_contacto->ajustar_a_la_franja($ahora);
+        /* 1. Mismo pedido ya encolado: se devuelve ese envío, sea cual sea su estado. */
+        $de_la_misma_op = WhatsappWebEnvio::query()
+            ->where('lead_cuestionario_id', $cuestionario->id)
+            ->where('origen', WhatsappWebEnvio::ORIGEN_ADMIN)
+            ->where('op', $op)
+            ->orderBy('id')
+            ->first();
+        if ($de_la_misma_op !== null) {
+            return ['status' => 202, 'body' => ['canal' => 'whatsapp_web', 'envio' => $this->presentar_envio($de_la_misma_op)]];
+        }
 
+        /* 2. Burbujas de esta `op` que ya salieron por la Cloud API: no se vuelven a mandar. */
+        $ya_salieron = $this->burbujas_ya_enviadas_por_la_api($op, count($burbujas));
+        $pendientes  = [];
+        foreach ($burbujas as $indice => $texto) {
+            if (! isset($ya_salieron[$indice + 1])) {
+                $pendientes[] = $texto;
+            }
+        }
+        if ($pendientes === []) {
+            $enviados = [];
+            foreach ($ya_salieron as $n => $fila) {
+                $enviados[] = ['n' => (int) $n, 'mensaje_id' => (int) $fila->id, 'estado' => (string) $fila->estado];
+            }
+
+            return ['status' => 200, 'body' => ['canal' => 'cloud_api', 'enviados' => $enviados]];
+        }
+        $burbujas = $pendientes;
+
+        /* 3. Antiduplicado por contenido. */
         $repetido = WhatsappWebEnvio::query()
             ->where('lead_cuestionario_id', $cuestionario->id)
             ->where('origen', WhatsappWebEnvio::ORIGEN_ADMIN)
@@ -706,6 +741,9 @@ class CuestionarioConversacionService
             return ['status' => 202, 'body' => ['canal' => 'whatsapp_web', 'envio' => $this->presentar_envio($repetido)]];
         }
 
+        /* Fuera de la franja 08:30–21:30 (hora de Argentina) el envío espera a la próxima apertura; vale 6 horas desde que sale. */
+        $salida = $this->primer_contacto->ajustar_a_la_franja($ahora);
+
         $envio = WhatsappWebEnvio::query()->create([
             'uuid'                 => (string) Str::uuid(),
             'origen'               => WhatsappWebEnvio::ORIGEN_ADMIN,
@@ -717,11 +755,43 @@ class CuestionarioConversacionService
             'programado_para'      => $salida,
             'vence_at'             => $salida->copy()->addHours(PrimerContactoService::HORAS_DE_VIGENCIA),
             'creado_por_admin_id'  => (int) $admin->id,
+            'op'                   => $op,
         ]);
 
-        Log::info('Diagnóstico: texto encolado para WhatsApp Web.', ['cuestionario_id' => $cuestionario->id, 'envio_id' => $envio->id, 'admin_id' => $admin->id]);
+        Log::info('Diagnóstico: texto encolado para WhatsApp Web.', ['cuestionario_id' => $cuestionario->id, 'envio_id' => $envio->id, 'admin_id' => $admin->id, 'burbujas' => count($burbujas)]);
 
         return ['status' => 202, 'body' => ['canal' => 'whatsapp_web', 'envio' => $this->presentar_envio($envio)]];
+    }
+
+    /**
+     * Las burbujas de una `op` que ya salieron por la Cloud API: filas de `whatsapp_personal_messages` con `op_id = "<op>:<n>"` en estado enviado,
+     * entregado, leído o simulado (las `fallido`, `pendiente` o `incierto` no cuentan como enviadas).
+     *
+     * @param string $op       `op` del pedido.
+     * @param int    $cantidad Cuántas burbujas trae el pedido.
+     *
+     * @return array<int, object> Filas indexadas por el número de burbuja (1 a `$cantidad`).
+     */
+    private function burbujas_ya_enviadas_por_la_api(string $op, int $cantidad): array
+    {
+        $base   = mb_substr($op, 0, self::LARGO_DE_OP_POR_BURBUJA);
+        $op_ids = [];
+        for ($n = 1; $n <= $cantidad; $n++) {
+            $op_ids[$base . ':' . $n] = $n;
+        }
+
+        $filas = DB::table('whatsapp_personal_messages')
+            ->whereIn('op_id', array_keys($op_ids))
+            ->whereIn('estado', ['enviado', 'entregado', 'leido', 'simulado'])
+            ->get(['id', 'op_id', 'estado']);
+
+        $salieron = [];
+        foreach ($filas as $fila) {
+            $salieron[$op_ids[(string) $fila->op_id]] = $fila;
+        }
+        ksort($salieron);
+
+        return $salieron;
     }
 
     /**
