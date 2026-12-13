@@ -95,5 +95,7 @@ class Kernel extends HttpKernel
         // Sólo un Admin con `es_agente` (Claude Code, OpenClaw por el MCP): el resto recibe 404. Lo usan las rutas del
         // WhatsApp personal (misión wa-personal-coexistencia). Va ANTES de `admin.solo_leads`.
         'admin.solo_agente' => \App\Http\Middleware\SoloAgenteDelPanel::class,
+        // Conversación de WhatsApp del diagnóstico web (misión diagnostico-whatsapp-auto): sólo los admins humanos de `cuestionario.conversacion_admin_ids`. Va DESPUÉS de `admin.solo_leads`.
+        'admin.conversacion_personal' => \App\Http\Middleware\SoloAdminsDelPersonal::class,
     ];
 }

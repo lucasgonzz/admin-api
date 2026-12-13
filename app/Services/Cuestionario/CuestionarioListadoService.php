@@ -5,6 +5,7 @@ namespace App\Services\Cuestionario;
 use App\Models\LeadCuestionario;
 use App\Models\LeadPipelineStatus;
 use App\Models\Pipeline;
+use App\Services\Diagnostico\CuestionarioConversacionService;
 use Carbon\Carbon;
 use Database\Seeders\PipelineLeadSeeder;
 use Illuminate\Database\Eloquent\Builder;
@@ -171,11 +172,13 @@ class CuestionarioListadoService
     /**
      * La página pedida: cada ítem con la forma de C5 más `lead_id` y `lead` (estado y columna del tablero), más el paginado.
      *
-     * @param array<string, mixed> $filtros Filtros ya validados.
+     * @param array<string, mixed> $filtros      Filtros ya validados.
+     * @param bool                 $con_whatsapp Si quien pide puede ver la conversación de WhatsApp (misión diagnostico-whatsapp-auto): cada ítem trae
+     *                                           `whatsapp {primer_contacto, respondio, sugerencia_lista}`; si no, `whatsapp = null`.
      *
      * @return array{cuestionarios: array<int, array<string, mixed>>, pagina: int, ultima_pagina: int, por_pagina: int, total: int}
      */
-    public function listar(array $filtros): array
+    public function listar(array $filtros, bool $con_whatsapp = false): array
     {
         $paginador = $this->consulta_filtrada($filtros, true)
             ->orderBy('created_at', 'desc')
@@ -193,12 +196,16 @@ class CuestionarioListadoService
         }
         $datos_de_leads = $this->datos_de_leads(array_values(array_unique($ids_de_leads)));
 
+        /* Las marcas de WhatsApp de toda la página, con una cantidad fija de consultas (sólo para el admin habilitado). */
+        $marcas = $con_whatsapp ? app(CuestionarioConversacionService::class)->marcas_para_el_listado($filas) : [];
+
         $cuestionarios = [];
         foreach ($filas as $fila) {
-            $item            = CuestionarioPresenter::presentar($fila);
-            $item['lead_id'] = $fila->lead_id !== null ? (int) $fila->lead_id : null;
-            $item['lead']    = $fila->lead_id !== null && isset($datos_de_leads[(int) $fila->lead_id]) ? $datos_de_leads[(int) $fila->lead_id] : null;
-            $cuestionarios[] = $item;
+            $item             = CuestionarioPresenter::presentar($fila);
+            $item['lead_id']  = $fila->lead_id !== null ? (int) $fila->lead_id : null;
+            $item['lead']     = $fila->lead_id !== null && isset($datos_de_leads[(int) $fila->lead_id]) ? $datos_de_leads[(int) $fila->lead_id] : null;
+            $item['whatsapp'] = isset($marcas[(int) $fila->id]) ? $marcas[(int) $fila->id] : null;
+            $cuestionarios[]  = $item;
         }
 
         return [
