@@ -11,6 +11,7 @@ use App\Models\LeadEventoMeta;
 use App\Models\LeadMessage;
 use App\Models\LeadPipelineStatus;
 use App\Services\BuscadorDeLeadPorTelefono;
+use App\Services\Diagnostico\PrimerContactoService;
 use App\Services\LeadAltaExternaService;
 use App\Services\LeadAtribucionService;
 use App\Services\LeadBroadcastService;
@@ -134,6 +135,14 @@ class CuestionarioCalificacionService
         $meta_eventos = [];
         if ($lead !== null && $resultado !== LeadCuestionario::RESULTADO_DESCALIFICADO) {
             $meta_eventos = $this->despues_de_escribir($lead, $fila, $datos, $contexto_web, (bool) $escrito['lead_nuevo']);
+        }
+
+        /* Primer contacto automático por WhatsApp Web (misión diagnostico-whatsapp-auto, 13/12/2026): deja la fila programada (o descartada con su
+           motivo). Es accesorio: la persona ya quedó registrada, así que un fallo acá se anota y el 201 sale igual. */
+        try {
+            app(PrimerContactoService::class)->programar_para($fila);
+        } catch (\Throwable $e) {
+            Log::warning('Cuestionario: no se pudo programar el primer contacto por WhatsApp Web.', ['cuestionario_id' => $fila->id, 'error' => $e->getMessage()]);
         }
 
         Log::info('Cuestionario: diagnóstico web registrado.', [
