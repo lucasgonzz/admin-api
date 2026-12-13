@@ -86,6 +86,23 @@ class WhatsappSendService
     }
 
     /**
+     * `media_id` del último audio que `send_audio_attachment()` subió a Meta (misión diagnostico-whatsapp-auto), o null.
+     *
+     * @var string|null
+     */
+    private $last_uploaded_media_id = null;
+
+    /**
+     * El `media_id` del último audio subido por esta instancia (para poder reproducirlo y transcribirlo después), o null si no subió ninguno.
+     *
+     * @return string|null
+     */
+    public function last_uploaded_media_id(): ?string
+    {
+        return $this->last_uploaded_media_id;
+    }
+
+    /**
      * Aplica al cliente HTTP la política de reintento de esta instancia.
      *
      * Con sin_reintentos(), `retry(2, 0, fn () => false)`: el pedido sale UNA vez y la falla se relanza
@@ -1186,6 +1203,7 @@ class WhatsappSendService
         // El motivo y el status de un fallo anterior no deben contaminar este envío.
         $this->last_send_error = null;
         $this->last_send_status_code = null;
+        $this->last_uploaded_media_id = null;
 
         $context = $this->resolve_send_context();
         if ($context === null) {
@@ -1235,6 +1253,8 @@ class WhatsappSendService
 
                 return null;
             }
+
+            $this->last_uploaded_media_id = $media_id;
 
             $message_id = $this->send_audio_by_media_id(
                 $to,
@@ -1632,8 +1652,8 @@ class WhatsappSendService
 
         try {
             $http = KapsoHttpClient::make($api_key, (int) config('services.client_api.timeout', 15));
-            $response = $http
-                ->retry((int) config('services.client_api.retries', 2), 500)
+            // Política de reintento de la instancia: sin `sin_reintentos()` es el `retry` de siempre; con él, UN solo POST (un reintento duplicaría la nota de voz).
+            $response = $this->con_politica_de_reintento($http)
                 ->post($endpoint, [
                     'messaging_product' => 'whatsapp',
                     'to'                => $to_digits,

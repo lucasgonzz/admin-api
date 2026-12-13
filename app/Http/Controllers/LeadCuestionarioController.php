@@ -7,6 +7,7 @@ use App\Models\LeadCuestionario;
 use App\Services\Cuestionario\CuestionarioCatalogo;
 use App\Services\Cuestionario\CuestionarioListadoService;
 use App\Services\Cuestionario\CuestionarioPresenter;
+use App\Services\Diagnostico\DiagnosticoWhatsappSettings;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -65,8 +66,12 @@ class LeadCuestionarioController extends Controller
             return response()->json(['errores' => $validado['errores']], 422);
         }
 
-        $respuesta            = $servicio->listar($validado['filtros']);
-        $respuesta['resumen'] = $servicio->resumen($validado['filtros']);
+        /* Sólo el admin habilitado ve las marcas de WhatsApp del número personal (misión diagnostico-whatsapp-auto): el resto, `false` y `whatsapp = null`. */
+        $con_whatsapp = DiagnosticoWhatsappSettings::puede_ver_la_conversacion($request->user());
+
+        $respuesta                            = $servicio->listar($validado['filtros'], $con_whatsapp);
+        $respuesta['resumen']                 = $servicio->resumen($validado['filtros']);
+        $respuesta['conversacion_habilitada'] = $con_whatsapp;
 
         return response()->json($respuesta);
     }

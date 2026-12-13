@@ -44,4 +44,22 @@ return [
 
     /* Cuántos días hábiles (desde mañana) se ofrecen en el modo franjas. */
     'dias_franjas' => 5,
+
+    /* Primer contacto automático por WhatsApp Web (misión diagnostico-whatsapp-auto, 13/12/2026). `activo` es el valor de fábrica: el interruptor
+       vivo es `AdminSetting diagnostico_primer_contacto_activo` ('0' apaga, '1' prende; ver `php artisan diagnostico:primer-contacto`). */
+    'primer_contacto' => [
+        'activo' => true,
+    ],
+
+    /* Admins que pueden ver y operar la conversación de WhatsApp de un diagnóstico (el número personal de Lucas es privado): sólo Lucas. */
+    'conversacion_admin_ids' => [1],
+
+    /* Sugerencias de respuesta con IA: cuánto espera un entrante antes de sugerir, hasta qué antigüedad mira, hasta qué edad del diagnóstico
+       y cuántas genera por corrida del comando de cada minuto. */
+    'sugerencias' => [
+        'espera_segundos'      => 90,
+        'ventana_horas'        => 48,
+        'dias_del_diagnostico' => 30,
+        'por_corrida'          => 3,
+    ],
 ];

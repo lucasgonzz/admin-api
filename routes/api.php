@@ -1290,6 +1290,18 @@ Route::prefix('admin')->group(function () {
             Route::post('enviar', [\App\Http\Controllers\Api\WhatsappPersonalController::class, 'enviar']);
         });
 
+    /* Cola de envíos por WhatsApp Web, sólo para el worker de lucas-pc (un agente; misión diagnostico-whatsapp-auto, 13/12/2026). Mismo orden de
+     * middleware que las rutas del personal: `admin.solo_agente` ANTES de `admin.solo_leads`. El prefijo NO contiene `whatsapp-personal` a propósito
+     * (el test de privacidad fija siete rutas con esa cadena). Ninguna acción coincide con la categoría `terceros` del guard: el worker nunca queda
+     * frenado por un código de confirmación (contrato C2). */
+    Route::middleware(['auth:sanctum', 'admin.solo_agente', 'admin.solo_leads'])
+        ->prefix('whatsapp-web-envios')
+        ->group(function () {
+            Route::post('reclamar', [\App\Http\Controllers\Api\WhatsappWebEnviosController::class, 'reclamar']);
+            Route::post('latido', [\App\Http\Controllers\Api\WhatsappWebEnviosController::class, 'latido']);
+            Route::post('{id}/resultado', [\App\Http\Controllers\Api\WhatsappWebEnviosController::class, 'resultado'])->whereNumber('id');
+        });
+
     // `admin.solo_leads` (E5): perfil «Sólo Leads». Con el flag apagado vuelve en la primera línea; con él
     // encendido sólo deja pasar lo de AdminSoloLeadsPolicy. Toda ruta autenticada nueva debe pasar por acá.
     Route::middleware(['auth:sanctum', 'admin.solo_leads'])->group(function () {
@@ -1586,6 +1598,19 @@ Route::prefix('admin')->group(function () {
         Route::get('lead/{id}/cuestionarios', [\App\Http\Controllers\LeadCuestionarioController::class, 'index'])->where('id', '[0-9]+');
         // Listado general de los diagnósticos web (misión diagnosticos-admin): todos los que completaron el formulario, con filtros, paginado y resumen. El perfil «Sólo Leads» queda afuera (403 por `admin.solo_leads`).
         Route::get('cuestionarios', [\App\Http\Controllers\LeadCuestionarioController::class, 'listado']);
+        /* Conversación de WhatsApp de un diagnóstico (misión diagnostico-whatsapp-auto, 13/12/2026): el chat PRIVADO del número personal de Lucas. Sólo los admins
+           humanos de `cuestionario.conversacion_admin_ids` (`admin.conversacion_personal`, DESPUÉS de `admin.solo_leads`); cualquier otro recibe 404. La URI no
+           lleva `whatsapp-personal` (esas son las siete rutas de los agentes). */
+        Route::middleware('admin.conversacion_personal')->group(function () {
+            $conversacion = \App\Http\Controllers\Api\CuestionarioConversacionController::class;
+            Route::get('cuestionarios/{id}/conversacion', [$conversacion, 'mostrar'])->whereNumber('id');
+            Route::post('cuestionarios/{id}/conversacion/enviar', [$conversacion, 'enviar'])->whereNumber('id');
+            Route::post('cuestionarios/{id}/conversacion/audio', [$conversacion, 'audio'])->whereNumber('id');
+            Route::post('cuestionarios/{id}/conversacion/sugerencia', [$conversacion, 'sugerir'])->whereNumber('id');
+            Route::post('cuestionarios/{id}/conversacion/sugerencia/{sid}/descartar', [$conversacion, 'descartar'])->whereNumber('id')->whereNumber('sid');
+            Route::post('cuestionarios/{id}/envios-web/{eid}/cancelar', [$conversacion, 'cancelar'])->whereNumber('id')->whereNumber('eid');
+            Route::post('cuestionarios/{id}/envios-web/{eid}/reprogramar', [$conversacion, 'reprogramar'])->whereNumber('id')->whereNumber('eid');
+        });
         Route::get('lead', [LeadController::class, 'index_json']);
         Route::get('lead/unread-badges', [LeadController::class, 'unread_badges_json']);
         // Ruta de recovery batch: debe ir antes de las rutas con {id} para evitar colisión.

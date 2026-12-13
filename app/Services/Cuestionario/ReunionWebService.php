@@ -7,6 +7,7 @@ use App\Jobs\ConfirmarReunionWebJob;
 use App\Models\Lead;
 use App\Models\LeadCuestionario;
 use App\Models\LeadEventoMeta;
+use App\Services\Diagnostico\PrimerContactoService;
 use App\Services\MetaConversionesService;
 use App\Services\ReunionConLucasService;
 use Illuminate\Contracts\Cache\LockTimeoutException;
@@ -179,6 +180,14 @@ class ReunionWebService
             Lead::query()->whereKey($lead->id)->update(['reunion_web_agendada_at' => $ahora]);
         });
         $lead->refresh();
+
+        /* El primer contacto por WhatsApp Web se programó ANTES de que pidiera la reunión: si todavía no salió, sus burbujas pasan a nombrarla.
+           Accesorio: un fallo se anota y la reserva sigue (misión diagnostico-whatsapp-auto, 13/12/2026). */
+        try {
+            app(PrimerContactoService::class)->recalcular_del_cuestionario($cuestionario);
+        } catch (\Throwable $e) {
+            Log::warning('Cuestionario: no se pudo recalcular el primer contacto al reservar.', ['cuestionario_id' => $cuestionario->id, 'error' => $e->getMessage()]);
+        }
 
         $meta_eventos = $this->registrar_el_schedule_en_meta($lead, $contexto_web);
 

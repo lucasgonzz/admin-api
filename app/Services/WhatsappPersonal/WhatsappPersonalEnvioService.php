@@ -3,13 +3,16 @@
 namespace App\Services\WhatsappPersonal;
 
 use App\Helpers\WhatsappNormalizer;
+use App\Jobs\TranscribePersonalAudioJob;
 use App\Models\WhatsappConfig;
 use App\Services\SystemErrorWhatsappService;
+use App\Services\WhatsappOutboundAudioTranscriptionService;
 use App\Services\WhatsappSendService;
 use App\Services\WhatsappSessionWindowService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 
 /**
  * Envía un mensaje DESDE el número personal (misión wa-personal-coexistencia).
@@ -24,6 +27,10 @@ use Illuminate\Support\Facades\Log;
  *     el envío): el chat personal de Lucas no genera alertas de sistema.
  *   - Texto libre sólo con la ventana de 24 h abierta (medida sobre `whatsapp_personal_messages`); la plantilla
  *     siempre se puede.
+ *
+ * Claves INTERNAS opcionales del pedido (misión diagnostico-whatsapp-auto, 13/12/2026): `admin_id` (el admin humano que lo manda desde el panel; queda en
+ * `enviado_por_admin_id`) y `lote` (la `op` de un envío de varias burbujas: el tope de 10 s por teléfono no corta a las burbujas del mismo lote). El
+ * controlador de agentes tiene una lista CERRADA de parámetros, así que un agente no las puede mandar.
  *
  * Orden de las comprobaciones: número listo → teléfono → ventana → dry run → confirmación → idempotencia → topes →
  * reserva → envío. Devuelve `['status' => int, 'body' => array]` para que el controlador sólo lo traduzca a HTTP.
@@ -146,7 +153,7 @@ class WhatsappPersonalEnvioService
             }
         }
 
-        $tope = $this->topes($destino);
+        $tope = $this->topes($destino, isset($pedido['lote']) ? (string) $pedido['lote'] : null);
         if ($tope !== null) {
             return $tope;
         }
@@ -157,6 +164,142 @@ class WhatsappPersonalEnvioService
         }
 
         return $this->salir_por_el_personal($personal, $pedido, $destino, $es_plantilla, $fila_id);
+    }
+
+    /**
+     * Manda una nota de voz desde el número personal (misión diagnostico-whatsapp-auto, 13/12/2026): la usa el panel de conversación del diagnóstico.
+     *
+     * Mismas reglas que el texto (número listo, ventana abierta —un audio nunca se manda con la ventana cerrada—, topes, idempotencia por `op` con la huella
+     * del archivo, fila reservada ANTES de salir) y un único POST de subida y uno de envío: **sin reintento**, porque repetir el envío duplicaría la nota de
+     * voz en el WhatsApp del lead. Un fallo que no se puede confirmar queda `incierto`. Guarda el `media_id` subido (para reproducirlo en el panel y
+     * transcribirlo) y, con la transcripción habilitada, encola `TranscribePersonalAudioJob` en la conexión `database`.
+     *
+     * El archivo queda en `$ruta_relativa_local` del disco `local`: borrarlo es cosa de quien llama.
+     *
+     * @param string   $telefono            Teléfono de destino, en cualquier formato.
+     * @param string   $ruta_relativa_local Ruta del audio en el disco `local`.
+     * @param string   $mime                Mime del archivo guardado.
+     * @param string   $op                  Id de la operación (idempotencia).
+     * @param int|null $admin_id            Admin humano que lo manda.
+     *
+     * @return array{status: int, body: array<string, mixed>}
+     */
+    public function enviar_audio(string $telefono, string $ruta_relativa_local, string $mime, string $op, ?int $admin_id): array
+    {
+        $personal = WhatsappConfig::canalListo(WhatsappConfig::PROPOSITO_PERSONAL);
+        if ($personal === null) {
+            return $this->error(409, 'numero_no_listo', 'El número personal no está listo: no se envía nada, tampoco por el principal.', ['faltan' => $this->lo_que_falta()]);
+        }
+
+        $destino = self::normalizar_telefono($telefono);
+        if ($destino === null) {
+            return $this->error(422, 'telefono_invalido', 'El teléfono no es válido.');
+        }
+
+        $ventana = (new WhatsappSessionWindowService())->window_state($destino, WhatsappConfig::PROPOSITO_PERSONAL);
+        if (! $ventana['open']) {
+            return $this->error(422, 'fuera_de_ventana', 'La ventana de 24 h está cerrada: un audio sólo se puede mandar con la ventana abierta.', ['ventana' => $ventana]);
+        }
+
+        /* La huella incluye los bytes del archivo: la misma `op` con otro audio es otro contenido. */
+        $absoluta = Storage::disk('local')->path($ruta_relativa_local);
+        $hash     = hash('sha256', json_encode([$destino, 'audio', (string) hash_file('sha256', $absoluta)]));
+        $pedido   = ['op' => $op, 'audio' => true, 'admin_id' => $admin_id];
+
+        $previo = DB::table('whatsapp_personal_messages')->where('op_id', $op)->first();
+        if ($previo !== null) {
+            $repetido = $this->resolver_op_repetida($previo, $hash);
+            if ($repetido !== null) {
+                return $repetido;
+            }
+        }
+
+        $tope = $this->topes($destino);
+        if ($tope !== null) {
+            return $tope;
+        }
+
+        $fila_id = $this->reservar($pedido, $destino, $hash, false, $previo);
+        if ($fila_id === null) {
+            return $this->error(409, 'op_en_curso', 'Esa op ya se está procesando.');
+        }
+
+        $sender = new WhatsappSendService();
+        // 🔴 Igual que el texto: la fila personal fija (nunca el principal) y sin reintentos.
+        $sender->para($personal);
+        $sender->sin_reintentos();
+
+        $this->silenciar_avisos_a_admins();
+        try {
+            $wamid = $sender->send_audio_attachment($destino, (object) ['disk' => 'local', 'path' => $ruta_relativa_local, 'mime' => $mime]);
+        } catch (\Throwable $exception) {
+            $wamid = null;
+            $sender->last_send_status_code = null;
+        } finally {
+            app()->forgetInstance(SystemErrorWhatsappService::class);
+        }
+
+        $ahora = Carbon::now();
+
+        if ($wamid !== null) {
+            $simulado = strpos($wamid, 'test-') === 0;
+            $this->guardar_confirmacion($fila_id, $wamid, $simulado ? 'simulado' : 'enviado', $ahora);
+
+            /* El `media_id` subido permite reproducir y transcribir el audio; WhatsApp lo recibe como nota de voz Ogg/Opus. */
+            DB::table('whatsapp_personal_messages')->where('id', $fila_id)->update([
+                'media_id'   => $sender->last_uploaded_media_id(),
+                'media_mime' => 'audio/ogg',
+            ]);
+            $this->chats->actualizar_chat($destino, null, $ahora, false);
+            $this->encolar_transcripcion($fila_id);
+
+            return ['status' => 200, 'body' => [
+                'ok'         => true,
+                'ya_enviado' => false,
+                'id'         => $fila_id,
+                'wamid'      => $wamid,
+                'estado'     => $simulado ? 'simulado' : 'enviado',
+                'destino'    => $destino,
+            ]];
+        }
+
+        /* Mismo criterio que el texto: sólo un 4xx definitivo es un rechazo claro; lo demás pudo haber salido. */
+        $codigo    = $sender->last_send_status_code;
+        $rechazado = $codigo !== null && $codigo >= 400 && $codigo < 500 && ! $sender->last_send_was_transient();
+        $estado    = $rechazado ? 'fallido' : 'incierto';
+        $motivo    = $sender->last_send_error !== null ? mb_substr((string) $sender->last_send_error, 0, 255) : 'Sin respuesta de Kapso';
+
+        DB::table('whatsapp_personal_messages')->where('id', $fila_id)->update([
+            'estado'       => $estado,
+            'estado_error' => $motivo,
+            'updated_at'   => $ahora->toDateTimeString(),
+        ]);
+
+        Log::channel('daily')->warning('WhatsappPersonal: el audio no se confirmó.', ['fila' => $fila_id, 'estado' => $estado, 'http' => $codigo]);
+
+        if ($rechazado) {
+            return $this->error(422, 'envio_rechazado', 'Meta o Kapso rechazaron el envío.', ['estado_error' => $motivo]);
+        }
+
+        return $this->error(502, 'envio_incierto', 'No se pudo confirmar el envío: pudo haber salido. Leé el chat antes de reintentar y usá una op nueva.', ['id' => $fila_id]);
+    }
+
+    /**
+     * Encola la transcripción de un audio saliente si está habilitada (sin salir a la red: la hace el worker de la cola `database`).
+     *
+     * @param int $fila_id Fila del audio en `whatsapp_personal_messages`.
+     *
+     * @return void
+     */
+    private function encolar_transcripcion(int $fila_id): void
+    {
+        try {
+            if ((new WhatsappOutboundAudioTranscriptionService())->is_enabled()) {
+                TranscribePersonalAudioJob::dispatch($fila_id)->onConnection('database');
+            }
+        } catch (\Throwable $e) {
+            Log::channel('daily')->warning('WhatsappPersonal: no se pudo encolar la transcripción del audio saliente.', ['error' => get_class($e)]);
+        }
     }
 
     /**
@@ -199,11 +342,13 @@ class WhatsappPersonalEnvioService
     /**
      * Frenos anti-masivo: tope por hora y separación mínima por teléfono.
      *
-     * @param string $destino Teléfono de destino (E.164).
+     * @param string      $destino Teléfono de destino (E.164).
+     * @param string|null $lote    `op` del envío de varias burbujas al que pertenece este pedido: sus propias burbujas anteriores no cuentan para
+     *                             la separación de 10 segundos (sí para el tope por hora).
      *
      * @return array{status: int, body: array<string, mixed>}|null Null si puede seguir.
      */
-    private function topes(string $destino): ?array
+    private function topes(string $destino, ?string $lote = null): ?array
     {
         $salidas = DB::table('whatsapp_personal_messages')
             ->where('direccion', 'out')
@@ -215,9 +360,14 @@ class WhatsappPersonalEnvioService
             return $this->error(429, 'tope_de_envios', 'Se llegó al tope de ' . self::TOPE_POR_HORA . ' envíos por hora desde este número.');
         }
 
-        if ((clone $salidas)->where('chat_telefono', $destino)
-            ->where('created_at', '>', Carbon::now()->subSeconds(self::SEGUNDOS_ENTRE_ENVIOS)->toDateTimeString())->exists()) {
-            return $this->error(429, 'demasiado_rapido', 'Ya se le escribió a ese teléfono hace menos de ' . self::SEGUNDOS_ENTRE_ENVIOS . ' segundos.');
+        /* Salientes de los últimos 10 segundos a ese teléfono; los del mismo lote no cuentan (se comparan en PHP: el LIKE trataría `_` como comodín). */
+        $recientes = (clone $salidas)->where('chat_telefono', $destino)
+            ->where('created_at', '>', Carbon::now()->subSeconds(self::SEGUNDOS_ENTRE_ENVIOS)->toDateTimeString())
+            ->pluck('op_id')->all();
+        foreach ($recientes as $op_reciente) {
+            if ($lote === null || strpos((string) $op_reciente, $lote . ':') !== 0) {
+                return $this->error(429, 'demasiado_rapido', 'Ya se le escribió a ese teléfono hace menos de ' . self::SEGUNDOS_ENTRE_ENVIOS . ' segundos.');
+            }
         }
 
         return null;
@@ -245,6 +395,12 @@ class WhatsappPersonalEnvioService
             'updated_at'   => $ahora,
         ];
 
+        /* Quién lo mandó desde el panel (clave interna): sólo se escribe la columna si viene, para no cambiar lo de los agentes. */
+        if (isset($pedido['admin_id']) && $pedido['admin_id'] !== null) {
+            $datos['enviado_por_admin_id'] = (int) $pedido['admin_id'];
+        }
+        $es_audio = isset($pedido['audio']) && $pedido['audio'] === true;
+
         if ($previo !== null) {
             $tomada = DB::table('whatsapp_personal_messages')->where('id', $previo->id)->where('estado', 'fallido')->update($datos);
 
@@ -258,8 +414,8 @@ class WhatsappPersonalEnvioService
             'chat_telefono'   => $destino,
             'direccion'       => 'out',
             'origen'          => 'cloud_api',
-            'tipo'            => $es_plantilla ? 'template' : 'text',
-            'cuerpo'          => $es_plantilla ? '[plantilla] ' . $pedido['plantilla'] : mb_substr((string) $pedido['texto'], 0, 4096),
+            'tipo'            => $es_audio ? 'audio' : ($es_plantilla ? 'template' : 'text'),
+            'cuerpo'          => $es_audio ? null : ($es_plantilla ? '[plantilla] ' . $pedido['plantilla'] : mb_substr((string) $pedido['texto'], 0, 4096)),
             'op_id'           => (string) $pedido['op'],
             'sent_at'         => $ahora,
             'created_at'      => $ahora,

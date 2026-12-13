@@ -34,6 +34,14 @@ class Kernel extends ConsoleKernel
          * 90 días y los chats que quedan vacíos. De madrugada, cuando nadie está escribiendo. */
         $schedule->command('whatsapp:personal-depurar')->dailyAt('04:10')->withoutOverlapping();
 
+        /* Cola de envíos por WhatsApp Web (misión diagnostico-whatsapp-auto, 13/12/2026): cada minuto vence lo que el worker de lucas-pc no tomó a
+         * tiempo y deja `incierto` lo que reclamó y nunca reportó. Fuera del proceso principal y sin heredar el candado del cron (patrón de arriba). */
+        $schedule->exec(self::artisan_sin_el_lock_del_cron('whatsapp-web:mantener'))->everyMinute()->withoutOverlapping(5)->runInBackground();
+
+        /* Sugerencias de respuesta del diagnóstico web (misión diagnostico-whatsapp-auto, 13/12/2026): cada minuto arma con IA la respuesta para los leads que
+         * le contestaron a Lucas y avisa por push. Fuera del proceso principal (la IA puede tardar hasta 90 s). No va colgado del webhook del personal a propósito. */
+        $schedule->exec(self::artisan_sin_el_lock_del_cron('diagnostico:sugerir-respuestas'))->everyMinute()->withoutOverlapping(5)->runInBackground();
+
         /* Conexión de Meta de los clientes (misión meta-conexion-clientes, 10/12/2026): cada hora reintenta las órdenes
          * de borrado de datos que el ERP del cliente no pudo atender (hasta 7 días). */
         $schedule->command('meta:reintentar-borrados')->hourly()->withoutOverlapping(30);

@@ -606,8 +606,40 @@ class SubjectConversationsService
      */
     public function messages(array $sujeto, string $canal, ?array $cursor, int $limite): array
     {
+        return $this->messages_of_scope($this->scope_of($sujeto), $canal, $cursor, $limite);
+    }
+
+    /**
+     * Una página de mensajes del chat del número personal de UN teléfono, sin lead ni cliente de por medio (misión diagnostico-whatsapp-auto,
+     * 13/12/2026): la conversación de un diagnóstico web puede no tener lead. Mismo contrato de mensaje, misma media firmada y mismo cursor que
+     * {@see messages()} con el canal `personal`; el teléfono encuentra el chat aunque esté guardado como `54` sin 9 o sin el país.
+     *
+     * @param string                                           $telefono Teléfono E.164 del diagnóstico.
+     * @param array{momento: string, rango: int, id: int}|null $cursor   Cursor decodificado de `antes_de` (o null).
+     * @param int                                              $limite   Tamaño de página pedido (se acota a 1..100).
+     *
+     * @return array{canal: string, mensajes: array<int, array<string, mixed>>, hay_mas: bool, antes_de: string|null}
+     */
+    public function personal_messages_for_phone(string $telefono, ?array $cursor, int $limite): array
+    {
+        $alcance = ['lead_id' => null, 'client_id' => null, 'tickets' => [], 'chats' => $this->personal_chats([$telefono])];
+
+        return $this->messages_of_scope($alcance, 'personal', $cursor, $limite);
+    }
+
+    /**
+     * El cuerpo de {@see messages()}, sobre un alcance ya armado (lo que se consulta de cada canal).
+     *
+     * @param array<string, mixed>                             $alcance Resultado de `scope_of()` (o uno armado a mano).
+     * @param string                                           $canal   lead|soporte|personal|todo.
+     * @param array{momento: string, rango: int, id: int}|null $cursor  Cursor (o null).
+     * @param int                                              $limite  Tamaño de página pedido (se acota a 1..100).
+     *
+     * @return array{canal: string, mensajes: array<int, array<string, mixed>>, hay_mas: bool, antes_de: string|null}
+     */
+    private function messages_of_scope(array $alcance, string $canal, ?array $cursor, int $limite): array
+    {
         $limite  = max(1, min(self::LIMITE_MAXIMO, $limite));
-        $alcance = $this->scope_of($sujeto);
 
         $canales = $canal === 'todo' ? self::CANALES : [$canal];
 
