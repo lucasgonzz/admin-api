@@ -13,7 +13,8 @@ use Tests\TestCase;
  * Misión nombres-agente-personal-whatsapp (11/12/2026): los paquetes de agentes se nombran
  * «agente personal» (lo usa el equipo del negocio) y «agente de WhatsApp» (atiende a los clientes e incluye
  * al personal). Estos tests fijan los textos que ve un cliente, un lead o un agente de IA; los identificadores
- * (`paquete: full|lite`, claves, columnas) NO cambian y no se tocan acá.
+ * (`paquete: whatsapp|personal`; `full` y `lite` quedan sólo como alias de entrada) se fijan en
+ * ClavesDePaqueteDeAgentesTest.
  */
 class NombresDelAgentePersonalYDeWhatsappTest extends TestCase
 {
@@ -76,7 +77,7 @@ class NombresDelAgentePersonalYDeWhatsappTest extends TestCase
 
     /**
      * El catálogo que lee Claude aclara qué es cada paquete y ya no habla de Full, Lite ni asistente personal
-     * en las entradas de implementaciones de agentes. El parámetro sigue siendo `paquete: full|lite`.
+     * en las entradas de implementaciones de agentes. El parámetro es `paquete: whatsapp|personal`.
      *
      * @return void
      */
@@ -97,12 +98,12 @@ class NombresDelAgentePersonalYDeWhatsappTest extends TestCase
         }
 
         $this->assertNotNull($paquete, 'El parámetro paquete tiene que seguir existiendo.');
-        $this->assertStringContainsString('in:full,lite', $paquete['validacion']);
-        $this->assertStringContainsString('full = agente de WhatsApp, lite = agente personal', $paquete['que_es']);
+        $this->assertStringContainsString('in:whatsapp,personal', $paquete['validacion']);
+        $this->assertStringContainsString('whatsapp = agente de WhatsApp, personal = agente personal', $paquete['que_es']);
 
         foreach ($claves as $clave) {
             $texto = json_encode(config('claude_catalog.endpoints.' . $clave), JSON_UNESCAPED_UNICODE);
-            $texto = str_replace(['full|lite', 'full,lite', 'paquete_lite', 'full = agente de WhatsApp, lite = agente personal'], '', $texto);
+            $texto = str_replace(['whatsapp|personal', 'whatsapp,personal', 'paquete_personal', 'whatsapp = agente de WhatsApp, personal = agente personal'], '', $texto);
             $this->assertSame(0, preg_match('/\b(Lite|Full)\b/', $texto), $clave . ' todavía dice Lite/Full.');
             $this->assertStringNotContainsStringIgnoringCase('asistente personal', $texto, $clave);
         }

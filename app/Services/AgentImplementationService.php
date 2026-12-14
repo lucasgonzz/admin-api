@@ -58,11 +58,15 @@ class AgentImplementationService
      *
      * @param Client $client El cliente.
      * @param string $camino nuevo | propio.
+     * @param string $paquete whatsapp | personal (se aceptan los alias viejos full | lite).
      *
      * @return array{created: bool, implementation: AgentImplementation|null, existing: AgentImplementation|null}
      */
-    public function create(Client $client, $camino, $paquete = AgentImplementation::PAQUETE_FULL)
+    public function create(Client $client, $camino, $paquete = AgentImplementation::PAQUETE_WHATSAPP)
     {
+        // Clave vigente del paquete (si llegó un alias de la transición, se guarda con la clave nueva).
+        $paquete = AgentImplementation::normalizar_paquete($paquete);
+
         return DB::transaction(function () use ($client, $camino, $paquete) {
             Client::where('id', $client->id)->lockForUpdate()->first();
 
@@ -85,21 +89,22 @@ class AgentImplementationService
 
             for ($number = AgentImplementation::FIRST_STAGE; $number <= AgentImplementation::LAST_STAGE; $number++) {
                 $is_first = $number === AgentImplementation::FIRST_STAGE;
-                $solo_full = ! $is_first && $paquete === AgentImplementation::PAQUETE_LITE;
+                // Las etapas 2 a 8 no aplican al paquete agente personal: se crean salteadas.
+                $salteada_por_paquete_personal = ! $is_first && $paquete === AgentImplementation::PAQUETE_PERSONAL;
 
                 AgentImplementationStage::create([
                     'agent_implementation_id' => $implementation->id,
                     'stage_number'            => $number,
-                    'status'                  => $solo_full ? AgentImplementationStage::STATUS_SKIPPED : ($is_first ? AgentImplementationStage::STATUS_IN_PROGRESS : AgentImplementationStage::STATUS_PENDING),
-                    'data'                    => $is_first ? ($camino === null ? null : ['camino' => (string) $camino]) : ($solo_full ? ['motivo' => 'paquete_lite'] : null),
+                    'status'                  => $salteada_por_paquete_personal ? AgentImplementationStage::STATUS_SKIPPED : ($is_first ? AgentImplementationStage::STATUS_IN_PROGRESS : AgentImplementationStage::STATUS_PENDING),
+                    'data'                    => $is_first ? ($camino === null ? null : ['camino' => (string) $camino]) : ($salteada_por_paquete_personal ? ['motivo' => AgentImplementation::MOTIVO_PAQUETE_PERSONAL] : null),
                     'started_at'              => $is_first ? $now : null,
-                    'completed_at'            => $solo_full ? $now : null,
+                    'completed_at'            => $salteada_por_paquete_personal ? $now : null,
                 ]);
             }
 
             $this->add_event(
                 $implementation,
-                'Arrancó la implementación de Agentes de IA ' . ucfirst($paquete) . ($camino === null ? '' : ' (camino ' . $camino . ')') . '.',
+                'Arrancó la implementación del ' . AgentImplementation::nombre_del_paquete($paquete) . ($camino === null ? '' : ' (camino ' . $camino . ')') . '.',
                 AgentImplementation::FIRST_STAGE,
                 AgentImplementationEvent::KIND_AVANCE,
                 AgentImplementationEvent::SOURCE_CLAUDE
@@ -300,7 +305,7 @@ class AgentImplementationService
 
     /**
      * Recalcula y guarda `current_stage` según el avance real (la etapa más alta iniciada; ver
-     * {@see AgentImplementation::compute_current_stage()}). En Lite es siempre 1.
+     * {@see AgentImplementation::compute_current_stage()}). En el agente personal es siempre 1.
      *
      * @param AgentImplementation $implementation La implementación.
      *
@@ -309,7 +314,7 @@ class AgentImplementationService
     public function refresh_current_stage(AgentImplementation $implementation)
     {
         $stages  = AgentImplementationStage::where('agent_implementation_id', $implementation->id)->get(['stage_number', 'status']);
-        $current = $implementation->paquete === AgentImplementation::PAQUETE_LITE
+        $current = AgentImplementation::normalizar_paquete($implementation->paquete) === AgentImplementation::PAQUETE_PERSONAL
             ? AgentImplementation::FIRST_STAGE
             : AgentImplementation::compute_current_stage($stages);
 
@@ -361,7 +366,7 @@ class AgentImplementationService
         return [
             'id'                    => (int) $implementation->id,
             'client_id'             => (int) $implementation->client_id,
-            'paquete'               => $implementation->paquete ?: AgentImplementation::PAQUETE_FULL,
+            'paquete'               => AgentImplementation::normalizar_paquete($implementation->paquete),
             'flujo_version'         => (int) ($implementation->flujo_version ?: 1),
             'entrega_personal'      => $this->entrega_personal($implementation),
             'status'                => (string) $implementation->status,
@@ -430,7 +435,7 @@ class AgentImplementationService
             return;
         }
         if ($numero > 1) {
-            if ($implementation->paquete === AgentImplementation::PAQUETE_LITE) {
+            if (AgentImplementation::normalizar_paquete($implementation->paquete) === AgentImplementation::PAQUETE_PERSONAL) {
                 throw new \DomainException('El paquete agente personal no implementa el agente de WhatsApp: las etapas 2 a 8 no aplican. No se escribió nada.');
             }
             if ($status !== AgentImplementationStage::STATUS_PENDING && ! $this->entrega_personal($implementation)['completa']) {

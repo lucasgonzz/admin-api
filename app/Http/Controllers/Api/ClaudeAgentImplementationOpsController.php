@@ -206,7 +206,7 @@ class ClaudeAgentImplementationOpsController extends Controller
 
         $invalid = $this->validar_o_422($request, [
             'client_id' => 'required|integer|min:1',
-            'paquete'   => 'nullable|string|in:' . implode(',', AgentImplementation::PAQUETES),
+            'paquete'   => 'nullable|string|in:' . implode(',', array_merge(AgentImplementation::PAQUETES, array_keys(AgentImplementation::PAQUETE_ALIASES))),
             'camino'    => 'nullable|string|in:' . implode(',', AgentImplementation::CAMINOS),
         ]);
         if ($invalid !== null) {
@@ -218,7 +218,7 @@ class ClaudeAgentImplementationOpsController extends Controller
             return $this->error_404('no existe el cliente ' . (int) $request->input('client_id'));
         }
 
-        $result = $this->service->create($client, $this->texto_o_null($request->input('camino')), $request->input('paquete') ?: AgentImplementation::PAQUETE_FULL);
+        $result = $this->service->create($client, $this->texto_o_null($request->input('camino')), AgentImplementation::normalizar_paquete($request->input('paquete')));
 
         if (! $result['created']) {
             return response()->json([
