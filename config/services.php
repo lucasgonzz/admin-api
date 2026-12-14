@@ -115,6 +115,8 @@ return [
         'lease_minutos' => (int) env('META_VIDEOS_LEASE_MINUTOS', 60),
         // Días que se guarda el crudo después de editado o rechazado.
         'retencion_dias' => (int) env('META_VIDEOS_RETENCION_DIAS', 30),
+        // Días sin partes nuevas (o con el lease vencido) a partir de los cuales la limpieza da por abandonada una subida.
+        'dias_subida_abandonada' => (int) env('META_VIDEOS_DIAS_SUBIDA_ABANDONADA', 7),
         // Segundos de espera del aviso V6 al ERP del cliente.
         'aviso_timeout' => (int) env('META_VIDEOS_AVISO_TIMEOUT', 30),
     ],

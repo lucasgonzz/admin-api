@@ -15,7 +15,7 @@ class LimpiarVideosMeta extends Command
     protected $signature = 'meta-videos:limpiar';
 
     /** @var string */
-    protected $description = 'Borra el crudo de los videos de Meta editados o rechazados hace 30 días o más';
+    protected $description = 'Borra el crudo de los videos de Meta editados o rechazados hace 30 días o más y limpia lo abandonado';
 
     /**
      * @param MetaVideoEdicionService $servicio

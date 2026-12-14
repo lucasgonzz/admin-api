@@ -84,6 +84,6 @@ class MetaVideoEdicionController extends ClaudeMetaVideosController
             abort(404, 'El editado no está disponible.');
         }
 
-        return $responder->respond($request, $ruta, $edicion->mime, 'editado-' . $edicion->id . '.' . MetaVideoEdicionService::MIMES[$edicion->mime]);
+        return $responder->respond($request, $ruta, $videos->mime_del_editado($edicion), 'editado-' . $edicion->id . '.' . $videos->extension_del_editado($edicion));
     }
 }

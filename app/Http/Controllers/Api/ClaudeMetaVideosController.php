@@ -88,7 +88,7 @@ class ClaudeMetaVideosController extends Controller
     }
 
     /**
-     * `POST claude/meta-videos/{id}/editado/iniciar` `{lease_token, bytes}`.
+     * `POST claude/meta-videos/{id}/editado/iniciar` `{lease_token, bytes, mime?}` (mime: video/mp4 | video/quicktime | video/webm; sin él, el del crudo).
      *
      * @param Request                 $request
      * @param int|string              $id
@@ -98,7 +98,7 @@ class ClaudeMetaVideosController extends Controller
      */
     public function editado_iniciar(Request $request, $id, MetaVideoEdicionService $videos)
     {
-        return $this->responder($videos->editado_iniciar((int) $id, (string) $request->input('lease_token'), $request->input('bytes')));
+        return $this->responder($videos->editado_iniciar((int) $id, (string) $request->input('lease_token'), $request->input('bytes'), $request->input('mime')));
     }
 
     /**

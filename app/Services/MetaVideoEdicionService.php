@@ -17,7 +17,7 @@ use Illuminate\Support\Str;
  *
  *  - Subida del crudo desde el ERP por partes (V1 alta, V2 parte, V3 completar, V4 estado, V5 enlace del editado).
  *  - Cola de Lucas: pendientes, reserva con lease, subida del editado por partes, rechazo y aviso al ERP.
- *  - Limpieza del crudo a los 30 días de editado o rechazado.
+ *  - Limpieza del crudo a los 30 días de editado o rechazado, y de lo abandonado (subidas y ediciones colgadas más de 7 días).
  *
  * Moldes que se copian sin modificarlos: `LeadLlamadaGrabacionService` (partes sueltas `parte_N`, unión con
  * `stream_copy_to_stream`, sha256 con `hash_file`), `IaImagenesService` (reserva con lease y hash del token) y
@@ -81,6 +81,42 @@ class MetaVideoEdicionService
     public function lease_minutos()
     {
         return max(1, (int) config('services.meta_videos.lease_minutos', 60));
+    }
+
+    /**
+     * Días sin partes nuevas (subida) o con el lease vencido (edición) a partir de los cuales la limpieza abandona el video.
+     *
+     * @return int
+     */
+    public function dias_subida_abandonada()
+    {
+        return max(1, (int) config('services.meta_videos.dias_subida_abandonada', 7));
+    }
+
+    /**
+     * El mime con el que se guarda y se sirve el editado: el que se indicó al iniciar, o el del crudo si no se indicó.
+     *
+     * @param MetaVideoEdicion $edicion
+     *
+     * @return string Siempre una clave de `MIMES`.
+     */
+    public function mime_del_editado(MetaVideoEdicion $edicion)
+    {
+        $mime = (string) $edicion->editado_mime;
+
+        return isset(self::MIMES[$mime]) ? $mime : (string) $edicion->mime;
+    }
+
+    /**
+     * Extensión del editado según su mime.
+     *
+     * @param MetaVideoEdicion $edicion
+     *
+     * @return string
+     */
+    public function extension_del_editado(MetaVideoEdicion $edicion)
+    {
+        return self::MIMES[$this->mime_del_editado($edicion)];
     }
 
     /* ==============================================================================================
@@ -397,6 +433,46 @@ class MetaVideoEdicionService
     }
 
     /**
+     * Si alguna parte marcada como recibida ya no está en el disco, la saca de `recibidas` (el que sube la vuelve a mandar),
+     * guarda la fila y devuelve el 409 `{error, faltan:[i]}`; si están todas devuelve null y se puede unir.
+     * La fila ya viene bloqueada por el llamador, dentro de su transacción (el 409 se devuelve, no se lanza, así que se confirma).
+     *
+     * @param MetaVideoEdicion $edicion
+     * @param string           $tipo    `crudo` o `editado`.
+     * @param string           $prefijo `parte_` o `editado_parte_`.
+     * @param int              $total   Cantidad de partes.
+     *
+     * @return array{http: int, cuerpo: array<string, mixed>}|null
+     */
+    private function error_si_falta_alguna_parte(MetaVideoEdicion $edicion, $tipo, $prefijo, $total)
+    {
+        $es_crudo = $tipo === 'crudo';
+        $mapa     = $es_crudo ? (array) $edicion->partes_recibidas : (array) $edicion->editado_partes_recibidas;
+
+        // Índices cuyo archivo no está en el disco.
+        $ausentes = [];
+        for ($indice = 0; $indice < $total; $indice++) {
+            if (! Storage::disk('local')->exists($edicion->carpeta() . '/' . $prefijo . $indice)) {
+                $ausentes[] = $indice;
+                unset($mapa[$indice]);
+            }
+        }
+
+        if ($ausentes === []) {
+            return null;
+        }
+
+        if ($es_crudo) {
+            $edicion->partes_recibidas = $mapa;
+        } else {
+            $edicion->editado_partes_recibidas = $mapa;
+        }
+        $edicion->save();
+
+        return $this->error(409, 'faltan_partes', 'Faltan partes del video en el servidor: volvé a mandar las que se listan.', ['faltan' => $ausentes]);
+    }
+
+    /**
      * Borra del disco las partes sueltas de un tramo.
      *
      * @param MetaVideoEdicion $edicion
@@ -472,6 +548,11 @@ class MetaVideoEdicionService
 
             if ($faltan !== []) {
                 return $this->error(409, 'faltan_partes', 'Faltan ' . count($faltan) . ' partes del video.', ['faltan' => $faltan]);
+            }
+
+            $ausente = $this->error_si_falta_alguna_parte($edicion, 'crudo', 'parte_', $total);
+            if ($ausente !== null) {
+                return $ausente;
             }
 
             $ruta_relativa = $edicion->carpeta() . '/crudo.' . self::MIMES[$edicion->mime];
@@ -587,6 +668,7 @@ class MetaVideoEdicionService
             'worker_id'                 => $edicion->worker_id,
             'lease_expires_at'          => $edicion->lease_expires_at !== null ? $edicion->lease_expires_at->toIso8601String() : null,
             'editado_bytes'             => $edicion->editado_bytes !== null ? (int) $edicion->editado_bytes : null,
+            'editado_mime'              => $edicion->editado_bytes !== null || $edicion->editado_path !== null ? $this->mime_del_editado($edicion) : null,
             'editado_duracion_segundos' => $edicion->editado_duracion_segundos !== null ? (int) $edicion->editado_duracion_segundos : null,
             'crudo_borrado'             => $edicion->crudo_borrado_at !== null,
             'avisado'                   => $edicion->avisado_at !== null,
@@ -622,7 +704,7 @@ class MetaVideoEdicionService
     }
 
     /**
-     * Todo lo que ya terminó de subirse (cualquier estado menos `subiendo`), lo más nuevo primero, para admin-spa.
+     * Todo lo que ya terminó de subirse (cualquier estado menos `subiendo` y `abandonado`), lo más nuevo primero, para admin-spa.
      *
      * @return array{videos: array<int, array<string, mixed>>}
      */
@@ -630,7 +712,7 @@ class MetaVideoEdicionService
     {
         $filas = MetaVideoEdicion::query()
             ->with('client')
-            ->where('estado', '!=', MetaVideoEdicion::ESTADO_SUBIENDO)
+            ->whereNotIn('estado', [MetaVideoEdicion::ESTADO_SUBIENDO, MetaVideoEdicion::ESTADO_ABANDONADO])
             ->orderByDesc('id')
             ->limit(200)
             ->get();
@@ -683,7 +765,12 @@ class MetaVideoEdicionService
                 return $this->error(404, 'no_existe', 'No existe ese video.');
             }
 
-            $renueva = $this->lease_valido($edicion, $token) && $edicion->worker_id === $worker;
+            // Renueva el mismo worker con su mismo token mientras siga `editando` y nadie más lo haya tomado (si otro lo
+            // reservó, el hash del token cambió y no coincide). Vale aunque el lease haya vencido: así una pausa larga no
+            // le hace perder las partes ya subidas.
+            $renueva = $edicion->estado === MetaVideoEdicion::ESTADO_EDITANDO
+                && $edicion->lease_coincide($token)
+                && $edicion->worker_id === mb_substr((string) $worker, 0, 60);
 
             if (! $renueva) {
                 if ($edicion->estado === MetaVideoEdicion::ESTADO_EDITANDO && $edicion->lease_vigente()) {
@@ -697,9 +784,11 @@ class MetaVideoEdicionService
                     return $this->error(409, 'no_en_cola', 'El video no está en la cola, está ' . $edicion->estado . '.');
                 }
 
-                // Una reserva nueva arranca limpia: lo que quedó a medio subir del lease anterior se descarta.
+                // Una reserva de OTRO worker (o sin el token propio) arranca limpia: lo que quedó a medio subir del lease anterior
+                // se descarta.
                 $this->borrar_partes($edicion, 'editado_parte_', (int) $edicion->editado_partes_totales);
                 $edicion->editado_bytes          = null;
+                $edicion->editado_mime           = null;
                 $edicion->editado_partes_totales = 0;
                 $edicion->editado_partes_recibidas = [];
 
@@ -725,12 +814,13 @@ class MetaVideoEdicionService
      * @param int    $id
      * @param string $token
      * @param mixed  $bytes Tamaño del editado.
+     * @param mixed  $mime  Tipo del editado (`video/mp4`, `video/quicktime` o `video/webm`); null = el del crudo.
      *
      * @return array{http: int, cuerpo: array<string, mixed>} 200 `{parte_bytes, partes_totales, partes_recibidas}`.
      */
-    public function editado_iniciar($id, $token, $bytes)
+    public function editado_iniciar($id, $token, $bytes, $mime = null)
     {
-        return DB::transaction(function () use ($id, $token, $bytes) {
+        return DB::transaction(function () use ($id, $token, $bytes, $mime) {
             $edicion = MetaVideoEdicion::where('id', (int) $id)->lockForUpdate()->first();
 
             if ($edicion === null) {
@@ -748,6 +838,16 @@ class MetaVideoEdicionService
             if ((int) $bytes > $this->max_bytes()) {
                 return $this->error(413, 'demasiado_grande', 'El editado supera el tamaño máximo permitido.');
             }
+
+            // El mime es opcional: sin él vale el del crudo (y se guarda ese). Uno que no sea de video admitido es un 422.
+            $mime_editado = (string) $edicion->mime;
+            if ($mime !== null && $mime !== '') {
+                $mime_editado = is_string($mime) ? strtolower(trim($mime)) : '';
+                if (! isset(self::MIMES[$mime_editado])) {
+                    return $this->error(422, 'validacion', 'El tipo de video no está admitido (mp4, mov o webm).', ['campo' => 'mime']);
+                }
+            }
+            $edicion->editado_mime = $mime_editado;
 
             // Iniciar de nuevo con el mismo tamaño retoma lo ya subido; con otro tamaño arranca de cero.
             if ((int) $edicion->editado_bytes !== (int) $bytes || (int) $edicion->editado_partes_totales < 1) {
@@ -845,7 +945,13 @@ class MetaVideoEdicionService
                 return $this->error(409, 'faltan_partes', 'Faltan partes del video editado.', ['faltan' => $faltan]);
             }
 
-            $ruta_relativa = $edicion->carpeta() . '/editado.' . self::MIMES[$edicion->mime];
+            $ausente = $this->error_si_falta_alguna_parte($edicion, 'editado', 'editado_parte_', $total);
+            if ($ausente !== null) {
+                return $ausente;
+            }
+
+            // El editado se guarda con la extensión de su propio mime (puede no ser el del crudo).
+            $ruta_relativa = $edicion->carpeta() . '/editado.' . $this->extension_del_editado($edicion);
             $this->unir_las_partes($edicion, 'editado_parte_', $total, $ruta_relativa);
 
             $ruta_absoluta = Storage::disk('local')->path($ruta_relativa);
@@ -1020,14 +1126,19 @@ class MetaVideoEdicionService
      |============================================================================================= */
 
     /**
-     * Borra el crudo de lo `editado` o `rechazado` hace 30 días o más y deja `crudo_borrado_at`. El editado no se toca y un
-     * crudo que todavía está en cola o editándose tampoco. Se puede correr las veces que se quiera.
+     * Limpieza diaria. Se puede correr las veces que se quiera.
      *
-     * @return int Cantidad de crudos borrados.
+     *  1. Borra el crudo de lo `editado` o `rechazado` hace 30 días o más y deja `crudo_borrado_at` (el editado no se toca).
+     *  2. Abandona lo que sigue `subiendo` sin partes nuevas hace más de `dias_subida_abandonada` días: borra sus partes, lo
+     *     marca `abandonado` y deja `crudo_borrado_at`.
+     *  3. Devuelve a `en_cola` lo `editando` con el lease vencido hace más de esos días: borra sus `editado_parte_N` y
+     *     conserva el crudo.
+     *
+     * @return int Cantidad de crudos borrados por antigüedad (punto 1).
      */
     public function limpiar()
     {
-        $limite  = now()->subDays((int) config('services.meta_videos.retencion_dias', 30));
+        $limite   = now()->subDays((int) config('services.meta_videos.retencion_dias', 30));
         $borrados = 0;
 
         $filas = MetaVideoEdicion::query()
@@ -1050,6 +1161,79 @@ class MetaVideoEdicionService
             Log::info('MetaVideoEdicionService: crudo borrado por antigüedad.', ['edicion_id' => (int) $fila->id, 'client_id' => (int) $fila->client_id]);
         }
 
+        $this->abandonar_subidas_colgadas();
+        $this->liberar_ediciones_colgadas();
+
         return $borrados;
+    }
+
+    /**
+     * Pasa a `abandonado` las subidas del crudo que llevan más de `dias_subida_abandonada` días sin recibir partes nuevas
+     * (`updated_at` cambia con cada parte nueva): borra las partes sueltas y deja `crudo_borrado_at`.
+     *
+     * @return int Cantidad de subidas abandonadas.
+     */
+    private function abandonar_subidas_colgadas()
+    {
+        $limite     = now()->subDays($this->dias_subida_abandonada());
+        $abandonadas = 0;
+
+        $filas = MetaVideoEdicion::query()
+            ->where('estado', MetaVideoEdicion::ESTADO_SUBIENDO)
+            ->where('updated_at', '<=', $limite)
+            ->orderBy('id')
+            ->get();
+
+        foreach ($filas as $fila) {
+            $this->borrar_partes($fila, 'parte_', (int) $fila->partes_totales);
+
+            $fila->estado           = MetaVideoEdicion::ESTADO_ABANDONADO;
+            $fila->partes_recibidas = [];
+            $fila->crudo_borrado_at = now();
+            $fila->save();
+            $abandonadas++;
+
+            Log::info('MetaVideoEdicionService: subida abandonada.', ['edicion_id' => (int) $fila->id, 'client_id' => (int) $fila->client_id]);
+        }
+
+        return $abandonadas;
+    }
+
+    /**
+     * Devuelve a `en_cola` lo que quedó `editando` con el lease vencido hace más de `dias_subida_abandonada` días: borra las
+     * partes del editado a medio subir y suelta la reserva. El crudo no se toca.
+     *
+     * @return int Cantidad de ediciones liberadas.
+     */
+    private function liberar_ediciones_colgadas()
+    {
+        $limite    = now()->subDays($this->dias_subida_abandonada());
+        $liberadas = 0;
+
+        $filas = MetaVideoEdicion::query()
+            ->where('estado', MetaVideoEdicion::ESTADO_EDITANDO)
+            ->whereNotNull('lease_expires_at')
+            ->where('lease_expires_at', '<=', $limite)
+            ->orderBy('id')
+            ->get();
+
+        foreach ($filas as $fila) {
+            $this->borrar_partes($fila, 'editado_parte_', (int) $fila->editado_partes_totales);
+
+            $fila->estado                   = MetaVideoEdicion::ESTADO_EN_COLA;
+            $fila->worker_id                = null;
+            $fila->lease_hash               = null;
+            $fila->lease_expires_at         = null;
+            $fila->editado_bytes            = null;
+            $fila->editado_mime             = null;
+            $fila->editado_partes_totales   = 0;
+            $fila->editado_partes_recibidas = [];
+            $fila->save();
+            $liberadas++;
+
+            Log::info('MetaVideoEdicionService: edición colgada devuelta a la cola.', ['edicion_id' => (int) $fila->id, 'client_id' => (int) $fila->client_id]);
+        }
+
+        return $liberadas;
     }
 }

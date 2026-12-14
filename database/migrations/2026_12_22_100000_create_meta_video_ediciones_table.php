@@ -9,7 +9,8 @@ use Illuminate\Support\Facades\Schema;
  * edita (misión `meta-campanas-agente`, etapa E4, circuito del video crudo).
  *
  * Ciclo: `subiendo` (el ERP manda partes de 5 MB) -> `en_cola` (crudo unido) -> `editando` (lease de Lucas) ->
- * `editado` | `rechazado`. El admin le avisa al ERP el desenlace (V6, `AvisarEstadoDeVideoAlErpJob`).
+ * `editado` | `rechazado` (o `abandonado`: una subida que quedó
+ * colgada más de 7 días). El admin le avisa al ERP el desenlace (V6, `AvisarEstadoDeVideoAlErpJob`).
  *
  * Sin foreign keys, índices con nombre corto (`mve_*`) y todas las columnas nuevas con default o nulas.
  * `lease_hash` es el sha256 del token de reserva (el token en claro sólo lo tiene el worker).
@@ -48,6 +49,8 @@ class CreateMetaVideoEdicionesTable extends Migration
             $table->unsignedBigInteger('editado_bytes')->nullable();
             $table->unsignedInteger('editado_duracion_segundos')->nullable();
             $table->string('editado_sha256', 64)->nullable();
+            // Tipo de video del editado (puede ser distinto al del crudo; null = el del crudo).
+            $table->string('editado_mime', 40)->nullable();
             // Subida del editado por partes (mismo esquema que el crudo).
             $table->unsignedInteger('editado_partes_totales')->default(0);
             $table->text('editado_partes_recibidas')->nullable();

@@ -18,7 +18,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property int                 $partes_totales
  * @property array|null          $partes_recibidas          Mapa indice => sha256 de las partes del crudo.
  * @property string|null         $sha256
- * @property string              $estado                    subiendo | en_cola | editando | editado | rechazado.
+ * @property string              $estado                    subiendo | en_cola | editando | editado | rechazado | abandonado.
  * @property string|null         $etapa
  * @property string|null         $guion
  * @property string|null         $notas
@@ -27,6 +27,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property int|null            $editado_bytes
  * @property int|null            $editado_duracion_segundos
  * @property string|null         $editado_sha256
+ * @property string|null         $editado_mime              Mime del editado (null = el del crudo).
  * @property int                 $editado_partes_totales
  * @property array|null          $editado_partes_recibidas  Mapa indice => sha256 de las partes del editado.
  * @property string|null         $worker_id
@@ -46,6 +47,8 @@ class MetaVideoEdicion extends Model
     const ESTADO_EDITANDO  = 'editando';
     const ESTADO_EDITADO   = 'editado';
     const ESTADO_RECHAZADO = 'rechazado';
+    /** Subida del ERP que quedó colgada más de `dias_subida_abandonada` días: la limpieza borra sus partes. */
+    const ESTADO_ABANDONADO = 'abandonado';
 
     /** @var string */
     protected $table = 'meta_video_ediciones';
