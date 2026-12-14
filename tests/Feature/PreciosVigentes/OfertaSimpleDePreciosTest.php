@@ -78,7 +78,7 @@ class OfertaSimpleDePreciosTest extends TestCase
 
         $paquetes = $c['agentes']['paquetes'];
         $this->assertSame(['inicial', 'pro', 'max'], array_column($paquetes, 'clave'));
-        $this->assertSame([10, 30, 70], array_column($paquetes, 'tokens_usd'));
+        $this->assertSame([10, 20, 40], array_column($paquetes, 'tokens_usd'));
         $this->assertSame([25000, 51000, 102000], array_column($paquetes, 'mensualidad'));
 
         $this->assertSame(1675, $c['agentes']['cotizacion_usd']['valor']);

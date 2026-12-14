@@ -106,6 +106,59 @@ class MensualidadFijaEnPesosTest extends BaseDeCobranzas
     }
 
     /**
+     * La respuesta de la tabla de Mensualidades.
+     *
+     * @param array<int, string> $meses
+     *
+     * @return \Illuminate\Testing\TestResponse
+     */
+    private function tabla(array $meses = [self::MES_ANTERIOR, self::MES_CORRIENTE])
+    {
+        $respuesta = $this->getJson('/api/admin/cobranzas/mensualidades?meses=' . implode(',', $meses));
+        $respuesta->assertStatus(200);
+
+        return $respuesta;
+    }
+
+    /**
+     * La fila de un cliente en la tabla de Mensualidades.
+     *
+     * @param Client $client
+     *
+     * @return array<string, mixed>
+     */
+    private function fila(Client $client): array
+    {
+        foreach ($this->tabla()->json('clientes') as $fila) {
+            if ((int) $fila['id'] === (int) $client->id) {
+                return $fila;
+            }
+        }
+
+        $this->fail('El cliente ' . $client->id . ' no aparece en la tabla de Mensualidades.');
+    }
+
+    /**
+     * Cuántos pedidos salieron a una URL que contiene el fragmento.
+     *
+     * @param string $fragmento
+     *
+     * @return int
+     */
+    private function pedidos_a(string $fragmento): int
+    {
+        $cuenta = 0;
+
+        foreach (Http::recorded() as $par) {
+            if (Str::contains($par[0]->url(), $fragmento)) {
+                $cuenta++;
+            }
+        }
+
+        return $cuenta;
+    }
+
+    /**
      * El servicio real.
      *
      * @return ClientMensualidadIaService
