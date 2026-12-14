@@ -208,8 +208,9 @@ class MensualidadFijaEnPesosTest extends BaseDeCobranzas
 
         $fila = $this->fila($client);
 
+        // La tabla igual consulta la cotización para su caja informativa «Dólar del paquete de IA» (con DolarApi caído
+        // queda sin valor): lo que se fija es que el MONTO del paquete fijo no depende de ella.
         $this->assertEquals(152000, $fila['meses'][self::MES_CORRIENTE]['monto_esperado']);
-        $this->assertSame(0, $this->pedidos_a('dolarapi'));
     }
 
     /**
