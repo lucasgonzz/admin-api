@@ -6,6 +6,7 @@ use App\Helpers\WhatsappNormalizer;
 use App\Services\DemoIndustriaCatalogo;
 use App\Services\LeadAtribucionService;
 use App\Services\Prueba\AltaDePruebaService;
+use App\Services\Prueba\ConfiguracionDelAlta;
 use App\Services\Prueba\PruebaEstadoService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -18,11 +19,16 @@ use Illuminate\Support\Facades\Validator;
  * comerciocity.com, con throttle propio por IP (`RouteServiceProvider`).
  *
  *  - `POST /api/landing/prueba/alta` `{ nombre, telefono, email, empresa, password, rubro?, utm_*?,
- *    atribucion?, fbp?, fbc?, event_source_url?, sitio_web, abierto_hace_ms }` → 201 `{ uuid, meta_eventos }`;
+ *    atribucion?, fbp?, fbc?, event_source_url?, configuracion?, sitio_web, abierto_hace_ms }` → 201 `{ uuid, meta_eventos }`;
  *    409 `{ code, mensaje }` con `code` en `ya_es_cliente | ya_tiene_prueba | telefono_invalido | sin_capacidad`;
  *    422 `{ mensaje, errores: {campo: [texto]} }`.
  *  - `GET /api/landing/prueba/{uuid}/estado` → 200 `{ estado, etapa, progreso, url_ingreso, video_url,
  *    whatsapp_soporte, mensaje }`; 404 si el uuid no es de una prueba.
+ *
+ * `configuracion` (opcional, misión `alta-cliente-sin-prueba`, 14/12/2026): objeto con siete respuestas
+ * booleanas (`ConfiguracionDelAlta`). Ausente = defaults; una clave desconocida adentro se ignora; una
+ * respuesta que no es booleana, o un `configuracion` que no es objeto, da 422 `errores["configuracion.<clave>"]`
+ * o `errores.configuracion`. Un admin viejo la ignora y una landing vieja no la manda: compatible en ambos sentidos.
  *
  * Anti-spam sin captcha, calcado de `LandingAgendaController` (D13 de aquella misión): honeypot
  * `sitio_web` y `abierto_hace_ms` con 422 GENÉRICO, validación estricta con mensajes en castellano. La
@@ -102,7 +108,16 @@ class LandingPruebaController extends Controller
         ]);
 
         $telefono_invalido = false;
-        $validador->after(function ($v) use ($datos_a_validar, &$telefono_invalido) {
+        // Las respuestas de configuración crudas: se validan junto con el resto, antes de escribir nada.
+        $configuracion_cruda = array_key_exists('configuracion', $cuerpo) ? $cuerpo['configuracion'] : null;
+
+        $validador->after(function ($v) use ($datos_a_validar, $configuracion_cruda, &$telefono_invalido) {
+            foreach (ConfiguracionDelAlta::errores($configuracion_cruda) as $clave_error => $textos_error) {
+                foreach ($textos_error as $texto_error) {
+                    $v->errors()->add($clave_error, $texto_error);
+                }
+            }
+
             if (isset($datos_a_validar['telefono']) && is_string($datos_a_validar['telefono'])
                 && ! preg_match('/^\+549\d{10}$/', WhatsappNormalizer::normalize($datos_a_validar['telefono']))) {
                 $telefono_invalido = true;
@@ -131,7 +146,9 @@ class LandingPruebaController extends Controller
         $datos               = $validador->validated();
         $datos['nombre']     = trim((string) preg_replace('/\s+/u', ' ', (string) $datos['nombre']));
         $datos['empresa']    = trim((string) preg_replace('/\s+/u', ' ', (string) $datos['empresa']));
-        $datos['atribucion'] = LeadAtribucionService::sin_vacios(isset($datos['atribucion']) && is_array($datos['atribucion']) ? $datos['atribucion'] : []);
+        // Las siete respuestas ya limpias (todas las claves, booleanas, sin las desconocidas).
+        $datos['configuracion'] = ConfiguracionDelAlta::normalizar($configuracion_cruda);
+        $datos['atribucion']    = LeadAtribucionService::sin_vacios(isset($datos['atribucion']) && is_array($datos['atribucion']) ? $datos['atribucion'] : []);
 
         $contexto_web = [
             'client_ip_address' => (string) $request->ip(),
@@ -147,7 +164,7 @@ class LandingPruebaController extends Controller
             Log::error('LandingPrueba: el alta falló.', ['error' => $e->getMessage()]);
 
             return response()->json([
-                'mensaje' => 'No pudimos crear tu prueba en este momento. Escribinos por WhatsApp y la armamos juntos.',
+                'mensaje' => 'No pudimos crear tu sistema en este momento. Escribinos por WhatsApp y lo armamos juntos.',
             ], 503);
         }
 
@@ -160,12 +177,12 @@ class LandingPruebaController extends Controller
     public function estado(string $uuid, PruebaEstadoService $service): JsonResponse
     {
         if (preg_match('/^[0-9a-fA-F-]{36}$/', $uuid) !== 1) {
-            return response()->json(['mensaje' => 'No encontramos esa prueba.'], 404);
+            return response()->json(['mensaje' => 'No encontramos ese sistema.'], 404);
         }
 
         $estado = $service->estado($uuid);
         if ($estado === null) {
-            return response()->json(['mensaje' => 'No encontramos esa prueba.'], 404);
+            return response()->json(['mensaje' => 'No encontramos ese sistema.'], 404);
         }
 
         return response()->json($estado, 200);

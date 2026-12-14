@@ -61,7 +61,7 @@ class AltaDePruebaService
     const CODIGO_YA_ES_CLIENTE   = 'ya_es_cliente';
     const CODIGO_SIN_CAPACIDAD   = 'sin_capacidad';
 
-    const MENSAJE_SIN_CAPACIDAD = 'Por ahora no tenemos lugar para una prueba más. Escribinos y te avisamos apenas haya.';
+    const MENSAJE_SIN_CAPACIDAD = 'Por ahora no tenemos lugar para crear un sistema nuevo. Escribinos y te avisamos apenas haya.';
 
     /** @var PruebaPoolService */
     private $pool;
@@ -173,7 +173,7 @@ class AltaDePruebaService
             $client = $lead->promoted_client_id ? Client::find($lead->promoted_client_id) : null;
 
             if ((string) $lead->status === LeadPipelineStatus::PRUEBA_ACTIVA || PruebaCicloService::esta_en_prueba($client)) {
-                return ['code' => self::CODIGO_YA_TIENE_PRUEBA, 'mensaje' => 'Ese WhatsApp ya tiene una prueba. Escribinos y la retomamos.'];
+                return ['code' => self::CODIGO_YA_TIENE_PRUEBA, 'mensaje' => 'Ese WhatsApp ya tiene un sistema creado. Escribinos y seguimos desde ahí.'];
             }
 
             if ($client !== null && (string) $client->estado === PruebaCicloService::CLIENTE_ACTIVO && (bool) $client->is_active) {
@@ -184,7 +184,7 @@ class AltaDePruebaService
         $cliente_por_telefono = $this->cliente_con_ese_telefono($telefono);
         if ($cliente_por_telefono !== null) {
             if (PruebaCicloService::esta_en_prueba($cliente_por_telefono)) {
-                return ['code' => self::CODIGO_YA_TIENE_PRUEBA, 'mensaje' => 'Ese WhatsApp ya tiene una prueba. Escribinos y la retomamos.'];
+                return ['code' => self::CODIGO_YA_TIENE_PRUEBA, 'mensaje' => 'Ese WhatsApp ya tiene un sistema creado. Escribinos y seguimos desde ahí.'];
             }
             if ((string) $cliente_por_telefono->estado !== PruebaCicloService::CLIENTE_PRUEBA_BORRADA) {
                 return ['code' => self::CODIGO_YA_ES_CLIENTE, 'mensaje' => 'Ese WhatsApp ya es de un cliente de ComercioCity. Escribinos por soporte.'];
@@ -275,6 +275,12 @@ class AltaDePruebaService
             'demo_setup_last_error'          => null,
             'updated_at'                     => $ahora,
         ];
+        /* Las siete respuestas del alta (siempre, con o sin `configuracion`): lo que el negocio contesta manda sobre lo
+           que tuviera el lead, y así el `use_deposits = true` que `Lead::booted()` pone a todo lead nuevo no se cuela
+           en el payload del demo setup. */
+        $campos = array_merge($campos, ConfiguracionDelAlta::columnas_del_lead(
+            isset($datos['configuracion']) && is_array($datos['configuracion']) ? $datos['configuracion'] : ConfiguracionDelAlta::POR_DEFECTO
+        ));
         if (! $lead_nuevo) {
             if (trim((string) $lead->contact_name) === '') {
                 $campos['contact_name'] = $nombre;

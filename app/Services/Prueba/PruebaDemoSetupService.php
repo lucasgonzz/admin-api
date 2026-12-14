@@ -26,6 +26,10 @@ use Illuminate\Support\Facades\Log;
  *  - `rubro`: el slug de `demo_industrias.json` (viaja también como `demo_industria`, el nombre que
  *    empresa ya lee; M3 confirma cuál conserva).
  *
+ * Misión `alta-cliente-sin-prueba` (14/12/2026): suma `ventas_en_dolares`, `costos_en_dolares` (siempre true) y
+ * `omitir_cuentas_corrientes`, y `use_deposits` / `usan_cuentas_corrientes` pasan a salir del Lead (las siete
+ * respuestas del alta), no de `RESPUESTAS_POR_DEFECTO`. Un empresa viejo ignora las claves nuevas.
+ *
  * 🔴 Se le pega al host del POOL (`api-prueba-NN`), que ya tiene certificado desde el armado: el
  * alias `api-<slug>` recién tiene el suyo al final de `ArmarPruebaJob`. Laravel no mira el `Host` para
  * `admin-sync`, así que da lo mismo.
@@ -152,8 +156,13 @@ class PruebaDemoSetupService
             'iva_included'                 => (bool) $lead->iva_included,
             'redondear_centenas_en_vender' => (bool) $lead->redondear_centenas_en_vender,
             'ask_amount_in_vender'         => (bool) $lead->ask_amount_in_vender,
-            'usan_cuentas_corrientes'      => (bool) $respuestas['usa_cuentas_corrientes_clientes'],
-            'use_deposits'                 => (bool) $respuestas['usa_depositos'],
+            // Cuentas corrientes y depósitos salen de las respuestas del alta, guardadas en el Lead.
+            'usan_cuentas_corrientes'      => ! (bool) $lead->omitir_cuentas_corrientes,
+            'omitir_cuentas_corrientes'    => (bool) $lead->omitir_cuentas_corrientes,
+            'use_deposits'                 => (bool) $lead->use_deposits,
+            'ventas_en_dolares'            => (bool) $lead->ventas_en_dolares,
+            // Costos en dólares: siempre prendido en un sistema nuevo.
+            'costos_en_dolares'            => true,
             'address_1'                    => $lead->address_1,
             'address_2'                    => $lead->address_2,
             'address_3'                    => $lead->address_3,
