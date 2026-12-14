@@ -3105,6 +3105,40 @@ return [
                 ['nombre' => 'client_id', 'obligatorio' => false, 'validacion' => 'sometimes|integer|min:1', 'que_es' => 'Solo ese cliente (si entra en el lapso).'],
             ],
         ],
+        /* Seguimiento diario de los diagnósticos web (misión diagnostico-martin-seguimiento, 13/12/2026). Lógica en
+           App\Services\Diagnostico\DiagnosticoSeguimientoService; nunca envía nada. */
+        'GET api/claude/diagnosticos/seguimiento' => [
+            'para_que'     => 'Los diagnósticos web ABIERTOS para el seguimiento diario de Lucas (misión diagnostico-martin-seguimiento, 13/12/2026). Abierto = calificado o tibio, no ensayo, de los últimos `dias` días, el más nuevo de su teléfono y cuyo lead no quedó ganado ni perdido (ni por leads.status ni por la tarjeta más nueva del pipeline «Leads»). Cada uno trae sus respuestas, la reunión, el lead, la sugerencia vigente, los envíos de WhatsApp Web pendientes y TODO el historial del chat (hasta 300 mensajes, del más viejo al más nuevo, con día y hora de Argentina por mensaje), más `ahora` y `ahora_dia` para decidir si hay que recordar, confirmar o esperar. Lo que hay que mandar se deja con POST api/claude/diagnosticos/{id}/sugerencia pasando `ultimo_mensaje_id`.',
+            'escribe'      => false,
+            'peligrosidad' => 'lectura',
+            'frenos'       => [],
+            'parametros'   => [
+                ['nombre' => 'id', 'obligatorio' => false, 'validacion' => 'entero (query)', 'que_es' => 'Sólo ese diagnóstico (si está abierto). Un ensayo o un id inexistente devuelve diagnosticos vacío, no 404.'],
+                ['nombre' => 'dias', 'obligatorio' => false, 'validacion' => 'entero 1..365 (default 60)', 'que_es' => 'Cuántos días hacia atrás se miran los diagnósticos.'],
+                ['nombre' => 'pagina', 'obligatorio' => false, 'validacion' => 'entero >= 1 (default 1)', 'que_es' => 'Página del listado (del diagnóstico más nuevo al más viejo).'],
+                ['nombre' => 'por_pagina', 'obligatorio' => false, 'validacion' => 'entero 1..25 (default 10)', 'que_es' => 'Diagnósticos por página: cada uno trae su historial, con 25 la respuesta puede pesar 1 o 2 MB.'],
+            ],
+        ],
+        'POST api/claude/diagnosticos/{id}/sugerencia' => [
+            'para_que'     => 'Deja la sugerencia de SEGUIMIENTO de Claude para un diagnóstico web (origen `seguimiento`): Lucas la ve en la tarjeta de la conversación, la edita y la manda él. NUNCA envía nada (ni Kapso, ni el número personal, ni la cola de WhatsApp Web). Reemplaza la sugerencia `lista` anterior y avisa por push con «Seguimiento de <nombre>: <motivo>». El motivo y la fecha sugerida de envío viajan dentro del razonamiento que muestra la tarjeta.',
+            'escribe'      => true,
+            'peligrosidad' => 'baja',
+            'frenos'       => [
+                'Nunca envía: sólo escribe una fila en diagnostico_sugerencias que Lucas revisa. Sin la clave, 401.',
+                '404 diagnostico_inexistente si el diagnóstico no existe o es un ensayo. 422 datos_invalidos (con `errores` por campo) si faltan burbujas, hay más de 5, alguna está vacía o pasa de 4096 caracteres, o falta el motivo.',
+                '409 conversacion_cambio si se manda `ultimo_mensaje_id` y el último mensaje del chat ya es otro (el lead o Lucas escribió después de la lectura): no guarda nada; hay que releer.',
+                'Idempotente por día (hora de Argentina): las mismas burbujas el mismo día devuelven 200 con ya_existia true, sin crear fila ni volver a avisar. Otras burbujas reemplazan la lista anterior.',
+                'Las advertencias del servidor (precio fuera de lista, prueba gratuita, presentarse como Lucas, más de 5 burbujas) quedan guardadas en la sugerencia.',
+            ],
+            'parametros'   => [
+                ['nombre' => '{id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico', 'que_es' => 'El diagnóstico (lead_cuestionarios.id).'],
+                ['nombre' => 'burbujas', 'obligatorio' => true, 'validacion' => 'array de 1 a 5 textos; cada uno, recortado, no vacío y de hasta 4096 caracteres', 'que_es' => 'Los mensajes que Claude le propone a Lucas mandar, en nombre de Martín.'],
+                ['nombre' => 'motivo', 'obligatorio' => true, 'validacion' => 'texto no vacío de hasta 80 caracteres', 'que_es' => 'Por qué conviene mandarlo (por ejemplo «recordar reunión de mañana»). Va en el aviso y en el razonamiento.'],
+                ['nombre' => 'razonamiento', 'obligatorio' => false, 'validacion' => 'texto de hasta 2000 caracteres', 'que_es' => 'Qué leyó Claude en la charla y por qué propone esto.'],
+                ['nombre' => 'enviar_desde', 'obligatorio' => false, 'validacion' => 'fecha y hora parseable (AAAA-MM-DD HH:MM o ISO), se lee en hora de Argentina', 'que_es' => 'Cuándo conviene mandarlo; queda escrito en el razonamiento («Mandalo el martes 15/12 a las 18:00»).'],
+                ['nombre' => 'ultimo_mensaje_id', 'obligatorio' => false, 'validacion' => 'entero positivo', 'que_es' => 'El ultimo_mensaje.id que la tarea leyó en el GET: si el chat ya tiene otro último mensaje, responde 409.'],
+            ],
+        ],
         /* La fecha de fin de la prueba gratuita (misión simulacion-embudo-perfiles, U10, 29/11/2026). Delegan en los métodos del panel. */
         'GET api/claude/clients/{id}/prueba' => [
             'para_que'     => 'Cómo está la prueba gratuita de un CLIENTE (el mismo JSON que el panel, GET client/{id}/prueba): {en_prueba, estado (prueba|prueba_vencida|prueba_borrada), client_id, lead_id, trial_days, trial_ends_at (ISO), dias_restantes, inicio_at (el alta), url, instancia, max_dias}. Un cliente que no está en prueba devuelve {en_prueba: false, estado, instancia: null}. 404 si el cliente no existe.',
