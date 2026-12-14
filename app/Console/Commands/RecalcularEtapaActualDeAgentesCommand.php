@@ -26,7 +26,7 @@ class RecalcularEtapaActualDeAgentesCommand extends Command
     protected $description = 'Recalcula la etapa actual de las implementaciones de agentes en curso según el avance real.';
 
     /**
-     * Recorre las implementaciones en curso e imprime `id <n> (<cliente>): <antes> -> <después>`.
+     * Recorre las implementaciones en curso e imprime `id <n> (<cliente>): <antes> -> <después> (etapa <después>)`.
      *
      * Con `--ver` no guarda. Sin `--ver` guarda con {@see AgentImplementationService::refresh_current_stage()},
      * que ya respeta que el agente personal sea siempre la etapa 1.
@@ -60,7 +60,7 @@ class RecalcularEtapaActualDeAgentesCommand extends Command
 
                     $cliente = $implementation->client !== null ? (string) $implementation->client->name : 'sin cliente';
 
-                    $this->line('id ' . $implementation->id . ' (' . $cliente . '): ' . $antes . ' -> ' . $despues);
+                    $this->line('id ' . $implementation->id . ' (' . $cliente . '): ' . $antes . ' -> ' . $despues . ' (etapa ' . $despues . ')');
                 }
             });
 
