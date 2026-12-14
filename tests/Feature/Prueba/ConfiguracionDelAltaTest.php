@@ -173,8 +173,8 @@ class ConfiguracionDelAltaTest extends BaseDePruebaGratuita
     public function test_los_mensajes_del_alta_no_hablan_de_prueba(): void
     {
         // 409 ya_tiene_prueba (un teléfono con alta en curso).
+        // Una sola instancia libre: el primer alta la toma y al segundo teléfono no le queda lugar.
         $this->crear_instancia_libre('prueba-01', 900100);
-        $this->crear_instancia_libre('prueba-02', 900200);
         $this->postear_alta()->assertStatus(201);
         $repetido = $this->postear_alta(['empresa' => 'Otra empresa']);
         $repetido->assertStatus(409)->assertJson(['code' => 'ya_tiene_prueba', 'codigo' => 'ya_tiene_prueba']);
