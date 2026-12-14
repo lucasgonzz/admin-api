@@ -38,7 +38,7 @@ class EntregaPersonalDeAgentesTest extends BaseDeImplementaciones
     {
         $id = $this->alta();
         $this->getJson(self::RUTA . '/' . $id, $this->headers())
-            ->assertJsonPath('model.paquete', 'full')
+            ->assertJsonPath('model.paquete', 'whatsapp')
             ->assertJsonPath('model.flujo_version', 2)
             ->assertJsonPath('model.entrega_personal.requerida', true)
             ->assertJsonPath('model.entrega_personal.completa', false)
@@ -56,7 +56,7 @@ class EntregaPersonalDeAgentesTest extends BaseDeImplementaciones
 
     public function test_full_avanza_tras_entregar_y_solo_cierra_con_todas_sus_etapas(): void
     {
-        $id = $this->alta(['paquete' => 'full']);
+        $id = $this->alta(['paquete' => 'whatsapp']);
         $this->postJson(self::RUTA . '/' . $id . '/stages/1', ['status' => 'completed', 'data' => $this->entrega()], $this->headers())
             ->assertStatus(200)->assertJsonPath('model.entrega_personal.completa', true)->assertJsonPath('model.current_stage', 2);
         $this->postJson(self::RUTA . '/' . $id . '/stages/2', ['status' => 'in_progress'], $this->headers())->assertStatus(200);
@@ -71,12 +71,12 @@ class EntregaPersonalDeAgentesTest extends BaseDeImplementaciones
     public function test_lite_se_abre_sin_camino_y_cierra_sin_kapso_ni_meta(): void
     {
         $client = $this->crear_cliente('Agentes Lite');
-        $response = $this->postJson(self::RUTA, ['client_id' => $client->id, 'paquete' => 'lite'], $this->headers());
-        $response->assertStatus(201)->assertJsonPath('model.camino', null)->assertJsonPath('model.paquete', 'lite');
+        $response = $this->postJson(self::RUTA, ['client_id' => $client->id, 'paquete' => 'personal'], $this->headers());
+        $response->assertStatus(201)->assertJsonPath('model.camino', null)->assertJsonPath('model.paquete', 'personal');
         $id = (int) $response->json('model.id');
         foreach (array_slice($response->json('model.etapas'), 1) as $etapa) {
             $this->assertSame('skipped', $etapa['estado']);
-            $this->assertSame('paquete_lite', $etapa['data']['motivo']);
+            $this->assertSame('paquete_personal', $etapa['data']['motivo']);
         }
         $this->postJson(self::RUTA . '/' . $id . '/stages/3', ['status' => 'in_progress'], $this->headers())->assertStatus(422);
         $this->patchJson(self::RUTA . '/' . $id, ['status' => 'completed'], $this->headers())->assertStatus(422);
@@ -91,7 +91,7 @@ class EntregaPersonalDeAgentesTest extends BaseDeImplementaciones
     {
         $client = $this->crear_cliente('Full sin camino');
         $response = $this->postJson(self::RUTA, ['client_id' => $client->id], $this->headers());
-        $response->assertStatus(201)->assertJsonPath('model.paquete', 'full')->assertJsonPath('model.camino', null);
+        $response->assertStatus(201)->assertJsonPath('model.paquete', 'whatsapp')->assertJsonPath('model.camino', null);
         $id = (int) $response->json('model.id');
         $this->postJson(self::RUTA . '/' . $id . '/stages/1', ['status' => 'completed', 'data' => $this->entrega()], $this->headers())->assertStatus(200);
         $this->postJson(self::RUTA . '/' . $id . '/stages/2', ['status' => 'in_progress'], $this->headers())->assertStatus(422);
@@ -201,7 +201,7 @@ class EntregaPersonalDeAgentesTest extends BaseDeImplementaciones
     public function test_lite_registra_el_pdf_sin_entrega_completa_y_no_habilita_etapas_siguientes(): void
     {
         $client = $this->crear_cliente('Lite con PDF');
-        $id = (int) $this->postJson(self::RUTA, ['client_id' => $client->id, 'paquete' => 'lite'], $this->headers())->assertStatus(201)->json('model.id');
+        $id = (int) $this->postJson(self::RUTA, ['client_id' => $client->id, 'paquete' => 'personal'], $this->headers())->assertStatus(201)->json('model.id');
         $this->postJson(self::RUTA . '/' . $id . '/stages/1', ['status' => 'in_progress', 'data' => ['pdf_agentes_enviado' => true, 'pdf_agentes_url' => $this->url_pdf()]], $this->headers())
             ->assertStatus(200)->assertJsonPath('model.entrega_personal.completa', false);
         foreach (range(2, 8) as $etapa) {
@@ -242,8 +242,8 @@ class EntregaPersonalDeAgentesTest extends BaseDeImplementaciones
         $this->postJson(self::RUTA, ['client_id' => $client->id, 'camino' => 'propio', 'paquete' => 'otro'], $this->headers())->assertStatus(422);
         $this->assertFalse(AgentImplementation::where('client_id', $client->id)->exists());
         $id = $this->alta();
-        $this->patchJson(self::RUTA . '/' . $id, ['paquete' => 'lite'], $this->headers())->assertStatus(422);
-        $this->assertSame('full', AgentImplementation::find($id)->paquete);
+        $this->patchJson(self::RUTA . '/' . $id, ['paquete' => 'personal'], $this->headers())->assertStatus(422);
+        $this->assertSame('whatsapp', AgentImplementation::find($id)->paquete);
     }
 
     /**
@@ -254,7 +254,7 @@ class EntregaPersonalDeAgentesTest extends BaseDeImplementaciones
     public function test_los_errores_de_la_entrega_hablan_de_agente_personal_y_de_whatsapp(): void
     {
         $client = $this->crear_cliente('Errores con nombres nuevos');
-        $response = $this->postJson(self::RUTA, ['client_id' => $client->id, 'paquete' => 'lite'], $this->headers());
+        $response = $this->postJson(self::RUTA, ['client_id' => $client->id, 'paquete' => 'personal'], $this->headers());
         $id = (int) $response->json('model.id');
 
         $avance = $this->postJson(self::RUTA . '/' . $id . '/stages/3', ['status' => 'in_progress'], $this->headers())->assertStatus(422);
