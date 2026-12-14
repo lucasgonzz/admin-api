@@ -104,6 +104,23 @@ return [
         'public_url' => env('ADMIN_API_PUBLIC_URL'),
     ],
 
+    // Video crudo del circuito de anuncios de Meta (misión meta-campanas-agente, etapa E4): subida por partes desde el ERP y
+    // cola de edición de Lucas. Los valores por defecto son los del contrato (PLAN §E4.3); los tests los bajan.
+    'meta_videos' => [
+        // Tamaño de cada parte en bytes (5 MiB).
+        'parte_bytes'   => (int) env('META_VIDEOS_PARTE_BYTES', 5242880),
+        // Tope por video en bytes (1,5 GiB).
+        'max_bytes'     => (int) env('META_VIDEOS_MAX_BYTES', 1610612736),
+        // Minutos de vigencia de la reserva (lease) de Lucas sobre un video.
+        'lease_minutos' => (int) env('META_VIDEOS_LEASE_MINUTOS', 60),
+        // Días que se guarda el crudo después de editado o rechazado.
+        'retencion_dias' => (int) env('META_VIDEOS_RETENCION_DIAS', 30),
+        // Días sin partes nuevas (o con el lease vencido) a partir de los cuales la limpieza da por abandonada una subida.
+        'dias_subida_abandonada' => (int) env('META_VIDEOS_DIAS_SUBIDA_ABANDONADA', 7),
+        // Segundos de espera del aviso V6 al ERP del cliente.
+        'aviso_timeout' => (int) env('META_VIDEOS_AVISO_TIMEOUT', 30),
+    ],
+
     // Integración inbound desde empresa-api (rutas /api/inbound/*).
     // require_api_key: si es false, no se valida X-Admin-Api-Key; el Client se infiere del body (client_uuid)
     // o del ticket/mensaje. Solo uso temporal; en producción debe ser true.

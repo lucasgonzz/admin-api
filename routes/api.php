@@ -326,6 +326,20 @@ Route::middleware(['admin.inbound.strict', 'throttle:60,1'])->prefix('inbound/me
     Route::post('canje', [\App\Http\Controllers\Api\MetaCanjeController::class, 'canjear']);
 });
 
+/* Video crudo del circuito de anuncios (misión meta-campanas-agente, etapa E4, contrato V1 a V5): el ERP del cliente sube
+   el crudo por partes de 5 MB y pide el enlace del editado. Clave obligatoria: el cliente sale de X-Admin-Api-Key (un uuid de
+   otro cliente es 404). Cubeta propia en vez de `throttle:api`: un crudo de 1,5 GB son ~300 pedidos de parte seguidos. */
+Route::withoutMiddleware('throttle:api')
+    ->middleware(['admin.inbound.strict', 'throttle:600,1'])
+    ->prefix('inbound/meta-videos')
+    ->group(function () {
+        Route::post('/', 'Api\InboundMetaVideosController@alta');
+        Route::post('{uuid}/partes', 'Api\InboundMetaVideosController@parte')->whereUuid('uuid');
+        Route::post('{uuid}/completar', 'Api\InboundMetaVideosController@completar')->whereUuid('uuid');
+        Route::get('{uuid}', 'Api\InboundMetaVideosController@estado')->whereUuid('uuid');
+        Route::post('{uuid}/enlace', 'Api\InboundMetaVideosController@enlace')->whereUuid('uuid');
+    });
+
 Route::middleware('admin.inbound.strict')->prefix('inbound/agentes')->group(function () {
     Route::get('canales', 'Api\InboundAgentesController@canales');
     Route::get('soporte', 'Api\InboundAgentesController@soporte');
@@ -435,6 +449,17 @@ Route::prefix('recursos')
 Route::middleware('claude.task.key')
     ->prefix('claude')
     ->group(function () {
+        /* Cola de edición del video crudo (misión meta-campanas-agente, etapa E4): la PC de Lucas lista, reserva con lease,
+           baja el crudo y sube el editado por partes o lo rechaza con una nota. Molde: ia-imagenes. */
+        Route::get('meta-videos/pendientes', 'Api\ClaudeMetaVideosController@pendientes');
+        Route::post('meta-videos/{id}/reservar', 'Api\ClaudeMetaVideosController@reservar')->whereNumber('id');
+        Route::get('meta-videos/{id}/crudo', 'Api\ClaudeMetaVideosController@crudo')->whereNumber('id');
+        Route::post('meta-videos/{id}/editado/iniciar', 'Api\ClaudeMetaVideosController@editado_iniciar')->whereNumber('id');
+        Route::post('meta-videos/{id}/editado/partes', 'Api\ClaudeMetaVideosController@editado_parte')->whereNumber('id')
+            ->withoutMiddleware('throttle:api')->middleware('throttle:600,1');
+        Route::post('meta-videos/{id}/editado/completar', 'Api\ClaudeMetaVideosController@editado_completar')->whereNumber('id');
+        Route::post('meta-videos/{id}/rechazar', 'Api\ClaudeMetaVideosController@rechazar')->whereNumber('id');
+
         /* La foto de las pruebas gratuitas para el informe diario (misión cruzada prueba-e2e-campana-imperio,
            11/11/2026): solo lectura. */
         Route::get('prueba/resumen', 'Api\ClaudePruebaController@resumen');
@@ -1278,6 +1303,21 @@ Route::prefix('admin')->group(function () {
         ->middleware('signed')
         ->middleware('throttle:adjuntos-firmados');
 
+    /* Video crudo y editado del circuito de anuncios (misión meta-campanas-agente, etapa E4): URL firmada con rangos (206).
+       El editado lo piden el ERP (vista previa) y Meta (`file_url` / `video_url`) sin token; el crudo, el navegador de Lucas. */
+    Route::get('meta-video/{id}/editado', [\App\Http\Controllers\MetaVideoEdicionController::class, 'servir_editado'])
+        ->name('meta-videos.editado.file')
+        ->whereNumber('id')
+        ->withoutMiddleware('throttle:api')
+        ->middleware('signed')
+        ->middleware('throttle:adjuntos-firmados');
+    Route::get('meta-video/{id}/crudo', [\App\Http\Controllers\MetaVideoEdicionController::class, 'servir_crudo'])
+        ->name('meta-videos.crudo.file')
+        ->whereNumber('id')
+        ->withoutMiddleware('throttle:api')
+        ->middleware('signed')
+        ->middleware('throttle:adjuntos-firmados');
+
     /* Media del WhatsApp personal para el panel (misión wa-conversaciones-lead): URL FIRMADA propia, sin token, igual que los adjuntos de
        arriba. La URI no contiene `whatsapp-personal` a propósito: las rutas de ese número son sólo de agentes (siete, fijadas por test) y
        el panel sólo recibe esta URL dentro de una respuesta autorizada de las conversaciones de una oportunidad. */
@@ -1321,6 +1361,16 @@ Route::prefix('admin')->group(function () {
         Route::post('logout', [AuthController::class, 'logout']);
         Route::get('me', [AuthController::class, 'me']);
         Route::put('me', [AuthController::class, 'update_profile']);
+
+        /* "Videos a editar" (misión meta-campanas-agente, etapa E4): las mismas acciones de la PC de Lucas desde admin-spa. */
+        Route::get('meta-videos', [\App\Http\Controllers\MetaVideoEdicionController::class, 'index']);
+        Route::post('meta-videos/{id}/reservar', [\App\Http\Controllers\MetaVideoEdicionController::class, 'reservar'])->whereNumber('id');
+        Route::get('meta-videos/{id}/crudo/enlace', [\App\Http\Controllers\MetaVideoEdicionController::class, 'crudo_enlace'])->whereNumber('id');
+        Route::post('meta-videos/{id}/editado/iniciar', [\App\Http\Controllers\MetaVideoEdicionController::class, 'editado_iniciar'])->whereNumber('id');
+        Route::post('meta-videos/{id}/editado/partes', [\App\Http\Controllers\MetaVideoEdicionController::class, 'editado_parte'])->whereNumber('id')
+            ->withoutMiddleware('throttle:api')->middleware('throttle:600,1');
+        Route::post('meta-videos/{id}/editado/completar', [\App\Http\Controllers\MetaVideoEdicionController::class, 'editado_completar'])->whereNumber('id');
+        Route::post('meta-videos/{id}/rechazar', [\App\Http\Controllers\MetaVideoEdicionController::class, 'rechazar'])->whereNumber('id');
 
         Route::get('meta/{model}', [MetaController::class, 'show']);
         Route::get('column-preferences/{model}', [ColumnPreferenceController::class, 'show']);
