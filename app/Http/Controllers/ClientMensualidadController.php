@@ -186,14 +186,29 @@ class ClientMensualidadController extends Controller
          * sigue la respuesta idempotente de siempre (`emitir()` la devuelve sin emitir otra). */
         // El chequeo se hace con el cliente bloqueado un instante: un registro del agente que está en curso termina antes
         // de que se mire (no se factura «entre» el pago y su revisión). La emisión por AFIP queda afuera del candado.
-        $sin_revisar = MensualidadPago::columnas_del_agente_listas() && DB::transaction(function () use ($client, $service, $periodo) {
-            Client::lockForUpdate()->findOrFail($client->id);
+        // `ya_facturado` se calcula una sola vez y se reusa para el guard y para el sync de empleados.
+        $actor = $request->user();
+        $es_agente = $actor !== null && (bool) ($actor->es_agente ?? false);
+        $ya_facturado = false;
+        $sin_revisar = false;
+        if (MensualidadPago::columnas_del_agente_listas()) {
+            DB::transaction(function () use ($client, $service, $periodo, $es_agente, &$ya_facturado, &$sin_revisar) {
+                Client::lockForUpdate()->findOrFail($client->id);
 
-            return ! $service->ya_facturado($client, (string) $periodo)
-                && MensualidadPago::where('client_id', $client->id)->where('periodo', (string) $periodo)
-                    ->where('origen', MensualidadPago::ORIGEN_AGENTE)
-                    ->whereIn('revision_estado', [MensualidadPago::REVISION_PENDIENTE, MensualidadPago::REVISION_OBSERVADO])->exists();
-        });
+                $ya_facturado = (bool) $service->ya_facturado($client, (string) $periodo);
+                if ($ya_facturado) {
+                    return;
+                }
+                $del_agente = MensualidadPago::where('client_id', $client->id)->where('periodo', (string) $periodo)
+                    ->where('origen', MensualidadPago::ORIGEN_AGENTE);
+                // Un agente no emite la factura de un período con pago del agente aunque esté verificado.
+                $sin_revisar = $es_agente
+                    ? $del_agente->exists()
+                    : $del_agente->whereIn('revision_estado', [MensualidadPago::REVISION_PENDIENTE, MensualidadPago::REVISION_OBSERVADO])->exists();
+            });
+        } else {
+            $ya_facturado = (bool) $service->ya_facturado($client, (string) $periodo);
+        }
         if ($sin_revisar) {
             return response()->json([
                 'error'   => 'pago_del_agente_sin_revisar',
@@ -207,7 +222,7 @@ class ClientMensualidadController extends Controller
          * red está en try/catch adentro de ClientMensualidadSyncService), así que no hace falta un
          * try/catch acá tampoco. `sincronizar_empleados()` deja `total_mensualidad` actualizado en
          * el MISMO objeto $client que se le pasa después a `emitir()`. */
-        if (! $service->ya_facturado($client, $periodo)) {
+        if (! $ya_facturado) {
             $cobranzas->sincronizar_empleados($client);
         }
 

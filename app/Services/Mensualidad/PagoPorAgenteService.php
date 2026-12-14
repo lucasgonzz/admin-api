@@ -280,13 +280,14 @@ class PagoPorAgenteService
 
         try {
             $res = DB::transaction(function () use ($ticket, $client, $d, $lease_token, $esperado_msg, $adjunto_id, $periodo, $operation_id, $referencia, $medio, $recibido, $inspeccion, $bytes, &$ruta) {
-                // La reserva y el caso se bloquean primero (mismo orden que el resto del monitor); después el cliente.
-                $case = SupportCodexCase::where('support_ticket_id', $ticket->id)->lockForUpdate()->first();
+                // Mismo orden de candados que SupportCodexService: ticket, caso (reserva) y después el cliente. El ticket
+                // bloqueado es el que se usa de acá en adelante: no se reasigna entre comprobar y guardar.
+                $vivo = SupportTicket::lockForUpdate()->findOrFail($ticket->id);
+                $case = SupportCodexCase::where('support_ticket_id', $vivo->id)->lockForUpdate()->first();
                 $this->soporte->assert_lease($case, $lease_token);
                 $client = Client::lockForUpdate()->findOrFail($client->id);
 
-                // El ticket tal como está AHORA: puede haberse cerrado o cambiado de cliente mientras se leía el archivo.
-                $vivo = SupportTicket::findOrFail($ticket->id);
+                // Puede haberse cerrado o cambiado de cliente mientras se leía el archivo.
                 $vivo->setRelation('client', $client);
                 if ((int) $vivo->client_id !== (int) $client->id) {
                     return $this->error(409, 'ticket_cambio', 'El ticket cambió de cliente: se descarta el pago.');

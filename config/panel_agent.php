@@ -72,7 +72,6 @@ return [
                 '~^PUT client/\{clientId\}/mensualidad/pagos/\{pagoId\}/revision$~',
                 '~^GET client/\{clientId\}/mensualidad/pagos/\{pagoId\}/comprobante$~',
                 '~^GET cobranzas/pagos-por-revisar$~',
-                '~^POST client/\{clientId\}/emitir-factura$~',
             ],
         ],
         // Usuarios, claves y accesos de clientes, certificados y variables de entorno.
