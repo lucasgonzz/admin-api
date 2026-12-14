@@ -67,6 +67,12 @@ return [
                 '~^(POST|PUT) (logout|me)$~',
                 '~^[A-Z]+ push/~',
                 '~^GET calendar/google/\{admin_id\}/connect$~',
+                // Pagos de mensualidad que registró el agente (misión pagos-mensualidades-martin): la revisión, la descarga del
+                // comprobante, el listado privado y la emisión de la factura mensual son sólo de una persona (ruta exacta).
+                '~^PUT client/\{clientId\}/mensualidad/pagos/\{pagoId\}/revision$~',
+                '~^GET client/\{clientId\}/mensualidad/pagos/\{pagoId\}/comprobante$~',
+                '~^GET cobranzas/pagos-por-revisar$~',
+                '~^POST client/\{clientId\}/emitir-factura$~',
             ],
         ],
         // Usuarios, claves y accesos de clientes, certificados y variables de entorno.
@@ -174,7 +180,7 @@ return [
         'masiva'       => 'Cambia muchos registros o sistemas de una vez: se confirma el pedido exacto antes de ejecutarlo.',
         'plata'        => 'Mueve plata (mensualidades, facturas, pagos, licencias, comisiones): se confirma el pedido exacto antes de ejecutarlo.',
         'terceros'     => 'Llega a clientes, leads o sistemas de terceros (mensajes, mails, deploys, instalaciones): se confirma el pedido exacto antes de ejecutarlo.',
-        'excluida'     => 'Operación sin sentido para un agente (sesión propia, notificaciones push o calendario del navegador): nunca se ejecuta.',
+        'excluida'     => 'Operación sin sentido para un agente (sesión propia, notificaciones push, calendario del navegador) o que sólo hace una persona (revisar pagos con comprobante, emitir la factura mensual): nunca se ejecuta.',
     ],
 
     /*

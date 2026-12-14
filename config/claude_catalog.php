@@ -309,6 +309,36 @@ return [
                 ['nombre' => 'etapa', 'obligatorio' => false, 'validacion' => 'sometimes|nullable|integer|between:1,7', 'que_es' => 'La etapa donde se anota. Por defecto la actual de la implementación.'],
             ],
         ],
+        'GET api/claude/support-codex/tickets/{id}/mensualidad-a-pagar' => [
+            'para_que' => 'Lo que Martín necesita para cotejar el comprobante de la mensualidad que mandó el cliente del ticket: el mes que corresponde (el adeudado más viejo), el importe esperado (importe_esperado y importe_esperado_centavos), el vencimiento actual, si el sistema está bloqueado y si puede registrar el pago (puede_registrar_por_agente + motivo). Sólo lee.',
+            'escribe' => false, 'peligrosidad' => 'lectura',
+            'frenos' => [
+                'El cliente sale del ticket, nunca de la URL ni del body. Cuando no se puede registrar por agente (no paga mensualidad, en prueba, sin inicio, sin mes adeudado, importe no calculable, contacto no habilitado), responde 200 con puede_registrar_por_agente=false y el motivo.',
+            ],
+        ],
+        'POST api/claude/support-codex/tickets/{id}/mensualidad-pago' => [
+            'para_que' => 'Martín registra el pago de la mensualidad del cliente del ticket con la captura del comprobante que mandó (attachment_id): el servidor coteja el importe al centavo, guarda el comprobante en privado, marca el mes pagado, adelanta el vencimiento y avisa al cliente. El pago queda pendiente de revisión de una persona; NO emite factura. Responde {registrada, pago_guardado, cartel:{removible, motivo}, pago:{id, ...}}: 201 con registrada=true, o 200 con registrada=false si la operación ya estaba registrada.',
+            'escribe' => true, 'peligrosidad' => 'alta',
+            'frenos' => [
+                'Reserva vigente del ticket (lease_token o header X-Support-Lease-Token): si no, 423 invalid_lease. El cliente, el importe esperado, el hash y el tipo del archivo salen del servidor, nunca del body.',
+                'Sólo el dueño con identidad verificada y un adjunto entrante confiable de ESE ticket; sin eso, contacto_no_habilitado o archivo_sin_remitente_verificado.',
+                'Igualdad exacta al centavo: importe distinto 422 importe_no_coincide (no se escribe nada); un tercer decimal se rechaza; esperado no calculable 422 esperado_no_disponible.',
+                'Sólo el mes adeudado más viejo (422 periodo_no_corresponde); mes ya pagado 409 mes_ya_pagado; mes con pagos parciales o de más 409 mes_con_pagos_revision_humana; comprobante o referencia ya usados 409 comprobante_duplicado / referencia_duplicada.',
+                'Idempotente por operation_id del mismo ticket: la repetición responde 200 registrada=false sin volver a escribir ni a avisar.',
+                'Pago guardado no es cartel removible: sólo si cartel.removible=true se le dice al cliente que actualice la página.',
+            ],
+            'parametros' => [
+                ['nombre' => 'lease_token', 'obligatorio' => true, 'validacion' => 'required|string|min:32|max:128', 'que_es' => 'Reserva vigente de este ticket.'],
+                ['nombre' => 'operation_id', 'obligatorio' => true, 'validacion' => 'required|string|max:120|regex:/^[a-zA-Z0-9_-]+$/', 'que_es' => 'Identificador de la operación (un reintento con el mismo no duplica).'],
+                ['nombre' => 'attachment_id', 'obligatorio' => true, 'validacion' => 'required|integer|min:1', 'que_es' => 'El adjunto del ticket con la captura del comprobante.'],
+                ['nombre' => 'importe', 'obligatorio' => true, 'validacion' => 'required|regex:/^\d{1,9}([.,]\d{1,2})?$/', 'que_es' => 'El importe que dice el comprobante, como texto (hasta dos decimales).'],
+                ['nombre' => 'periodo', 'obligatorio' => true, 'validacion' => 'required|regex:/^\d{4}-(0[1-9]|1[0-2])$/', 'que_es' => 'El mes que se paga, YYYY-MM.'],
+                ['nombre' => 'fecha_pago', 'obligatorio' => false, 'validacion' => 'nullable|date_format:Y-m-d', 'que_es' => 'Fecha del pago; no puede ser futura. Por defecto hoy.'],
+                ['nombre' => 'referencia_operacion', 'obligatorio' => false, 'validacion' => 'nullable|string|max:80', 'que_es' => 'Número de operación de la transferencia.'],
+                ['nombre' => 'medio', 'obligatorio' => false, 'validacion' => 'nullable|in:Transferencia,Mercado Pago,Otro', 'que_es' => 'Medio de pago. Por defecto Transferencia.'],
+                ['nombre' => 'expected_message_id', 'obligatorio' => false, 'validacion' => 'nullable|integer|min:1', 'que_es' => 'Último mensaje entrante que Martín está atendiendo.'],
+            ],
+        ],
         'GET api/claude/support-codex/tickets/{id}/attachments/{attachment_id}' => [
             'para_que' => 'Descarga autenticada de un adjunto que pertenece a ese ticket, para imágenes o transcripción local de audios.',
             'escribe' => false, 'peligrosidad' => 'lectura', 'frenos' => [],
