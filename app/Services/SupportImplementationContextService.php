@@ -395,7 +395,7 @@ class SupportImplementationContextService
             return [
                 'id'                  => (int) $implementation->id,
                 'abierta'             => $this->esta_abierta($implementation->status),
-                'paquete'             => $implementation->paquete ?: AgentImplementation::PAQUETE_FULL,
+                'paquete'             => AgentImplementation::normalizar_paquete($implementation->paquete),
                 'flujo_version'       => (int) ($implementation->flujo_version ?: 1),
                 'entrega_personal'    => $this->enmascarar_datos(app(AgentImplementationService::class)->entrega_personal($implementation)),
                 'camino'              => $implementation->camino === null ? null : (string) $implementation->camino,

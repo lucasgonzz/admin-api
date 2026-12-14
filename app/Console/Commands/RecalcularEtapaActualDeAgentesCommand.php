@@ -29,7 +29,7 @@ class RecalcularEtapaActualDeAgentesCommand extends Command
      * Recorre las implementaciones en curso e imprime `id <n> (<cliente>): <antes> -> <después>`.
      *
      * Con `--ver` no guarda. Sin `--ver` guarda con {@see AgentImplementationService::refresh_current_stage()},
-     * que ya respeta que Lite sea siempre la etapa 1.
+     * que ya respeta que el agente personal sea siempre la etapa 1.
      *
      * @param AgentImplementationService $service Quien recalcula y guarda la etapa actual.
      *
@@ -51,7 +51,7 @@ class RecalcularEtapaActualDeAgentesCommand extends Command
                     // Etapa guardada hoy.
                     $antes = (int) $implementation->current_stage;
 
-                    // Etapa que corresponde según el avance real (Lite = 1).
+                    // Etapa que corresponde según el avance real (agente personal = 1).
                     $despues = $this->etapa_que_corresponde($service, $implementation, $solo_ver);
 
                     if ($antes !== $despues) {
@@ -84,8 +84,8 @@ class RecalcularEtapaActualDeAgentesCommand extends Command
             return (int) $service->refresh_current_stage($implementation);
         }
 
-        // Lite no tiene etapas 2 a 8: queda siempre en la 1.
-        if ($implementation->paquete === AgentImplementation::PAQUETE_LITE) {
+        // El agente personal no tiene etapas 2 a 8: queda siempre en la 1.
+        if (AgentImplementation::normalizar_paquete($implementation->paquete) === AgentImplementation::PAQUETE_PERSONAL) {
             return AgentImplementation::FIRST_STAGE;
         }
 
