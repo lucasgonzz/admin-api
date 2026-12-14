@@ -61,6 +61,8 @@ class DatabaseSeeder extends Seeder
             ComerciocityAfipConfigSeeder::class,
             // Los tres paquetes de IA del piloto (tentativos, idempotentes por nombre).
             AiPlanSeeder::class,
+            // Mensualidad fija en pesos y saldo mensual de Inicial/Pro/Max (una sola vez; misión saldo-mensual-agentes, 14/12/2026).
+            AiPlanMensualidadesArsSeeder::class,
             // Pipeline "Agentes" del CRM (idempotente por slug: si ya existe no lo toca).
             PipelineAgentesSeeder::class,
             /* Pipeline "Leads" del CRM: el embudo de cierre de Tomás, que se alimenta solo desde

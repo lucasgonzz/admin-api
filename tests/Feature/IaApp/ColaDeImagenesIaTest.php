@@ -151,7 +151,9 @@ class ColaDeImagenesIaTest extends BaseDeLaAppIa
         });
 
         $pedido->refresh();
-        $this->assertSame(65000, $pedido->costo_cobrado_microusd);
+        // Misión saldo-mensual-agentes (14/12/2026): con `usage` se cobra el costo REAL y no el estimado de 65.000.
+        // Sin desglose de entrada: 12 × 8 (tarifa superior) + 100 × 30 = 3.096 micro-USD.
+        $this->assertSame(3096, $pedido->costo_cobrado_microusd);
         $this->assertNull($pedido->costo_reservado_microusd);
         $this->assertSame(100, $pedido->uso_openai['output_tokens']);
         Storage::disk('local')->assertExists($pedido->imagen_path);
