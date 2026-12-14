@@ -350,6 +350,8 @@ class Lead extends Model
         'ask_amount_in_vender'         => 'boolean',
         'redondear_centenas_en_vender' => 'boolean',
         'omitir_cuentas_corrientes'    => 'boolean',
+        // Respuesta del alta del sistema (misión alta-cliente-sin-prueba): vende en dólares.
+        'ventas_en_dolares'            => 'boolean',
 
         'tiene_sugerencia_pendiente'   => 'boolean',
         // Si false, Claude no genera ni envía sugerencias automáticas para este lead.
