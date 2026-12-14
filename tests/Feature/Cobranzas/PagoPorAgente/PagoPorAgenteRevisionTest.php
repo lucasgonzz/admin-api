@@ -117,7 +117,7 @@ class PagoPorAgenteRevisionTest extends BaseDeImportacionesDeMartin
         $agente->save();
         Sanctum::actingAs($agente);
         $this->putJson($this->url_revision($pago), ['estado' => 'verificado', 'nota' => 'ok'])
-            ->assertStatus(403)->assertJsonPath('error', 'solo_humano');
+            ->assertStatus(403)->assertJsonPath('code', 'agente_excluida');
         $this->assertSame('pendiente', $pago->fresh()->revision_estado);
 
         $admin = $this->humano();
