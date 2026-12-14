@@ -15,6 +15,10 @@ use Illuminate\Database\Eloquent\Model;
  * @property int         $id
  * @property string      $nombre                     Nombre del paquete (Básico, Intermedio, Pro).
  * @property float       $precio_usd                 Precio mensual en dólares.
+ * @property string|null $precio_ars                 Mensualidad FIJA en pesos (misión saldo-mensual-agentes,
+ *                                                   14/12/2026). Con un valor > 0 se cobra ese importe y no se
+ *                                                   usa ninguna cotización; null/0 = se cobra `precio_usd`
+ *                                                   pesificado. Lee como string por el cast `decimal:2`.
  * @property int|null    $tope_tokens_mensual        Tope de tokens del mes; null/0 = sin tope.
  * @property string|null $tope_gasto_usd_mensual     Tope de gasto del mes en dólares (2/11/2026). Con un
  *                                                   valor > 0 reemplaza al tope de tokens del lado de
@@ -46,6 +50,7 @@ class AiPlan extends Model
      */
     protected $casts = [
         'precio_usd'                 => 'decimal:2',
+        'precio_ars'                 => 'decimal:2',
         'tope_gasto_usd_mensual'     => 'decimal:2',
         'tope_tokens_mensual'        => 'integer',
         'tope_interacciones_diarias' => 'integer',

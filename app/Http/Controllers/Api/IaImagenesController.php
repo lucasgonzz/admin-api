@@ -80,6 +80,12 @@ class IaImagenesController extends Controller
             'ai_message_id' => 'required|integer|min:1',
             'requiere_openai' => 'sometimes|boolean',
             'referencia_base64' => 'nullable|string|max:' . IaImagenesService::MAX_REFERENCIA_BASE64,
+            /* Contexto opcional del saldo del plan de Agentes (misión saldo-mensual-agentes, Addendum): el ERP informa el
+               mes (YYYY-MM, Argentina) y lo que gastó sin contar imágenes, en micro-USD enteros. El LÍMITE nunca viaja:
+               lo toma el servicio del plan asignado. */
+            'saldo_ia'          => 'sometimes|nullable|array',
+            'saldo_ia.periodo'  => ['required_with:saldo_ia', 'string', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
+            'saldo_ia.gasto_sin_imagenes_microusd' => 'required_with:saldo_ia|integer|min:0|max:100000000000',
         ]);
 
         if ($invalido !== null) {
@@ -100,6 +106,10 @@ class IaImagenesController extends Controller
             'ai_message_id' => (int) $request->input('ai_message_id'),
             'requiere_openai' => $request->boolean('requiere_openai'),
             'referencia_base64' => $request->input('referencia_base64'),
+            'saldo_ia' => $request->filled('saldo_ia') ? [
+                'periodo' => (string) $request->input('saldo_ia.periodo'),
+                'gasto_sin_imagenes_microusd' => (int) $request->input('saldo_ia.gasto_sin_imagenes_microusd'),
+            ] : null,
         ]);
 
         return response()->json($resultado['cuerpo'], $resultado['http']);

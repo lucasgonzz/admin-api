@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Client;
 use App\Models\ClientAiTokenUsage;
+use App\Services\IaApp\ImagenesOpenAiResumen;
 use App\Services\SerperPrecio;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -87,8 +88,13 @@ class TokensResumenController extends Controller
         $serper     = SerperPrecio::resumen($desde_utc, $hasta_utc);
         $serper['por_cliente'] = SerperPrecio::por_cliente($desde_utc, $hasta_utc);
 
+        // Imágenes de OpenAI con costo real del rango, con el corte por negocio (misión saldo-mensual-agentes, 14/12/2026).
+        // Aparte de `totales`, que siguen siendo sólo tokens; la fuente es `ia_imagen_pedidos`, sin doble conteo.
+        $imagenes = ImagenesOpenAiResumen::del_rango($desde, $hasta);
+
         return response()->json([
             'serper'                 => $serper,
+            'imagenes'               => $imagenes,
             'desde'                  => $desde,
             'hasta'                  => $hasta,
             'totales'                => $totales,

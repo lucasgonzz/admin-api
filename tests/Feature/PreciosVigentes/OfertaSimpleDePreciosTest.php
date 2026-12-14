@@ -78,13 +78,13 @@ class OfertaSimpleDePreciosTest extends TestCase
 
         $paquetes = $c['agentes']['paquetes'];
         $this->assertSame(['inicial', 'pro', 'max'], array_column($paquetes, 'clave'));
-        $this->assertSame([10, 30, 70], array_column($paquetes, 'tokens_usd'));
-        $this->assertSame([20100, 60300, 140700], array_column($paquetes, 'mensualidad'));
+        $this->assertSame([10, 20, 40], array_column($paquetes, 'tokens_usd'));
+        $this->assertSame([25000, 51000, 102000], array_column($paquetes, 'mensualidad'));
 
-        $this->assertSame(1675, $c['agentes']['cotizacion_usd']['valor']);
+        $this->assertSame(1700, $c['agentes']['cotizacion_usd']['valor']);
         $this->assertSame('Dólar blue, venta', $c['agentes']['cotizacion_usd']['referencia']);
         $this->assertSame('2026-11-20', $c['agentes']['cotizacion_usd']['fecha']);
-        $this->assertSame(20, $c['agentes']['ganancia_porcentaje']);
+        $this->assertSame(50, $c['agentes']['ganancia_porcentaje']);
         $this->assertArrayNotHasKey('ganancia_por_paquete', $c['agentes'], 'La ganancia fija en pesos ya no existe.');
         $this->assertSame(80, $c['agentes']['aviso_consumo_porcentaje']);
 
@@ -94,36 +94,38 @@ class OfertaSimpleDePreciosTest extends TestCase
     }
 
     /**
-     * CA2-bis. Cotización en 1700: las mensualidades se recalculan en la API y quedan guardadas.
+     * Misión saldo-mensual-agentes (14/12/2026): la mensualidad de Agentes ya NO se calcula con la cotización.
+     * Con la cotización en 1900 las mensualidades fijas quedan como estaban (antes: 20.400 / 61.200 / 142.800).
      *
      * @return void
      */
-    public function test_cambiar_la_cotizacion_recalcula_las_mensualidades(): void
+    public function test_cambiar_la_cotizacion_no_mueve_las_mensualidades(): void
     {
         $this->admin_autenticado();
 
         $cuerpo = PreciosVigentesSettingsTest::contrato_por_defecto();
-        $cuerpo['agentes']['cotizacion_usd']['valor'] = 1700;
+        $cuerpo['agentes']['cotizacion_usd']['valor'] = 1900;
 
         $respuesta = $this->putJson(PreciosVigentesSettingsTest::RUTA, $cuerpo)->assertStatus(200);
 
-        $this->assertSame([20400, 61200, 142800], array_column($respuesta->json('agentes.paquetes'), 'mensualidad'));
+        $this->assertSame([25000, 51000, 102000], array_column($respuesta->json('agentes.paquetes'), 'mensualidad'));
 
         $leido = $this->getJson(PreciosVigentesSettingsTest::RUTA);
-        $this->assertSame([20400, 61200, 142800], array_column($leido->json('agentes.paquetes'), 'mensualidad'));
+        $this->assertSame([25000, 51000, 102000], array_column($leido->json('agentes.paquetes'), 'mensualidad'));
 
         $guardado = json_decode((string) AdminSetting::query()->where('key', PreciosVigentesSettingsTest::CLAVE)->value('value'), true);
-        $this->assertSame(20400, $guardado['agentes']['paquetes'][0]['mensualidad']);
+        $this->assertSame(25000, $guardado['agentes']['paquetes'][0]['mensualidad']);
+        $this->assertSame(1900, $guardado['agentes']['cotizacion_usd']['valor']);
         $this->assertSame(2, $guardado['version']);
     }
 
     /**
-     * Precios 29/11/2026. La mensualidad es tokens_usd × cotización × (1 + ganancia_porcentaje / 100), a pesos
-     * enteros: con 1675 y 20 %, 20.100 / 60.300 / 140.700; con 25 %, 20.937,5 redondea a 20.938 (round de PHP).
+     * Misión saldo-mensual-agentes (14/12/2026): la ganancia porcentual se conserva en el esquema pero ya no
+     * mueve la mensualidad (antes con 25 % daba 20.938 / 62.813 / 146.563).
      *
      * @return void
      */
-    public function test_la_mensualidad_de_agentes_aplica_la_ganancia_porcentual(): void
+    public function test_la_ganancia_porcentual_no_mueve_la_mensualidad_de_agentes(): void
     {
         $this->admin_autenticado();
 
@@ -132,18 +134,18 @@ class OfertaSimpleDePreciosTest extends TestCase
 
         $r = $this->putJson(PreciosVigentesSettingsTest::RUTA, $cuerpo)->assertStatus(200);
 
-        $this->assertSame([20938, 62813, 146563], array_column($r->json('agentes.paquetes'), 'mensualidad'));
+        $this->assertSame([25000, 51000, 102000], array_column($r->json('agentes.paquetes'), 'mensualidad'));
         $this->assertSame(25, $r->json('agentes.ganancia_porcentaje'));
     }
 
     /**
      * Precios 29/11/2026. Un contrato guardado con la ganancia vieja en pesos (`ganancia_por_paquete`, sin
-     * `ganancia_porcentaje`) se lee sin romper: toma el 20 % por defecto, recalcula con la fórmula nueva y no
+     * `ganancia_porcentaje`) se lee sin romper: toma el 50 % por defecto, recalcula con la fórmula nueva y no
      * propaga la clave vieja ni al GET, ni al endpoint público, ni a lo que se vuelve a guardar.
      *
      * @return void
      */
-    public function test_un_contrato_guardado_con_ganancia_en_pesos_usa_el_20_por_ciento_y_no_la_propaga(): void
+    public function test_un_contrato_guardado_con_ganancia_en_pesos_usa_el_50_por_ciento_y_no_la_propaga(): void
     {
         $this->admin_autenticado();
 
@@ -155,9 +157,9 @@ class OfertaSimpleDePreciosTest extends TestCase
         AdminSetting::set(PreciosVigentesSettingsTest::CLAVE, json_encode($viejo, JSON_UNESCAPED_UNICODE));
 
         $r = $this->getJson(PreciosVigentesSettingsTest::RUTA)->assertStatus(200);
-        $this->assertSame(20, $r->json('agentes.ganancia_porcentaje'));
+        $this->assertSame(50, $r->json('agentes.ganancia_porcentaje'));
         $this->assertArrayNotHasKey('ganancia_por_paquete', $r->json('agentes'));
-        $this->assertSame([20100, 60300, 140700], array_column($r->json('agentes.paquetes'), 'mensualidad'));
+        $this->assertSame([46750, 51000, 102000], array_column($r->json('agentes.paquetes'), 'mensualidad'), 'La mensualidad guardada es un dato editable: se conserva (antes se recalculaba).');
 
         $publico = $this->getJson('/api/landing/precios')->assertStatus(200);
         $this->assertArrayNotHasKey('ganancia_por_paquete', $publico->json('agentes'));
@@ -166,7 +168,7 @@ class OfertaSimpleDePreciosTest extends TestCase
         $this->putJson(PreciosVigentesSettingsTest::RUTA, PreciosVigentesSettingsTest::contrato_por_defecto())->assertStatus(200);
         $guardado = json_decode((string) AdminSetting::query()->where('key', PreciosVigentesSettingsTest::CLAVE)->value('value'), true);
         $this->assertArrayNotHasKey('ganancia_por_paquete', $guardado['agentes']);
-        $this->assertSame(20, $guardado['agentes']['ganancia_porcentaje']);
+        $this->assertSame(50, $guardado['agentes']['ganancia_porcentaje']);
     }
 
     /**
@@ -220,7 +222,9 @@ class OfertaSimpleDePreciosTest extends TestCase
     }
 
     /**
-     * CA2-bis. Si el PUT manda `mensualidad` o `tres_juntos.precio` a mano, se ignoran y se recalculan.
+     * CA2-bis. Si el PUT manda `tres_juntos.precio` a mano, se ignora y se recalcula. (La `mensualidad` de los
+     * paquetes de Agentes ya no es calculada sino editable: misión saldo-mensual-agentes, 14/12/2026; su validación
+     * está en `AgentesMensualidadFijaTest`.)
      *
      * @return void
      */
@@ -229,15 +233,13 @@ class OfertaSimpleDePreciosTest extends TestCase
         $this->admin_autenticado();
 
         $cuerpo = PreciosVigentesSettingsTest::contrato_por_defecto();
-        $cuerpo['agentes']['paquetes'][0]['mensualidad']          = 1;
-        $cuerpo['agentes']['paquetes'][2]['mensualidad']          = 'abc';
         $cuerpo['implementaciones']['tres_juntos']['precio']       = 5;
         $cuerpo['implementaciones']['tres_juntos']['precio_lista'] = 9;
         $cuerpo['version']                                         = 1;
 
         $r = $this->putJson(PreciosVigentesSettingsTest::RUTA, $cuerpo)->assertStatus(200);
 
-        $this->assertSame([20100, 60300, 140700], array_column($r->json('agentes.paquetes'), 'mensualidad'));
+        $this->assertSame([25000, 51000, 102000], array_column($r->json('agentes.paquetes'), 'mensualidad'));
         $this->assertSame(1885200, $r->json('implementaciones.tres_juntos.precio_lista'));
         $this->assertSame(1319640, $r->json('implementaciones.tres_juntos.precio'));
         $this->assertSame(2, $r->json('version'));
@@ -379,7 +381,7 @@ class OfertaSimpleDePreciosTest extends TestCase
         $this->assertSame(2, $c['version']);
         $this->assertArrayNotHasKey('lite', $c['agentes']);
         $this->assertArrayNotHasKey('full', $c['agentes']);
-        $this->assertSame([20100, 60300, 140700], array_column($c['agentes']['paquetes'], 'mensualidad'));
+        $this->assertSame([25000, 51000, 102000], array_column($c['agentes']['paquetes'], 'mensualidad'));
         $this->assertSame(['gestion', 'tienda', 'agentes', 'agentes_full'], array_column($c['implementaciones']['items'], 'clave'));
         $this->assertSame(86000, $c['gestion']['planes'][1]['abono'], 'Lo de gestión que encaja se conserva.');
         $this->assertSame(600000, $c['implementaciones']['items'][0]['precio'], 'El precio guardado de un item que sigue existiendo se conserva.');
@@ -404,7 +406,7 @@ class OfertaSimpleDePreciosTest extends TestCase
     {
         $r = $this->getJson('/api/landing/precios')->assertStatus(200);
 
-        $this->assertSame([20100, 60300, 140700], array_column($r->json('agentes.paquetes'), 'mensualidad'));
+        $this->assertSame([25000, 51000, 102000], array_column($r->json('agentes.paquetes'), 'mensualidad'));
         $this->assertSame(1319640, $r->json('implementaciones.tres_juntos.precio'));
         $this->assertSame(1885200, $r->json('implementaciones.tres_juntos.precio_lista'));
         $this->assertArrayNotHasKey('actualizado_por', $r->json());
@@ -422,9 +424,9 @@ class OfertaSimpleDePreciosTest extends TestCase
         $bloque = PreciosVigentesSettings::bloque_para_el_agente();
 
         foreach ([
-            'Inicial: $20.100 por mes.',
-            'Pro: $60.300 por mes (3 veces los tokens de Inicial).',
-            'Max: $140.700 por mes (7 veces los tokens de Inicial).',
+            'Inicial: $25.000 por mes.',
+            'Pro: $51.000 por mes (2 veces los tokens de Inicial).',
+            'Max: $102.000 por mes (4 veces los tokens de Inicial).',
             'generar imágenes para el negocio',
             'hacerle preguntas y pedirle cosas a los agentes',
             'Agente personal: $628.400 ($314.200).',
@@ -439,7 +441,7 @@ class OfertaSimpleDePreciosTest extends TestCase
             $this->assertStringContainsString($frase, $bloque);
         }
 
-        foreach (['Lite', 'Full', 'USD 10', 'USD 30', 'USD 70', 'ganancia', 'Sistema + tienda', '1.675', '94.700'] as $prohibida) {
+        foreach (['Lite', 'Full', 'USD 10', 'USD 20', 'USD 40', 'ganancia', 'Sistema + tienda', '1.675', '94.700'] as $prohibida) {
             $this->assertStringNotContainsString($prohibida, $bloque, "El bloque dice «{$prohibida}».");
         }
 
@@ -448,7 +450,7 @@ class OfertaSimpleDePreciosTest extends TestCase
     }
 
     /**
-     * CA4-bis. Con la cotización en 1700 el bloque dice «Inicial: $20.400 por mes.»; el aviso sale de la
+     * CA4-bis. Con la mensualidad de Inicial editada a 26.000 el bloque dice «Inicial: $26.000 por mes.»; el aviso sale de la
      * fuente; sin descuento de tres juntos no hay línea de descuento.
      *
      * @return void
@@ -458,7 +460,7 @@ class OfertaSimpleDePreciosTest extends TestCase
         $this->admin_autenticado();
 
         $cuerpo = PreciosVigentesSettingsTest::contrato_por_defecto();
-        $cuerpo['agentes']['cotizacion_usd']['valor']     = 1700;
+        $cuerpo['agentes']['paquetes'][0]['mensualidad']  = 26000;
         $cuerpo['agentes']['aviso_consumo_porcentaje']    = 90;
         $cuerpo['agentes']['paquetes'][1]['tokens_usd']   = 25;
 
@@ -466,7 +468,7 @@ class OfertaSimpleDePreciosTest extends TestCase
 
         $bloque = PreciosVigentesSettings::bloque_para_el_agente();
 
-        $this->assertStringContainsString('Inicial: $20.400 por mes.', $bloque);
+        $this->assertStringContainsString('Inicial: $26.000 por mes.', $bloque);
         $this->assertStringContainsString('Pro: $51.000 por mes (2,5 veces los tokens de Inicial).', $bloque);
         $this->assertStringContainsString('Al llegar al 90 % de los tokens del mes', $bloque);
 

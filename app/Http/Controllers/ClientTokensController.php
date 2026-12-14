@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Client;
 use App\Models\ClientAiTokenUsage;
+use App\Services\IaApp\ImagenesOpenAiResumen;
 use App\Services\SerperPrecio;
 use App\Models\ClientAiTokenUsagePerson;
 use App\Models\ClientAiTokenUsagePersonModel;
@@ -204,7 +205,11 @@ class ClientTokensController extends Controller
      *
      * @param Client $client Cliente dueño del consumo.
      *
-     * @return array{desde: string, hasta: string, costo_usd: float|null, costo_tokens_usd: float|null, serper: array{consultas: float, costo_usd: float, usd_por_consulta: float}, modelos_sin_precio: array<int, string>}
+     * 🔴 Desde la misión saldo-mensual-agentes (14/12/2026) `costo_usd` suma además las imágenes de OpenAI con costo
+     * real del mes (`imagenes`: cantidad, costo, tokens y cuántas quedaron sin uso informado); `costo_tokens_usd` sigue
+     * siendo sólo los tokens.
+     *
+     * @return array{desde: string, hasta: string, costo_usd: float|null, costo_tokens_usd: float|null, serper: array{consultas: float, costo_usd: float, usd_por_consulta: float}, imagenes: array{cantidad: int, costo_usd: float, tokens_entrada: int, tokens_salida: int, sin_uso_informado: int}, modelos_sin_precio: array<int, string>}
      */
     private function gasto_del_mes(Client $client)
     {
@@ -223,10 +228,15 @@ class ClientTokensController extends Controller
             (int) $client->id
         );
 
-        // Total que se compara con el tope: tokens (si tienen precio) + Serper.
-        $costo_total = ($total['costo_usd'] === null && $serper['consultas'] <= 0)
+        /* Imágenes de OpenAI con costo real del mes (misión saldo-mensual-agentes, 14/12/2026). Mes de consumo = mes
+           calendario argentino de `hoy`. La fuente es `ia_imagen_pedidos` del admin: no hay filas en el espejo de tokens
+           que contar dos veces. */
+        $imagenes = ImagenesOpenAiResumen::del_mes((int) $client->id, $hoy->format('Y-m'));
+
+        // Total que se compara con el tope: tokens (si tienen precio) + Serper + imágenes con costo real.
+        $costo_total = ($total['costo_usd'] === null && $serper['consultas'] <= 0 && $imagenes['cantidad'] <= 0)
             ? null
-            : round((float) $total['costo_usd'] + $serper['costo_usd'], 6);
+            : round((float) $total['costo_usd'] + $serper['costo_usd'] + $imagenes['costo_usd'], 6);
 
         return [
             'desde'              => $desde,
@@ -238,6 +248,7 @@ class ClientTokensController extends Controller
                 'costo_usd'        => $serper['costo_usd'],
                 'usd_por_consulta' => $serper['usd_por_consulta'],
             ],
+            'imagenes'           => $imagenes,
             'modelos_sin_precio' => $total['modelos_sin_precio'],
         ];
     }

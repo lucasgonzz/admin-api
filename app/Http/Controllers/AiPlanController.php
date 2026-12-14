@@ -75,8 +75,8 @@ class AiPlanController extends Controller
 
         $plan->update($datos);
 
-        // Un mes impago no debe caer al precio o nombre viejo al pasar a mes pasado.
-        if ($plan->wasChanged('nombre') || $plan->wasChanged('precio_usd')) {
+        // Un mes impago no debe caer al precio o nombre viejo al pasar a mes pasado (el precio fijo en pesos también cuenta).
+        if ($plan->wasChanged('nombre') || $plan->wasChanged('precio_usd') || $plan->wasChanged('precio_ars')) {
             app(\App\Services\ClientMensualidadIaService::class)->registrar_cambio_de_plan($plan);
         }
 
@@ -109,6 +109,11 @@ class AiPlanController extends Controller
      * null o 0 NO es "sin tope": es el defecto de 30 que aplica empresa. Si no viene en el alta,
      * la columna toma su default (30).
      *
+     * La mensualidad fija en pesos `precio_ars` (misión saldo-mensual-agentes, 14/12/2026) es opcional: con un
+     * valor > 0 se cobra ese importe y no se usa el dólar; null/0 = el paquete se cobra por `precio_usd`
+     * pesificado. Igual que los topes, un PUT sin la clave (SPA viejo) no la toca. El `max` es el techo de
+     * `decimal(12,2)`.
+     *
      * El tope de gasto en dólares (misión plan-ia-por-gasto, 2/11/2026) es nullable y decimal: null o
      * 0 = sin tope de gasto, y empresa sigue con el de tokens. Como `validate()` solo devuelve lo que
      * vino, un PUT sin esta clave (un SPA abierto desde antes del deploy) no la toca en vez de
@@ -131,6 +136,7 @@ class AiPlanController extends Controller
         return $request->validate([
             'nombre'                     => ['required', 'string', 'max:255', $regla_nombre],
             'precio_usd'                 => ['required', 'numeric', 'min:0'],
+            'precio_ars'                 => ['nullable', 'numeric', 'min:0', 'max:9999999999.99'],
             'tope_tokens_mensual'        => ['nullable', 'integer', 'min:0'],
             'tope_gasto_usd_mensual'     => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
             'tope_interacciones_diarias' => ['nullable', 'integer', 'min:0'],
