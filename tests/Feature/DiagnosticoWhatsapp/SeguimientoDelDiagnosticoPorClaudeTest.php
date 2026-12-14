@@ -4,7 +4,7 @@ namespace Tests\Feature\DiagnosticoWhatsapp;
 
 use App\Models\Pipeline;
 use App\Models\PipelineStage;
-use App\Services\Diagnostico\CuestionarioCatalogo;
+use App\Services\Cuestionario\CuestionarioCatalogo;
 use Database\Seeders\PipelineLeadSeeder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
@@ -68,6 +68,9 @@ class SeguimientoDelDiagnosticoPorClaudeTest extends BaseDeDiagnosticoWhatsapp
     private function pedir_a_claude(string $metodo, string $uri, array $datos = [], bool $con_clave = true)
     {
         $this->app['auth']->forgetGuards();
+
+        /* `withHeaders` acumula entre pedidos del mismo test: se limpian para que «sin clave» sea de verdad sin clave. */
+        $this->flushHeaders();
         $cabeceras = $con_clave ? ['X-Claude-Task-Key' => self::CLAVE] : [];
 
         if (strtoupper($metodo) === 'GET' && $datos !== []) {
