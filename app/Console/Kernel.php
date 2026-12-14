@@ -226,6 +226,13 @@ class Kernel extends ConsoleKernel
             ->withoutOverlapping(60)
             ->runInBackground();
 
+        /* Borra el video crudo de los anuncios de Meta a los 30 días de editado o rechazado (misión meta-campanas-agente,
+         * etapa E4). 04:40: sólo toca el disco y la base del admin, no le pega a ningún cliente. `withoutOverlapping(30)`
+         * a mano por lo mismo que los otros diarios: el default del candado son 24 horas. */
+        $schedule->command('meta-videos:limpiar')
+            ->dailyAt('04:40')
+            ->withoutOverlapping(30);
+
         /* «El local»: borra la actividad de clientes de más de 7 días. Es un DELETE en tandas contra la base del
          * admin, no le pega a ningún cliente. `withoutOverlapping(30)` por lo mismo que los otros diarios. */
         $schedule->command('local:podar')
