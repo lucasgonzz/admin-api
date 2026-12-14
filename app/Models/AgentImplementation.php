@@ -64,9 +64,24 @@ class AgentImplementation extends Model
     /** Última etapa (En marcha). */
     const LAST_STAGE = 8;
 
-    const PAQUETE_FULL = 'full';
-    const PAQUETE_LITE = 'lite';
-    const PAQUETES = [self::PAQUETE_FULL, self::PAQUETE_LITE];
+    /** Paquete con el agente de WhatsApp (antes `full`): es el default. */
+    const PAQUETE_WHATSAPP = 'whatsapp';
+
+    /** Paquete sólo con el agente personal (antes `lite`). */
+    const PAQUETE_PERSONAL = 'personal';
+
+    /** Claves de paquete vigentes (las únicas que se guardan y se devuelven). */
+    const PAQUETES = [self::PAQUETE_WHATSAPP, self::PAQUETE_PERSONAL];
+
+    /**
+     * Claves viejas que se siguen aceptando en la ENTRADA durante la transición (14/12/2026):
+     * scripts y prompts en vuelo todavía mandan `full` o `lite`. Se normalizan a la clave nueva.
+     */
+    const PAQUETE_ALIASES = ['full' => self::PAQUETE_WHATSAPP, 'lite' => self::PAQUETE_PERSONAL];
+
+    /** Valor de `data.motivo` de las etapas 2 a 8 salteadas en el paquete agente personal. */
+    const MOTIVO_PAQUETE_PERSONAL = 'paquete_personal';
+
     const FLUJO_ENTREGA_PERSONAL = 2;
 
     /** Las tres entregas comunes; su evidencia se registra en data de Preparación, sin renumerar el historial. */
@@ -236,6 +251,41 @@ class AgentImplementation extends Model
         $stage_number = (int) $stage_number;
 
         return isset(self::STAGES[$stage_number]) ? self::STAGES[$stage_number]['nombre'] : ('Etapa ' . $stage_number);
+    }
+
+    /**
+     * Lleva cualquier valor de paquete a la clave vigente.
+     *
+     * Vacío o null queda en `whatsapp` (el default); `full` y `lite` (alias de la transición) pasan a
+     * `whatsapp` y `personal`; una clave vigente se devuelve igual. Cualquier otro texto se devuelve
+     * tal cual, porque la validación del controlador ya lo frena antes de llegar acá.
+     *
+     * @param string|null $valor Paquete tal como llegó o como quedó guardado.
+     *
+     * @return string Clave vigente del paquete.
+     */
+    public static function normalizar_paquete($valor)
+    {
+        // Texto sin espacios ni mayúsculas para comparar contra las claves.
+        $clave = strtolower(trim((string) $valor));
+
+        if ($clave === '') {
+            return self::PAQUETE_WHATSAPP;
+        }
+
+        return isset(self::PAQUETE_ALIASES[$clave]) ? self::PAQUETE_ALIASES[$clave] : $clave;
+    }
+
+    /**
+     * Nombre comercial del paquete, para los textos que ve una persona.
+     *
+     * @param string|null $valor Paquete tal como llegó o como quedó guardado (se normaliza).
+     *
+     * @return string «agente personal» o «agente de WhatsApp».
+     */
+    public static function nombre_del_paquete($valor)
+    {
+        return self::normalizar_paquete($valor) === self::PAQUETE_PERSONAL ? 'agente personal' : 'agente de WhatsApp';
     }
 
     /**

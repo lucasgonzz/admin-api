@@ -228,7 +228,7 @@ class SoporteConContextoDeAgentesTest extends TestCase
         $personal = '+5493415550199';
         $client = $this->cliente('Entrega personal Lite');
         $client->update(['asistente_phone' => $personal, 'asistente_whatsapp_activo' => true]);
-        $alta = $this->postJson('/api/claude/agent-implementations', ['client_id' => $client->id, 'paquete' => 'lite'], $this->headers);
+        $alta = $this->postJson('/api/claude/agent-implementations', ['client_id' => $client->id, 'paquete' => 'personal'], $this->headers);
         $alta->assertCreated();
         $id = (int) $alta->json('model.id');
         $ruta = '/api/claude/agent-implementations/' . $id . '/stages/1';
@@ -243,7 +243,7 @@ class SoporteConContextoDeAgentesTest extends TestCase
         ]], $this->headers)->assertOk();
 
         $respuesta = $this->contexto($ticket);
-        $respuesta->assertJsonPath('ticket.implementation.agentes.paquete', 'lite')
+        $respuesta->assertJsonPath('ticket.implementation.agentes.paquete', 'personal')
             ->assertJsonPath('ticket.implementation.agentes.flujo_version', 2)
             ->assertJsonPath('ticket.implementation.agentes.camino', null)
             ->assertJsonPath('ticket.implementation.agentes.conectado', false)

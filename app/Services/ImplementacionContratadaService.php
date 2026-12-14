@@ -36,7 +36,7 @@ class ImplementacionContratadaService
     /** Los estados posibles. */
     const ESTADOS = ['no', 'mitad', 'completa', 'incluida'];
 
-    /** Los paquetes que se pueden implementar (Agentes Lite no tiene implementación). */
+    /** Los paquetes que se pueden implementar (el agente personal no tiene implementación). */
     const PAQUETES = ['gestion', 'tienda', 'agentes'];
 
     /** Hasta dónde se lleva el vencimiento de una prueba pausada. */
