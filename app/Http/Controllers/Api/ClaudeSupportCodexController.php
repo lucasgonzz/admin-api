@@ -389,6 +389,22 @@ class ClaudeSupportCodexController extends Controller
         return response()->json($service->resume((int) $id, $data));
     }
 
+    /** Registra el encargo confirmado sin crear una operación de WhatsApp o ERP. */
+    public function feature_handoff(Request $request, $id, SupportCodexService $service)
+    {
+        $data = $request->validate([
+            'lease_token' => 'required|string|min:32|max:128',
+            'expected_message_id' => 'required|integer|min:1',
+            'operation_id' => 'required|string|max:120|regex:/^[a-zA-Z0-9_-]+$/',
+            'mission' => 'required|string|max:30000',
+            'scope_confirmed_message_id' => 'required|integer|min:1',
+            'origin_message_id' => 'required|integer|min:1',
+            'thread_id' => 'required|string|max:150|regex:/^[a-zA-Z0-9_-]+$/',
+        ]);
+
+        return response()->json($service->feature_handoff((int) $id, $data));
+    }
+
     public function mission_started(Request $request, $id, SupportCodexService $service)
     {
         $data = $request->validate([
