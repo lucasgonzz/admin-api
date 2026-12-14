@@ -11,10 +11,13 @@ use Illuminate\Support\Str;
  * Las cuatro burbujas del primer contacto automático a quien completa el diagnóstico web (misión diagnostico-whatsapp-auto, 13/12/2026).
  *
  * Es la regla pura de redacción, armada con los tres chats reales que Lucas escribió a mano el 12 y 13/12/2026
- * (`contexto/ejemplos-conversaciones.md`): saludo, «Habla Lucas de ComercioCity», el motivo del contacto y una pregunta según lo que la
+ * (`contexto/ejemplos-conversaciones.md`): saludo, «Habla Martín de ComercioCity», el motivo del contacto y una pregunta según lo que la
  * persona contestó. No toca la base ni la red: recibe el cuestionario y el momento del envío y devuelve los textos.
  *
- * Estilo de Lucas: sin `¿` ni `¡` de apertura (`contactos-whatsapp.md` §2, 01/12/2026).
+ * Desde el 13/12/2026 (pedido de Lucas) quien se presenta es SIEMPRE Martín, el que le agenda la reunión a Lucas, aunque el chat salga del
+ * número de Lucas y aunque Lucas mande a mano algún mensaje.
+ *
+ * Estilo: sin `¿` ni `¡` de apertura (`contactos-whatsapp.md` §2, 01/12/2026).
  */
 class PrimerContactoCatalogo
 {
@@ -22,10 +25,10 @@ class PrimerContactoCatalogo
     const ZONA = 'America/Argentina/Buenos_Aires';
 
     /** Segundo mensaje cuando el saludo lleva nombre. */
-    const PRESENTACION = 'Habla Lucas de ComercioCity';
+    const PRESENTACION = 'Habla Martín de ComercioCity';
 
     /** Segundo mensaje cuando no se sabe cómo se llama la persona: además se lo pregunta. */
-    const PRESENTACION_SIN_NOMBRE = 'Habla Lucas de ComercioCity. Cómo estás, con quién tengo el gusto?';
+    const PRESENTACION_SIN_NOMBRE = 'Habla Martín de ComercioCity. Cómo estás, con quién tengo el gusto?';
 
     /** Pregunta de quien está conforme con su sistema (y de la organización «otro»). */
     const PREGUNTA_CONFORME = 'Qué no te está funcionando como querés en tu sistema, o qué te gustaría mejorar en la gestión de tu negocio?';

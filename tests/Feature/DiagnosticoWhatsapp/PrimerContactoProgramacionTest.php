@@ -100,7 +100,7 @@ class PrimerContactoProgramacionTest extends BaseDeDiagnosticoWhatsapp
             $burbujas = json_decode((string) $fila->burbujas, true);
             $this->assertCount(4, $burbujas);
             $this->assertSame('Hola Raúl! Cómo estás', $burbujas[0]);
-            $this->assertSame('Habla Lucas de ComercioCity', $burbujas[1]);
+            $this->assertSame('Habla Martín de ComercioCity', $burbujas[1]);
             $this->assertSame('Qué es lo que más tiempo te lleva hoy con los Excel, o qué te gustaría resolver primero?', $burbujas[3]);
         }
     }

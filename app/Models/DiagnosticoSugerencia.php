@@ -36,6 +36,12 @@ class DiagnosticoSugerencia extends Model
     /** Origen: Lucas tocó «Sugerir respuesta». */
     const ORIGEN_MANUAL = 'manual';
 
+    /**
+     * Origen: la dejó la tarea diaria de seguimiento de Claude Code (`POST claude/diagnosticos/{id}/sugerencia`, misión diagnostico-martin-seguimiento,
+     * 13/12/2026). El comando de cada minuto no la pisa mientras el lead no escriba de nuevo.
+     */
+    const ORIGEN_SEGUIMIENTO = 'seguimiento';
+
     /** @var string */
     protected $table = 'diagnostico_sugerencias';
 
