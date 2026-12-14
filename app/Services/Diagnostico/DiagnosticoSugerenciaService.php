@@ -136,10 +136,12 @@ class DiagnosticoSugerenciaService
      * sustituir el cliente de push sin salir a la red.
      *
      * @param DiagnosticoSugerencia $sugerencia La sugerencia `lista`.
+     * @param string|null           $cuerpo     Texto del aviso; null = el de siempre («<quien> respondió el diagnóstico: hay una respuesta sugerida»). El seguimiento diario
+     *                                          de Claude pasa el suyo («Seguimiento de <quien>: <motivo>»).
      *
      * @return void
      */
-    public function avisar(DiagnosticoSugerencia $sugerencia): void
+    public function avisar(DiagnosticoSugerencia $sugerencia, ?string $cuerpo = null): void
     {
         $cuestionario = $sugerencia->lead_cuestionario_id !== null ? LeadCuestionario::query()->find((int) $sugerencia->lead_cuestionario_id) : null;
         if ($cuestionario === null) {
@@ -149,9 +151,14 @@ class DiagnosticoSugerenciaService
         $quien = $this->como_se_llama($cuestionario);
         $datos = ['url' => '/diagnosticos?conversacion=' . $cuestionario->id, 'tag' => 'diag-sug-' . $cuestionario->id];
 
+        /* Sin texto propio, el aviso de siempre de la sugerencia automática. */
+        if ($cuerpo === null) {
+            $cuerpo = $quien . ' respondió el diagnóstico: hay una respuesta sugerida';
+        }
+
         try {
             foreach (DiagnosticoWhatsappSettings::admins_de_la_conversacion() as $admin_id) {
-                app(AdminPushNotificationService::class)->send_to_admin($admin_id, 'Diagnóstico web', $quien . ' respondió el diagnóstico: hay una respuesta sugerida', $datos);
+                app(AdminPushNotificationService::class)->send_to_admin($admin_id, 'Diagnóstico web', $cuerpo, $datos);
             }
             $sugerencia->update(['push_enviado_at' => Carbon::now()]);
         } catch (\Throwable $e) {
@@ -407,7 +414,7 @@ class DiagnosticoSugerenciaService
      *
      * @return int|null
      */
-    private function ultimo_entrante_del_chat(string $telefono): ?int
+    public function ultimo_entrante_del_chat(string $telefono): ?int
     {
         $chats = array_values(array_unique(array_merge([$telefono], $this->conversaciones->personal_chats([$telefono]))));
 
@@ -531,7 +538,7 @@ class DiagnosticoSugerenciaService
      *
      * @return string
      */
-    private function como_se_llama(LeadCuestionario $cuestionario): string
+    public function como_se_llama(LeadCuestionario $cuestionario): string
     {
         $nombre  = trim((string) $cuestionario->nombre);
         $negocio = trim((string) $cuestionario->negocio);
@@ -566,7 +573,7 @@ class DiagnosticoSugerenciaService
      *
      * @return string
      */
-    private function ultimos_diez_digitos(string $telefono): string
+    public function ultimos_diez_digitos(string $telefono): string
     {
         return substr((string) preg_replace('/\D+/', '', $telefono), -10);
     }
