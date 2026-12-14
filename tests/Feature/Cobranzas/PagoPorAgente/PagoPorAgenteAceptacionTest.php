@@ -9,6 +9,7 @@ use Carbon\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
+use App\Models\SupportTicket;
 use Tests\Feature\ImportacionesDeMartin\BaseDeImportacionesDeMartin;
 
 /**
@@ -44,6 +45,18 @@ class PagoPorAgenteAceptacionTest extends BaseDeImportacionesDeMartin
     {
         Carbon::setTestNow();
         parent::tearDown();
+    }
+
+    private ?array $reserva_propia = null;
+
+    /** Una única reserva activa por ticket propio: re-pedirla daría 423. Otros tickets reservan normal. */
+    protected function reservar(?SupportTicket $ticket = null): array
+    {
+        if ($ticket !== null && (int) $ticket->id !== (int) $this->ticket->id) {
+            return parent::reservar($ticket);
+        }
+
+        return $this->reserva_propia ??= parent::reservar($ticket);
     }
 
     private function pagar(string $importe, array $extra = [], ?string $lease = null, ?int $attachment = null)
