@@ -1236,6 +1236,12 @@ Route::middleware('claude.task.key')
            GET registros = los últimos 10 del admin + lo que cuenta el cliente. NUNCA devuelve ni loguea la clave del cliente. */
         Route::post('clients/{id}/reset-datos', 'Api\\ClaudeClientResetDatosController@reset_datos_json');
         Route::get('clients/{id}/reset-datos/registros', 'Api\\ClaudeClientResetDatosController@registros_json');
+
+        /* Seguimiento diario de los diagnósticos web (misión diagnostico-martin-seguimiento, 13/12/2026), para la tarea programada de Claude Code.
+           GET = los diagnósticos que no son ganados ni perdidos, con todo su historial de WhatsApp con fechas en hora de Argentina (sólo lectura).
+           POST = deja la sugerencia de seguimiento para Lucas (origen `seguimiento`). NUNCA envía nada: ni Kapso, ni el número personal, ni la cola web. */
+        Route::get('diagnosticos/seguimiento', 'Api\\ClaudeDiagnosticoSeguimientoController@index_json');
+        Route::post('diagnosticos/{id}/sugerencia', 'Api\\ClaudeDiagnosticoSeguimientoController@sugerencia_json')->whereNumber('id');
     });
 
 /*
