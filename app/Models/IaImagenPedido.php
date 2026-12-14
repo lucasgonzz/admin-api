@@ -28,6 +28,9 @@ use Illuminate\Database\Eloquent\Model;
  * @property string|null         $entrega_error
  * @property \Carbon\Carbon|null $entregado_en
  * @property \Carbon\Carbon|null $entrega_proxima_en
+ * @property string|null         $costo_origen    'uso' (costo real calculado con el `usage` de OpenAI) | 'estimado' (no vino `usage`).
+ * @property int|null            $tokens_entrada  Tokens de entrada informados por OpenAI (sólo con costo real).
+ * @property int|null            $tokens_salida   Tokens de salida informados por OpenAI (sólo con costo real).
  */
 class IaImagenPedido extends Model
 {
@@ -59,6 +62,8 @@ class IaImagenPedido extends Model
         'entrega_proxima_en' => 'datetime',
         'costo_reservado_microusd' => 'integer',
         'costo_cobrado_microusd' => 'integer',
+        'tokens_entrada' => 'integer',
+        'tokens_salida' => 'integer',
         'uso_openai' => 'array',
     ];
 
