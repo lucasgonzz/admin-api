@@ -70,10 +70,12 @@ class PreciosVigentesSettings
             'descuento_bienvenida' => ['porcentaje' => 50, 'meses' => 3],
         ],
         'tienda'  => ['mensualidad' => 24900],
-        /* Agentes: UN solo paquete (incluye el agente de WhatsApp). La mensualidad depende del paquete de tokens:
-           los USD de tokens cotizados al dólar blue de venta más un porcentaje de ganancia
-           (`ganancia_porcentaje`, desde el 29/11/2026; antes era una ganancia fija en pesos). 🔴 `mensualidad` es de SÓLO LECTURA:
-           la calcula la API en `recalcular()`; lo que valga acá es sólo el punto de partida. */
+        /* Agentes: UN solo paquete (incluye el agente de WhatsApp). 🔴 Desde la misión saldo-mensual-agentes (14/12/2026)
+           cada paquete es una MENSUALIDAD FIJA EDITABLE en pesos (`mensualidad`: 25.000 / 51.000 / 102.000) con un saldo
+           del mes en dólares (`tokens_usd`: 10 / 20 / 40). La mensualidad YA NO se calcula con `tokens_usd × cotización ×
+           ganancia`: eso era usar un tipo de cambio general para aproximar el precio en pesos. `cotizacion_usd` y
+           `ganancia_porcentaje` se conservan en el esquema y en la validación (lectores y contratos ya guardados), sin
+           efecto sobre los paquetes: son sólo una referencia. */
         'agentes' => [
             'incluye'                  => 'Agente de WhatsApp con la migración o configuración inicial del número',
             'uso_de_tokens'            => 'Hacerle preguntas y pedirle cosas a los agentes, y generar imágenes para el negocio',
@@ -81,9 +83,9 @@ class PreciosVigentesSettings
             'ganancia_porcentaje'      => 20,
             'aviso_consumo_porcentaje' => 80,
             'paquetes'                 => [
-                ['clave' => 'inicial', 'nombre' => 'Inicial', 'tokens_usd' => 10, 'mensualidad' => 20100],
-                ['clave' => 'pro', 'nombre' => 'Pro', 'tokens_usd' => 30, 'mensualidad' => 60300],
-                ['clave' => 'max', 'nombre' => 'Max', 'tokens_usd' => 70, 'mensualidad' => 140700],
+                ['clave' => 'inicial', 'nombre' => 'Inicial', 'tokens_usd' => 10, 'mensualidad' => 25000],
+                ['clave' => 'pro', 'nombre' => 'Pro', 'tokens_usd' => 20, 'mensualidad' => 51000],
+                ['clave' => 'max', 'nombre' => 'Max', 'tokens_usd' => 40, 'mensualidad' => 102000],
             ],
         ],
         /* Implementación: tres productos al mismo precio; los tres juntos con descuento. No hay combos de dos.
@@ -1057,8 +1059,8 @@ class PreciosVigentesSettings
      */
     private static function normalizar(array $contrato): array
     {
-        /* 🔴 Primero lo calculado: mensualidades de Agentes y tres juntos salen SIEMPRE de la API, ignorando
-           lo que haya llegado en el request o estuviera guardado. */
+        /* 🔴 Primero lo calculado: el precio de los tres juntos sale SIEMPRE de la API, ignorando lo que haya llegado
+           en el request o estuviera guardado. (La mensualidad de los paquetes de Agentes ya no se calcula: es un dato.) */
         $contrato = self::recalcular($contrato);
 
         $numero = function ($valor) {
@@ -1122,10 +1124,12 @@ class PreciosVigentesSettings
     }
 
     /**
-     * Calcula lo que la API decide (y las puntas sólo muestran): la mensualidad de cada paquete de Agentes y el
-     * precio de los tres juntos. A pesos enteros.
+     * Calcula lo que la API decide (y las puntas sólo muestran): el precio de los tres juntos. A pesos enteros.
      *
-     *  - `paquete.mensualidad = round(tokens_usd * cotizacion_usd.valor * (1 + ganancia_porcentaje / 100))`
+     * 🔴 La mensualidad de cada paquete de Agentes YA NO se calcula acá (misión saldo-mensual-agentes, 14/12/2026):
+     * antes era `round(tokens_usd × cotizacion_usd.valor × (1 + ganancia_porcentaje / 100))`, un tipo de cambio
+     * general para aproximar el precio en pesos. Ahora es un dato editable y validado (ver `validar`).
+     *
      *  - `tres_juntos.precio_lista = suma de los precios de los tres items de {@see CLAVES_DE_LOS_TRES_JUNTOS}` (a 2 decimales, sin redondear a enteros)
      *  - `tres_juntos.precio = round(precio_lista * (100 - descuento_porcentaje) / 100)`
      *
@@ -1138,13 +1142,6 @@ class PreciosVigentesSettings
      */
     private static function recalcular(array $contrato): array
     {
-        $cotizacion = (float) $contrato['agentes']['cotizacion_usd']['valor'];
-        $ganancia   = (float) $contrato['agentes']['ganancia_porcentaje'];
-
-        foreach ($contrato['agentes']['paquetes'] as $i => $paquete) {
-            $contrato['agentes']['paquetes'][$i]['mensualidad'] = (int) round((float) $paquete['tokens_usd'] * $cotizacion * (1 + $ganancia / 100));
-        }
-
         /* Sólo suman los tres productos de «los tres juntos»: un item más (agente de WhatsApp) no cambia ni el precio de lista ni el descuento. */
         $lista = 0.0;
         foreach ($contrato['implementaciones']['items'] as $item) {
@@ -1292,7 +1289,9 @@ class PreciosVigentesSettings
             $ruta_paquete = 'agentes.paquetes.' . $paquete['clave'];
 
             self::validar_texto($errores, $ruta_paquete . '.nombre', $paquete['nombre'], 'El nombre del paquete ' . $paquete['clave'], 40);
-            self::validar_positivo($errores, $ruta_paquete . '.tokens_usd', $paquete['tokens_usd'], 4, 'Los USD de tokens del paquete ' . $paquete['clave']);
+            self::validar_positivo($errores, $ruta_paquete . '.tokens_usd', $paquete['tokens_usd'], 4, 'El saldo del mes en USD del paquete ' . $paquete['clave']);
+            // La mensualidad fija en pesos del paquete: un monto entero mayor a cero (0, negativo o texto = 422 en esta clave).
+            self::validar_positivo($errores, $ruta_paquete . '.mensualidad', $paquete['mensualidad'], 0, 'La mensualidad del paquete ' . $paquete['clave']);
         }
 
         $impl = $c['implementaciones'];

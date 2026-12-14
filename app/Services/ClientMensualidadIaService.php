@@ -24,6 +24,14 @@ use Illuminate\Support\Facades\Schema;
  * Cargo = round(precio_usd × cotización, 2), sin ganancia adicional. `clients.total_mensualidad` sigue
  * siendo la base del ERP: el cargo se suma acá, en el momento de mostrar, congelar o facturar.
  *
+ * 🔴 Mensualidad FIJA en pesos (misión saldo-mensual-agentes, 14/12/2026): un paquete con `precio_ars > 0`
+ * (Inicial, Pro y Max de Agentes) se cobra por ese importe, con `moneda = 'ARS'` y SIN pedir ninguna cotización:
+ * un tipo de cambio general no puede aproximar el precio en pesos, y el cobro tiene que andar con DolarApi caído
+ * y sin cotización manual. Sólo un paquete sin `precio_ars` conserva la pesificación de arriba (esquema
+ * compatible). Los snapshots no se reinterpretan: una entrada vieja del historial (sin `precio_ars`) sigue
+ * valiendo `precio_usd × cotización`, y lo congelado en la fila del mes y la Factura C se leen antes del cálculo
+ * vivo (ver `esperado_del_mes`).
+ *
  * Se cobra sólo con paquete asignado Y «Agentes de IA» confirmada activa por el sistema del cliente
  * (`clients.agentes_ia_confirmada`). Sin cotización válida NO se cobra de menos ni se cae a la venta:
  * el importe queda en null y quien lo use lo informa.
@@ -362,11 +370,13 @@ class ClientMensualidadIaService
     }
 
     /**
-     * El paquete que se cobra HOY al cliente como `{nombre, precio_usd}`, o null si no corresponde cobrar.
+     * El paquete que se cobra HOY al cliente como `{nombre, precio_usd[, precio_ars]}`, o null si no corresponde
+     * cobrar. `precio_ars` sólo viaja cuando el paquete tiene mensualidad fija en pesos (> 0): así las entradas
+     * del historial anteriores a la misión conservan su forma exacta.
      *
      * @param Client $client
      *
-     * @return array{nombre: string, precio_usd: float}|null
+     * @return array{nombre: string, precio_usd: float, precio_ars?: float}|null
      */
     protected function snapshot_de(Client $client)
     {
@@ -376,19 +386,37 @@ class ClientMensualidadIaService
 
         $plan = AiPlan::find($client->ai_plan_id);
 
-        if ($plan === null || (float) $plan->precio_usd <= 0) {
+        if ($plan === null || ! self::es_cobrable($plan)) {
             return null;
         }
 
-        return ['nombre' => (string) $plan->nombre, 'precio_usd' => (float) $plan->precio_usd];
+        $snapshot = ['nombre' => (string) $plan->nombre, 'precio_usd' => (float) $plan->precio_usd];
+
+        if ((float) $plan->precio_ars > 0) {
+            $snapshot['precio_ars'] = (float) $plan->precio_ars;
+        }
+
+        return $snapshot;
+    }
+
+    /**
+     * ¿El paquete se cobra? Sí con mensualidad fija en pesos (`precio_ars > 0`) o con precio en dólares (> 0).
+     *
+     * @param AiPlan $plan
+     *
+     * @return bool
+     */
+    protected static function es_cobrable(AiPlan $plan): bool
+    {
+        return (float) $plan->precio_ars > 0 || (float) $plan->precio_usd > 0;
     }
 
     /**
      * Aplica al historial la observación del mes: pura, sin base ni reloj.
      *
-     * @param array<string, array|null>                     $historial Transiciones por 'YYYY-MM'.
-     * @param string                                        $mes       Mes corriente 'YYYY-MM'.
-     * @param array{nombre: string, precio_usd: float}|null $estado    Lo que se cobra hoy (null = nada).
+     * @param array<string, array|null> $historial Transiciones por 'YYYY-MM'.
+     * @param string                    $mes       Mes corriente 'YYYY-MM'.
+     * @param array|null                $estado    Lo que se cobra hoy, `{nombre, precio_usd[, precio_ars]}` (null = nada).
      *
      * @return array<string, array|null>
      */
@@ -420,7 +448,7 @@ class ClientMensualidadIaService
     }
 
     /**
-     * ¿Dos estados de paquete son el mismo (nombre y precio USD, o ambos null)?
+     * ¿Dos estados de paquete son el mismo (nombre, precio USD y precio ARS —ausente = 0—, o ambos null)?
      *
      * @param array|null $a
      * @param array|null $b
@@ -434,7 +462,8 @@ class ClientMensualidadIaService
         }
 
         return (string) ($a['nombre'] ?? '') === (string) ($b['nombre'] ?? '')
-            && abs((float) ($a['precio_usd'] ?? 0) - (float) ($b['precio_usd'] ?? 0)) < 0.005;
+            && abs((float) ($a['precio_usd'] ?? 0) - (float) ($b['precio_usd'] ?? 0)) < 0.005
+            && abs((float) ($a['precio_ars'] ?? 0) - (float) ($b['precio_ars'] ?? 0)) < 0.005;
     }
 
     /**
@@ -445,7 +474,7 @@ class ClientMensualidadIaService
      * @param string $periodo       'YYYY-MM'.
      * @param string $mes_corriente 'YYYY-MM'.
      *
-     * @return array{nombre: string, precio_usd: float, cotizacion: float|null, importe: float|null}|null
+     * @return array{nombre: string, moneda: string, precio_usd: float, precio_ars: float|null, cotizacion: float|null, importe: float|null}|null
      */
     public function cargo_del_mes(Client $client, string $periodo, string $mes_corriente)
     {
@@ -467,28 +496,48 @@ class ClientMensualidadIaService
             }
         }
 
-        if (! is_array($vigente) || (float) ($vigente['precio_usd'] ?? 0) <= 0) {
+        if (! is_array($vigente) || ((float) ($vigente['precio_usd'] ?? 0) <= 0 && (float) ($vigente['precio_ars'] ?? 0) <= 0)) {
             return null;
         }
 
-        return $this->armar_cargo((string) ($vigente['nombre'] ?? ''), (float) $vigente['precio_usd']);
+        return $this->armar_cargo(
+            (string) ($vigente['nombre'] ?? ''),
+            (float) ($vigente['precio_usd'] ?? 0),
+            isset($vigente['precio_ars']) ? (float) $vigente['precio_ars'] : null
+        );
     }
 
     /**
-     * Pesifica un paquete con la cotización vigente.
+     * Arma el cargo de un paquete: fijo en pesos si tiene `precio_ars > 0` (sin tocar la cotización), o pesificado
+     * con la cotización vigente si sólo tiene precio en dólares.
      *
-     * @param string $nombre
-     * @param float  $precio_usd
+     * @param string     $nombre     Nombre del paquete.
+     * @param float      $precio_usd Precio en dólares (0 en los paquetes de mensualidad fija).
+     * @param float|null $precio_ars Mensualidad fija en pesos, o null/0 si no tiene.
      *
-     * @return array{nombre: string, precio_usd: float, cotizacion: float|null, importe: float|null}
+     * @return array{nombre: string, moneda: string, precio_usd: float, precio_ars: float|null, cotizacion: float|null, importe: float|null}
      */
-    protected function armar_cargo(string $nombre, float $precio_usd): array
+    protected function armar_cargo(string $nombre, float $precio_usd, $precio_ars = null): array
     {
+        // Mensualidad fija: ni se pide ni se menciona la cotización (anda con DolarApi caído).
+        if ($precio_ars !== null && (float) $precio_ars > 0) {
+            return [
+                'nombre'     => $nombre,
+                'moneda'     => 'ARS',
+                'precio_usd' => $precio_usd,
+                'precio_ars' => round((float) $precio_ars, 2),
+                'cotizacion' => null,
+                'importe'    => round((float) $precio_ars, 2),
+            ];
+        }
+
         $cotizacion = $this->cotizacion();
 
         return [
             'nombre'     => $nombre,
+            'moneda'     => 'USD',
             'precio_usd' => $precio_usd,
+            'precio_ars' => null,
             'cotizacion' => $cotizacion['valor'],
             'importe'    => $cotizacion['valor'] !== null ? round($precio_usd * $cotizacion['valor'], 2) : null,
         ];
@@ -497,12 +546,13 @@ class ClientMensualidadIaService
     /**
      * El cargo del paquete de IA del cliente, si corresponde cobrarlo.
      *
-     * Corresponde con paquete asignado (aunque el ABM lo haya dado de baja), precio USD positivo y Agentes
-     * de IA confirmada activa. Con cotización no disponible el cargo existe pero `importe` es null.
+     * Corresponde con paquete asignado (aunque el ABM lo haya dado de baja), mensualidad fija en pesos o precio
+     * USD positivo, y Agentes de IA confirmada activa. Con precio sólo en dólares y cotización no disponible el
+     * cargo existe pero `importe` es null; con mensualidad fija el importe nunca depende de la cotización.
      *
      * @param Client $client Cliente (con `ai_plan` precargado si viene de un listado).
      *
-     * @return array{nombre: string, precio_usd: float, cotizacion: float|null, importe: float|null}|null
+     * @return array{nombre: string, moneda: string, precio_usd: float, precio_ars: float|null, cotizacion: float|null, importe: float|null}|null
      */
     public function cargo_de(Client $client)
     {
@@ -512,11 +562,11 @@ class ClientMensualidadIaService
 
         $plan = $client->ai_plan;
 
-        if ($plan === null || (float) $plan->precio_usd <= 0) {
+        if ($plan === null || ! self::es_cobrable($plan)) {
             return null;
         }
 
-        return $this->armar_cargo((string) $plan->nombre, (float) $plan->precio_usd);
+        return $this->armar_cargo((string) $plan->nombre, (float) $plan->precio_usd, (float) $plan->precio_ars > 0 ? (float) $plan->precio_ars : null);
     }
 
     /**
