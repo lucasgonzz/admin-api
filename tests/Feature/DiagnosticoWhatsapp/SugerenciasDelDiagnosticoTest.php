@@ -264,7 +264,7 @@ class SugerenciasDelDiagnosticoTest extends BaseDeDiagnosticoWhatsapp
 
     /**
      * Esperado de CA25: lo que se le pide a DeepSeek lleva el sistema (identidad, estilo, reglas, ejemplos reales y los PRECIOS VIGENTES) y el contenido (las respuestas
-     * del diagnóstico en texto, el resultado, la reunión, la fecha y los últimos mensajes del chat como turnos `Lucas:` / `Cliente:`, con `[audio]` y
+     * del diagnóstico en texto, el resultado, la reunión, la fecha y los últimos mensajes del chat como turnos con fecha `Martín:` / `Cliente:`, con `[audio]` y
      * `[audio sin transcribir]`).
      *
      * @return void
@@ -299,7 +299,7 @@ class SugerenciasDelDiagnosticoTest extends BaseDeDiagnosticoWhatsapp
 
         /* Los turnos del chat. */
         $this->assertStringContainsString('Cliente: Hola. Quisiera un control de stock eficiente', $texto);
-        $this->assertStringContainsString('Lucas: Hola José! Cómo estás', $texto);
+        $this->assertStringContainsString('Martín: Hola José! Cómo estás', $texto);
         $this->assertStringContainsString('[audio sin transcribir]', $texto);
         $this->assertStringContainsString('[audio]', $texto);
         $this->assertStringContainsString('quiero ver el cash flow proyectado', $texto);

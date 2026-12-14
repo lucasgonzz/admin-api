@@ -124,7 +124,7 @@ class BurbujasDelPrimerContactoTest extends TestCase
 
         $this->assertSame([
             'Hola José! Cómo estás',
-            'Habla Lucas de ComercioCity',
+            'Habla Martín de ComercioCity',
             'Te escribo por el formulario que completaste recién',
             self::PREGUNTA_CONFORME,
         ], $this->burbujas($cuestionario, '2026-12-13 14:15'));
@@ -147,7 +147,7 @@ class BurbujasDelPrimerContactoTest extends TestCase
 
         $this->assertSame([
             'Hola, buenas tardes',
-            'Habla Lucas de ComercioCity. Cómo estás, con quién tengo el gusto?',
+            'Habla Martín de ComercioCity. Cómo estás, con quién tengo el gusto?',
             'Te escribo por el formulario que completaste recién',
             self::PREGUNTA_CONFORME,
         ], $this->burbujas($cuestionario, '2026-12-12 20:43'));
@@ -172,7 +172,7 @@ class BurbujasDelPrimerContactoTest extends TestCase
 
         $this->assertSame([
             'Hola Santiago! Cómo estás',
-            'Habla Lucas de ComercioCity',
+            'Habla Martín de ComercioCity',
             'Te escribo por el formulario que completaste para la reunión del lunes',
             self::PREGUNTA_OTRO_RUBRO,
         ], $this->burbujas($cuestionario, '2026-12-12 09:10'));
@@ -293,27 +293,27 @@ class BurbujasDelPrimerContactoTest extends TestCase
             'nombre vacío: saludo sin nombre' => [
                 ['nombre' => '', 'negocio' => 'Repuestos del Sur'],
                 '2026-12-13 09:10',
-                ['Hola, buenos días', 'Habla Lucas de ComercioCity. Cómo estás, con quién tengo el gusto?', null, null],
+                ['Hola, buenos días', 'Habla Martín de ComercioCity. Cómo estás, con quién tengo el gusto?', null, null],
             ],
             'nombre en mayúsculas: «JOSE» se capitaliza' => [
                 ['nombre' => 'JOSE', 'negocio' => 'Repuestos del Sur'],
                 '2026-12-13 14:15',
-                ['Hola Jose! Cómo estás', 'Habla Lucas de ComercioCity', null, null],
+                ['Hola Jose! Cómo estás', 'Habla Martín de ComercioCity', null, null],
             ],
             'nombre con dígitos: no es una persona' => [
                 ['nombre' => 'Local 24 horas', 'negocio' => 'Kiosco Central'],
                 '2026-12-13 14:15',
-                ['Hola, buenas tardes', 'Habla Lucas de ComercioCity. Cómo estás, con quién tengo el gusto?', null, null],
+                ['Hola, buenas tardes', 'Habla Martín de ComercioCity. Cómo estás, con quién tengo el gusto?', null, null],
             ],
             'nombre que empieza con una palabra de negocio: «Distribuidora Norte»' => [
                 ['nombre' => 'Distribuidora Norte', 'negocio' => 'Norte SRL'],
                 '2026-12-13 14:15',
-                ['Hola, buenas tardes', 'Habla Lucas de ComercioCity. Cómo estás, con quién tengo el gusto?', null, null],
+                ['Hola, buenas tardes', 'Habla Martín de ComercioCity. Cómo estás, con quién tengo el gusto?', null, null],
             ],
             'nombre contenido en el negocio: no es una persona' => [
                 ['nombre' => 'Ferretería Benítez', 'negocio' => 'Ferretería Benítez e hijos'],
                 '2026-12-13 14:15',
-                ['Hola, buenas tardes', 'Habla Lucas de ComercioCity. Cómo estás, con quién tengo el gusto?', null, null],
+                ['Hola, buenas tardes', 'Habla Martín de ComercioCity. Cómo estás, con quién tengo el gusto?', null, null],
             ],
         ];
     }
