@@ -73,9 +73,9 @@ class PreciosVigentesSettingsTest extends TestCase
                 'ganancia_porcentaje'      => 20,
                 'aviso_consumo_porcentaje' => 80,
                 'paquetes'                 => [
-                    ['clave' => 'inicial', 'nombre' => 'Inicial', 'tokens_usd' => 10, 'mensualidad' => 20100],
-                    ['clave' => 'pro', 'nombre' => 'Pro', 'tokens_usd' => 30, 'mensualidad' => 60300],
-                    ['clave' => 'max', 'nombre' => 'Max', 'tokens_usd' => 70, 'mensualidad' => 140700],
+                    ['clave' => 'inicial', 'nombre' => 'Inicial', 'tokens_usd' => 10, 'mensualidad' => 25000],
+                    ['clave' => 'pro', 'nombre' => 'Pro', 'tokens_usd' => 20, 'mensualidad' => 51000],
+                    ['clave' => 'max', 'nombre' => 'Max', 'tokens_usd' => 40, 'mensualidad' => 102000],
                 ],
             ],
             'implementaciones' => [
@@ -191,7 +191,7 @@ class PreciosVigentesSettingsTest extends TestCase
         $this->assertSame(2, $contrato['version']);
         $this->assertArrayNotHasKey('lite', $contrato['agentes']);
         $this->assertArrayNotHasKey('full', $contrato['agentes']);
-        $this->assertSame(20100, $contrato['agentes']['paquetes'][0]['mensualidad']);
+        $this->assertSame(25000, $contrato['agentes']['paquetes'][0]['mensualidad']);
         $this->assertCount(4, $contrato['implementaciones']['items']);
         $this->assertCount(4, $contrato['costos_meta']['tarifas']);
         $this->assertSame(1000, $contrato['costos_meta']['mensajes_libres_gratis_por_mes']);
