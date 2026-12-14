@@ -473,6 +473,52 @@ class CostoRealDeImagenesOpenAiTest extends BaseDeLaAppIa
     }
 
     /**
+     * El `consumo` lleva `periodo` (el mes de reserva) aunque la entrega ocurra en otro mes; sin un YYYY-MM válido no va.
+     *
+     * @return void
+     */
+    public function test_el_consumo_trae_el_periodo_de_reserva_si_es_valido(): void
+    {
+        $client = $this->cliente_con_plan_de_imagenes('entrega-periodo');
+        $pedido = $this->generar($client, $this->openai_ok($this->usage_documentado()));
+        $pedido->periodo_consumo = '2026-10';
+        $pedido->save();
+        $url = $this->base($client) . '/api/admin-sync/ia-imagenes/' . $pedido->uuid . '/resultado';
+        $this->fakear([$url => Http::response(['ok' => true, 'estado' => 'lista'], 200)]);
+
+        app()->call([new EntregarImagenIaJob($pedido->id), 'handle']);
+
+        Http::assertSent(function (Request $pedido_http) {
+            $consumo = $this->consumo_de($pedido_http);
+
+            return $consumo !== null && $consumo['json']['periodo'] === '2026-10';
+        });
+    }
+
+    /**
+     * Con un periodo que no es YYYY-MM válido el `consumo` no lleva `periodo`.
+     *
+     * @return void
+     */
+    public function test_el_consumo_no_trae_periodo_si_no_es_un_mes_valido(): void
+    {
+        $client = $this->cliente_con_plan_de_imagenes('entrega-periodo-malo');
+        $pedido = $this->generar($client, $this->openai_ok($this->usage_documentado()));
+        $pedido->periodo_consumo = '2026-13';
+        $pedido->save();
+        $url = $this->base($client) . '/api/admin-sync/ia-imagenes/' . $pedido->uuid . '/resultado';
+        $this->fakear([$url => Http::response(['ok' => true, 'estado' => 'lista'], 200)]);
+
+        app()->call([new EntregarImagenIaJob($pedido->id), 'handle']);
+
+        Http::assertSent(function (Request $pedido_http) {
+            $consumo = $this->consumo_de($pedido_http);
+
+            return $consumo !== null && !array_key_exists('periodo', $consumo['json']);
+        });
+    }
+
+    /**
      * Con costo estimado (o sin costo) la entrega NO manda `consumo`: empresa no suma uso ficticio.
      *
      * @return void

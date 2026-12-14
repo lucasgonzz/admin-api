@@ -223,6 +223,11 @@ class EntregarImagenIaJob implements ShouldQueue
 
         $consumo['output_image_tokens'] = (int) $pedido->tokens_salida;
 
+        // Mes de reserva/liquidación: el ERP imputa el consumo a este mes y no al de la entrega.
+        if (is_string($pedido->periodo_consumo) && preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $pedido->periodo_consumo) === 1) {
+            $consumo['periodo'] = $pedido->periodo_consumo;
+        }
+
         return json_encode($consumo);
     }
 
