@@ -29,7 +29,7 @@ use Illuminate\Support\Str;
  * Archivos: disco privado `local`, carpeta `meta-videos/{client_id}/{uuid}/` (parte_N, editado_parte_N, crudo.ext,
  * editado.ext). Nunca se usa el nombre del archivo que mandó el cliente para armar una ruta.
  *
- * PHP 7.4: sin `?->`, `match`, `str_contains`, argumentos nombrados, union types ni promoción en constructor.
+ * PHP 7.4: sin nullsafe, `match`, `str_contains`, argumentos nombrados, union types ni promoción en constructor.
  */
 class MetaVideoEdicionService
 {
@@ -694,7 +694,7 @@ class MetaVideoEdicionService
                     || $edicion->estado === MetaVideoEdicion::ESTADO_EDITANDO;
 
                 if (! $libre) {
-                    return $this->error(409, 'no_en_cola', 'El video no está en la cola (estado: ' . $edicion->estado . ').');
+                    return $this->error(409, 'no_en_cola', 'El video no está en la cola, está ' . $edicion->estado . '.');
                 }
 
                 // Una reserva nueva arranca limpia: lo que quedó a medio subir del lease anterior se descarta.
