@@ -9,6 +9,7 @@ use App\Models\SupportMessage;
 use App\Models\SupportMessageAttachment;
 use App\Models\SupportTicket;
 use App\Services\ClientScheduleResolver;
+use App\Services\Mensualidad\PagoPorAgenteService;
 use App\Services\PruebaImportacionService;
 use App\Services\SupportCodexDiagnosticService;
 use App\Services\SupportCodexErpVerificationService;
@@ -19,6 +20,7 @@ use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /** Puente del monitor local. Todo acceso conserva el cliente que figura en el ticket. */
 class ClaudeSupportCodexController extends Controller
@@ -665,6 +667,76 @@ class ClaudeSupportCodexController extends Controller
             'no_responde' => 502,
         ];
         return isset($tabla[$estado]) ? $tabla[$estado] : 200;
+    }
+
+    /**
+     * Lo que Martín necesita para cotejar un comprobante de la mensualidad (misión pagos-mensualidades-martin,
+     * 14/12/2026): el mes que corresponde y cuánto es, ambos desde el servidor. El cliente sale del ticket.
+     *
+     * @param Request            $request
+     * @param int|string         $id
+     * @param PagoPorAgenteService $pagos
+     *
+     * @return \Illuminate\Http\JsonResponse `importe_esperado_centavos` y `periodo_que_corresponde` al tope del JSON.
+     */
+    public function mensualidad_a_pagar(Request $request, $id, PagoPorAgenteService $pagos)
+    {
+        $ticket = SupportTicket::with('client')->findOrFail($id);
+        $resultado = $pagos->a_pagar($ticket);
+
+        return response()->json($resultado['cuerpo'], $resultado['status']);
+    }
+
+    /**
+     * Registra el pago de la mensualidad que el cliente comprobó con una captura. Todo lo que decide plata se
+     * decide en `PagoPorAgenteService`; esta ruta sólo valida el contrato y delega. La reserva viaja en el body
+     * (`lease_token`) o en el header `X-Support-Lease-Token`.
+     *
+     * 🔴 Contrato de la respuesta: `registrada`, `pago_guardado` y `cartel` quedan al tope del JSON, y `pago.id` es el
+     * id que Martín adjunta al ticket. 201 si registró, 200 `registrada: false` si era una repetición.
+     *
+     * @param Request              $request
+     * @param int|string           $id
+     * @param PagoPorAgenteService $pagos
+     *
+     * @return \Illuminate\Http\JsonResponse
+     */
+    public function mensualidad_pago(Request $request, $id, PagoPorAgenteService $pagos)
+    {
+        $header = trim((string) $request->header('X-Support-Lease-Token'));
+        if ($header !== '') {
+            $request->merge(['lease_token' => $header]);
+        }
+
+        // El medio se acepta sin importar mayúsculas ('transferencia'); se guarda en la forma de `MEDIOS`.
+        if ($request->filled('medio') && is_string($request->input('medio')) && PagoPorAgenteService::medio_normalizado($request->input('medio')) !== null) {
+            $request->merge(['medio' => PagoPorAgenteService::medio_normalizado($request->input('medio'))]);
+        }
+
+        // Validación acá (y no sólo en el servicio) porque es plata y es contrato: el cliente de la ruta es un agente.
+        $datos = $request->validate([
+            'lease_token'          => 'required|string|min:32|max:128',
+            'operation_id'         => ['required', 'string', 'max:120', 'regex:/^[a-zA-Z0-9_-]+$/'],
+            'attachment_id'        => 'required|integer|min:1',
+            'importe'              => ['required', 'regex:/^\d{1,9}([.,]\d{1,2})?$/'],
+            'periodo'              => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
+            'fecha_pago'           => 'nullable|date_format:Y-m-d',
+            'referencia_operacion' => 'nullable|string|max:80',
+            'medio'                => 'nullable|in:' . implode(',', PagoPorAgenteService::MEDIOS),
+            'expected_message_id'  => 'nullable|integer|min:1',
+        ]);
+
+        try {
+            $resultado = $pagos->registrar(SupportTicket::with('client')->findOrFail($id), (string) $datos['lease_token'], $datos);
+        } catch (HttpException $e) {
+            // Los frenos de la reserva (`codigo: texto`), con la misma forma que las demás rutas del monitor.
+            $partes = explode(': ', (string) $e->getMessage(), 2);
+            $codigo = count($partes) === 2 && preg_match('/^[a-z_]+$/', $partes[0]) ? $partes[0] : 'error';
+
+            return response()->json(['error' => $codigo, 'motivo' => $codigo, 'message' => (string) $e->getMessage()], $e->getStatusCode());
+        }
+
+        return response()->json($resultado['cuerpo'], $resultado['status']);
     }
 
     public function attachment($id, $attachment_id)

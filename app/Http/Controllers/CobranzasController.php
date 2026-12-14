@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Helpers\AppTime;
 use App\Models\Client;
 use App\Models\LicenciaCuota;
+use App\Models\MensualidadInvoice;
+use App\Models\MensualidadPago;
 use App\Models\Venta;
 use App\Services\ClientMensualidadIaService;
 use App\Services\CobranzasMensualidadService;
@@ -105,6 +107,119 @@ class CobranzasController extends Controller
             // 9999-12 era cuestión de minutos y un error 500. El SPA ya tolera `resumen: null`.
             'resumen'       => $referencia <= $hasta ? $service->resumen_cobranza($referencia) : null,
         ]);
+    }
+
+    /**
+     * La tarjeta «Pagos registrados por el agente» (misión pagos-mensualidades-martin, 14/12/2026): los pagos que
+     * Martín registró y una persona tiene que verificar. `estado`: `pendiente`, `observado` o `verificado_sin_factura`
+     * (verificados a los que todavía les falta la factura, que sigue siendo humana); sin `estado`, pendientes y observados.
+     *
+     * Cada pago trae lo necesario para reproducir el cotejo sin cálculos en la interfaz: `cliente` {id, nombre,
+     * facturar_consumidor_final, paquete_ia}, `monto` y `monto_esperado` en pesos (más los centavos), la fecha del pago,
+     * el ticket y `vencimiento_adelantado` ({de, a}, con alias {desde, hasta}) tomado de lo que se guardó al registrar.
+     *
+     * @param  Request                     $request
+     * @param  CobranzasMensualidadService $cobranzas
+     * @return \Illuminate\Http\JsonResponse `{pagos: [...]}`.
+     */
+    public function pagos_por_revisar_json(Request $request, CobranzasMensualidadService $cobranzas)
+    {
+        $estado = (string) $request->query('estado', '');
+        if (! in_array($estado, ['', 'pendiente', 'observado', 'verificado_sin_factura'], true)) {
+            return response()->json([
+                'message' => 'El estado tiene que ser pendiente, observado o verificado_sin_factura.',
+                'errors'  => ['estado' => ['Estado inválido.']],
+            ], 422);
+        }
+
+        if (! MensualidadPago::columnas_del_agente_listas()) {
+            return response()->json(['pagos' => []]);
+        }
+
+        $consulta = MensualidadPago::with('client')->where('origen', MensualidadPago::ORIGEN_AGENTE)->orderBy('id');
+        if ($estado === '') {
+            $consulta->whereIn('revision_estado', [MensualidadPago::REVISION_PENDIENTE, MensualidadPago::REVISION_OBSERVADO]);
+        } elseif ($estado === 'verificado_sin_factura') {
+            $consulta->where('revision_estado', MensualidadPago::REVISION_VERIFICADO);
+        } else {
+            $consulta->where('revision_estado', $estado);
+        }
+        $pagos = $consulta->get();
+
+        // Las facturas autorizadas de esos (cliente, mes), en una consulta y sólo con las columnas que se muestran
+        // (resultado A y CAE no vacío, como el motor de siempre; nada de AFIP ni credenciales).
+        $facturas = [];
+        if ($pagos->isNotEmpty()) {
+            foreach (MensualidadInvoice::select('id', 'client_id', 'periodo', 'cbte_numero', 'punto_venta', 'cae')
+                ->whereIn('client_id', $pagos->pluck('client_id')->unique()->all())
+                ->whereIn('periodo', $pagos->pluck('periodo')->unique()->all())
+                ->where('resultado', 'A')->whereNotNull('cae')->where('cae', '!=', '')->orderBy('id')->get() as $factura) {
+                $facturas[$factura->client_id . '|' . $factura->periodo] = $factura;
+            }
+        }
+
+        $lista = [];
+        foreach ($pagos as $pago) {
+            $factura = $facturas[$pago->client_id . '|' . $pago->periodo] ?? null;
+            if ($estado === 'verificado_sin_factura' && $factura !== null) {
+                continue;
+            }
+            $cartel = is_array($pago->cartel_resultado) ? $pago->cartel_resultado : [];
+            $nueva = $cartel['nueva_fecha'] ?? null;
+            $original = $cartel['vencimiento_original'] ?? null;
+
+            // El paquete de IA que entró en el esperado de ese mes (si lo hay): el mes ya está pagado, así que sale congelado.
+            $paquete_ia = null;
+            if ($pago->client) {
+                try {
+                    $paquete_ia = $cobranzas->estado_del_mes($pago->client, (string) $pago->periodo)['paquete_ia'] ?? null;
+                } catch (\Throwable $e) {
+                    $paquete_ia = null;
+                }
+            }
+            $esperado_centavos = $pago->importe_esperado_centavos !== null ? (int) $pago->importe_esperado_centavos : null;
+
+            $lista[] = [
+                'id'                           => (int) $pago->id,
+                'client_id'                    => (int) $pago->client_id,
+                'cliente'                      => $pago->client ? [
+                    'id'                        => (int) $pago->client->id,
+                    'nombre'                    => $pago->client->resolve_display_name(),
+                    'facturar_consumidor_final' => (bool) $pago->client->facturar_consumidor_final,
+                    'paquete_ia'                => $paquete_ia,
+                ] : ['id' => (int) $pago->client_id, 'nombre' => null, 'facturar_consumidor_final' => null, 'paquete_ia' => null],
+                'periodo'                      => $pago->periodo,
+                'monto'                        => $pago->monto !== null ? (float) $pago->monto : null,
+                'monto_esperado'               => $esperado_centavos !== null ? $esperado_centavos / 100 : null,
+                'importe_comprobante_centavos' => $pago->importe_comprobante_centavos,
+                'importe_esperado_centavos'    => $pago->importe_esperado_centavos,
+                'fecha_pago'                   => $pago->fecha_pago ? $pago->fecha_pago->toDateString() : null,
+                'medio'                        => $pago->medio,
+                'referencia_operacion'         => $pago->referencia_operacion,
+                'support_ticket_id'            => $pago->support_ticket_id,
+                'ticket_id'                    => $pago->support_ticket_id,
+                'origen'                       => $pago->origen,
+                'tiene_comprobante'            => ! empty($pago->comprobante_path),
+                'revision_estado'              => $pago->revision_estado,
+                'revision_nota'                => $pago->revision_nota,
+                'revisado_at'                  => $pago->revisado_at ? $pago->revisado_at->toDateTimeString() : null,
+                'cartel_resultado'             => $pago->cartel_resultado,
+                // Para corregir a mano si se observa: el vencimiento que adelantó este pago. El ORIGINAL es el guardado antes
+                // de adelantar (no se deduce restando un mes: 31/01 → 28/02 → 28/01 sería otra fecha).
+                'vencimiento_adelantado'       => $nueva !== null && $original !== null
+                    ? ['de' => $original, 'a' => $nueva, 'desde' => $original, 'hasta' => $nueva]
+                    : null,
+                'factura'                      => $factura !== null ? [
+                    'id'          => $factura->id,
+                    'cbte_numero' => $factura->cbte_numero,
+                    'punto_venta' => $factura->punto_venta,
+                    'cae'         => $factura->cae,
+                ] : null,
+                'falta_facturar'               => $factura === null,
+            ];
+        }
+
+        return response()->json(['pagos' => $lista]);
     }
 
     /**

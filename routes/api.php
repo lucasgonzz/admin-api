@@ -507,6 +507,12 @@ Route::middleware('claude.task.key')
            de la etapa, con reserva vigente (misión hitos-de-implementacion-por-soporte, 26/10/2026). */
         Route::post('support-codex/tickets/{id}/implementation-note', 'Api\ClaudeSupportCodexController@implementation_note')
             ->whereNumber('id');
+        /* Pago de la mensualidad por Martín (misión pagos-mensualidades-martin, 14/12/2026): lo que debe el cliente del
+           ticket (lectura) y el registro del pago con su comprobante. Reserva vigente; el cliente sale del ticket. */
+        Route::get('support-codex/tickets/{id}/mensualidad-a-pagar', 'Api\ClaudeSupportCodexController@mensualidad_a_pagar')
+            ->whereNumber('id');
+        Route::post('support-codex/tickets/{id}/mensualidad-pago', 'Api\ClaudeSupportCodexController@mensualidad_pago')
+            ->whereNumber('id');
         /* El dueño de una prueba sin implementación la pide por Soporte (misión embudo-juan-pipeline, E2). */
         Route::post('support-codex/tickets/{id}/implementacion-pedida', 'Api\ClaudeImplementacionPedidaController@pedida_json')
             ->whereNumber('id');
@@ -1511,6 +1517,7 @@ Route::prefix('admin')->group(function () {
            1. El módulo Cobranzas: las dos tablas de todos los clientes y las preferencias de vista
               del admin autenticado. `cobranzas/...` no colisiona con nada del grupo `client/...`. */
         Route::get('cobranzas/mensualidades', [CobranzasController::class, 'mensualidades_json']);
+        Route::get('cobranzas/pagos-por-revisar', [CobranzasController::class, 'pagos_por_revisar_json']);
         // Cotización manual del dólar para pesificar el paquete de IA (`valor: null` vuelve a la API).
         Route::put('cobranzas/cotizacion-ia', [CobranzasController::class, 'guardar_cotizacion_ia_json']);
         Route::get('cobranzas/licencias', [CobranzasController::class, 'licencias_json']);
@@ -1526,6 +1533,11 @@ Route::prefix('admin')->group(function () {
             ->where('periodo', '[0-9]{4}-[0-9]{2}');
         Route::post('client/{clientId}/mensualidad/pagos', [ClientMensualidadController::class, 'registrar_pago_json']);
         Route::delete('client/{clientId}/mensualidad/pagos/{pagoId}', [ClientMensualidadController::class, 'eliminar_pago_json']);
+        // Pagos que registró el agente: comprobante privado (descarga autenticada) y revisión de una persona.
+        Route::get('client/{clientId}/mensualidad/pagos/{pagoId}/comprobante', [ClientMensualidadController::class, 'comprobante_json'])
+            ->whereNumber('pagoId');
+        Route::put('client/{clientId}/mensualidad/pagos/{pagoId}/revision', [ClientMensualidadController::class, 'revision_json'])
+            ->whereNumber('pagoId');
         Route::get('client/{clientId}/mensualidad/actualizaciones', [ClientMensualidadController::class, 'actualizaciones_json']);
         Route::post('client/{clientId}/mensualidad/actualizaciones', [ClientMensualidadController::class, 'registrar_actualizacion_json']);
         Route::patch('client/{clientId}/mensualidad/actualizaciones/{id}', [ClientMensualidadController::class, 'editar_actualizacion_json']);
