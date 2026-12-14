@@ -81,10 +81,10 @@ class OfertaSimpleDePreciosTest extends TestCase
         $this->assertSame([10, 20, 40], array_column($paquetes, 'tokens_usd'));
         $this->assertSame([25000, 51000, 102000], array_column($paquetes, 'mensualidad'));
 
-        $this->assertSame(1675, $c['agentes']['cotizacion_usd']['valor']);
+        $this->assertSame(1700, $c['agentes']['cotizacion_usd']['valor']);
         $this->assertSame('Dólar blue, venta', $c['agentes']['cotizacion_usd']['referencia']);
         $this->assertSame('2026-11-20', $c['agentes']['cotizacion_usd']['fecha']);
-        $this->assertSame(20, $c['agentes']['ganancia_porcentaje']);
+        $this->assertSame(50, $c['agentes']['ganancia_porcentaje']);
         $this->assertArrayNotHasKey('ganancia_por_paquete', $c['agentes'], 'La ganancia fija en pesos ya no existe.');
         $this->assertSame(80, $c['agentes']['aviso_consumo_porcentaje']);
 
@@ -95,7 +95,7 @@ class OfertaSimpleDePreciosTest extends TestCase
 
     /**
      * Misión saldo-mensual-agentes (14/12/2026): la mensualidad de Agentes ya NO se calcula con la cotización.
-     * Con la cotización en 1700 las mensualidades fijas quedan como estaban (antes: 20.400 / 61.200 / 142.800).
+     * Con la cotización en 1900 las mensualidades fijas quedan como estaban (antes: 20.400 / 61.200 / 142.800).
      *
      * @return void
      */
@@ -104,7 +104,7 @@ class OfertaSimpleDePreciosTest extends TestCase
         $this->admin_autenticado();
 
         $cuerpo = PreciosVigentesSettingsTest::contrato_por_defecto();
-        $cuerpo['agentes']['cotizacion_usd']['valor'] = 1700;
+        $cuerpo['agentes']['cotizacion_usd']['valor'] = 1900;
 
         $respuesta = $this->putJson(PreciosVigentesSettingsTest::RUTA, $cuerpo)->assertStatus(200);
 
@@ -115,7 +115,7 @@ class OfertaSimpleDePreciosTest extends TestCase
 
         $guardado = json_decode((string) AdminSetting::query()->where('key', PreciosVigentesSettingsTest::CLAVE)->value('value'), true);
         $this->assertSame(25000, $guardado['agentes']['paquetes'][0]['mensualidad']);
-        $this->assertSame(1700, $guardado['agentes']['cotizacion_usd']['valor']);
+        $this->assertSame(1900, $guardado['agentes']['cotizacion_usd']['valor']);
         $this->assertSame(2, $guardado['version']);
     }
 
@@ -140,12 +140,12 @@ class OfertaSimpleDePreciosTest extends TestCase
 
     /**
      * Precios 29/11/2026. Un contrato guardado con la ganancia vieja en pesos (`ganancia_por_paquete`, sin
-     * `ganancia_porcentaje`) se lee sin romper: toma el 20 % por defecto, recalcula con la fórmula nueva y no
+     * `ganancia_porcentaje`) se lee sin romper: toma el 50 % por defecto, recalcula con la fórmula nueva y no
      * propaga la clave vieja ni al GET, ni al endpoint público, ni a lo que se vuelve a guardar.
      *
      * @return void
      */
-    public function test_un_contrato_guardado_con_ganancia_en_pesos_usa_el_20_por_ciento_y_no_la_propaga(): void
+    public function test_un_contrato_guardado_con_ganancia_en_pesos_usa_el_50_por_ciento_y_no_la_propaga(): void
     {
         $this->admin_autenticado();
 
@@ -157,7 +157,7 @@ class OfertaSimpleDePreciosTest extends TestCase
         AdminSetting::set(PreciosVigentesSettingsTest::CLAVE, json_encode($viejo, JSON_UNESCAPED_UNICODE));
 
         $r = $this->getJson(PreciosVigentesSettingsTest::RUTA)->assertStatus(200);
-        $this->assertSame(20, $r->json('agentes.ganancia_porcentaje'));
+        $this->assertSame(50, $r->json('agentes.ganancia_porcentaje'));
         $this->assertArrayNotHasKey('ganancia_por_paquete', $r->json('agentes'));
         $this->assertSame([46750, 51000, 102000], array_column($r->json('agentes.paquetes'), 'mensualidad'), 'La mensualidad guardada es un dato editable: se conserva (antes se recalculaba).');
 
@@ -168,7 +168,7 @@ class OfertaSimpleDePreciosTest extends TestCase
         $this->putJson(PreciosVigentesSettingsTest::RUTA, PreciosVigentesSettingsTest::contrato_por_defecto())->assertStatus(200);
         $guardado = json_decode((string) AdminSetting::query()->where('key', PreciosVigentesSettingsTest::CLAVE)->value('value'), true);
         $this->assertArrayNotHasKey('ganancia_por_paquete', $guardado['agentes']);
-        $this->assertSame(20, $guardado['agentes']['ganancia_porcentaje']);
+        $this->assertSame(50, $guardado['agentes']['ganancia_porcentaje']);
     }
 
     /**

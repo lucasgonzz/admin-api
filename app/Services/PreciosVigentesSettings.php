@@ -75,12 +75,14 @@ class PreciosVigentesSettings
            del mes en dólares (`tokens_usd`: 10 / 20 / 40). La mensualidad YA NO se calcula con `tokens_usd × cotización ×
            ganancia`: eso era usar un tipo de cambio general para aproximar el precio en pesos. `cotizacion_usd` y
            `ganancia_porcentaje` se conservan en el esquema y en la validación (lectores y contratos ya guardados), sin
-           efecto sobre los paquetes: son sólo una referencia. */
+           efecto sobre los paquetes: son sólo una referencia (Lucas, 14/12/2026: ganancia del 50 % sobre un costo de
+           referencia de $1700 por dólar; la fecha de la cotización no se toca). La implementación de los agentes
+           (pago único) es aparte de la mensualidad, que es el saldo del mes. */
         'agentes' => [
             'incluye'                  => 'Agente de WhatsApp con la migración o configuración inicial del número',
             'uso_de_tokens'            => 'Hacerle preguntas y pedirle cosas a los agentes, y generar imágenes para el negocio',
-            'cotizacion_usd'           => ['valor' => 1675, 'referencia' => 'Dólar blue, venta', 'fecha' => '2026-11-20'],
-            'ganancia_porcentaje'      => 20,
+            'cotizacion_usd'           => ['valor' => 1700, 'referencia' => 'Dólar blue, venta', 'fecha' => '2026-11-20'],
+            'ganancia_porcentaje'      => 50,
             'aviso_consumo_porcentaje' => 80,
             'paquetes'                 => [
                 ['clave' => 'inicial', 'nombre' => 'Inicial', 'tokens_usd' => 10, 'mensualidad' => 25000],
@@ -472,6 +474,9 @@ class PreciosVigentesSettings
 
             $lineas[] = $linea_paquete . '.';
         }
+
+        $lineas[] = '  - La implementación del Agente personal o del Agente de WhatsApp se paga aparte (pago único, en la sección de implementación);'
+            . ' la mensualidad es el saldo del mes para usar los agentes, no paga la implementación.';
 
         $lineas[] = '  - Al llegar al ' . self::numero_sin_ceros($agentes['aviso_consumo_porcentaje']) . ' % de los tokens del mes se le avisa'
             . ' y se le propone pasar al paquete siguiente, con su OK; el agente no se corta.';

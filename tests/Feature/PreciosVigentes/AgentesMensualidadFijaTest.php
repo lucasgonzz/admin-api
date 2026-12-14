@@ -198,6 +198,75 @@ class AgentesMensualidadFijaTest extends TestCase
     }
 
     /**
+     * Referencia acordada por Lucas: ganancia 50 % sobre un costo de $1700/USD. Es informativa (no mueve las
+     * mensualidades) y la fecha de la cotización no se toca.
+     *
+     * @return void
+     */
+    public function test_los_defaults_traen_la_referencia_de_ganancia_50_sobre_1700(): void
+    {
+        $r = $this->getJson(PreciosVigentesSettingsTest::RUTA)->assertStatus(200);
+
+        $this->assertSame(1700, $r->json('agentes.cotizacion_usd.valor'));
+        $this->assertSame(50, $r->json('agentes.ganancia_porcentaje'));
+        $this->assertSame('2026-11-20', $r->json('agentes.cotizacion_usd.fecha'), 'La fecha de la cotización no cambia.');
+        $this->assertSame([25000, 51000, 102000], array_column($r->json('agentes.paquetes'), 'mensualidad'));
+    }
+
+    /**
+     * El seeder lleva la referencia sólo si era el default obsoleto (1675 / 20); lo personalizado se respeta y la
+     * fecha queda como estaba.
+     *
+     * @return void
+     */
+    public function test_el_seeder_actualiza_la_referencia_obsoleta_y_respeta_la_personalizada(): void
+    {
+        $obsoleto = PreciosVigentesSettingsTest::contrato_por_defecto();
+        $obsoleto['agentes']['cotizacion_usd']['valor'] = 1675;
+        $obsoleto['agentes']['ganancia_porcentaje']     = 20;
+        AdminSetting::set(PreciosVigentesSettingsTest::CLAVE, json_encode($obsoleto, JSON_UNESCAPED_UNICODE));
+        AdminSetting::flush_memo();
+
+        (new PreciosAgentesMensualidadFijaSeeder())->run();
+        AdminSetting::flush_memo();
+
+        $guardado = json_decode((string) AdminSetting::query()->where('key', PreciosVigentesSettingsTest::CLAVE)->value('value'), true);
+        $this->assertSame(1700, $guardado['agentes']['cotizacion_usd']['valor']);
+        $this->assertSame(50, $guardado['agentes']['ganancia_porcentaje']);
+        $this->assertSame('2026-11-20', $guardado['agentes']['cotizacion_usd']['fecha']);
+
+        // Personalizada: se respeta.
+        AdminSetting::query()->where('key', self::MARCA)->delete();
+        $propio = PreciosVigentesSettingsTest::contrato_por_defecto();
+        $propio['agentes']['cotizacion_usd']['valor'] = 1800;
+        $propio['agentes']['ganancia_porcentaje']     = 35;
+        AdminSetting::set(PreciosVigentesSettingsTest::CLAVE, json_encode($propio, JSON_UNESCAPED_UNICODE));
+        AdminSetting::flush_memo();
+
+        (new PreciosAgentesMensualidadFijaSeeder())->run();
+        AdminSetting::flush_memo();
+
+        $guardado = json_decode((string) AdminSetting::query()->where('key', PreciosVigentesSettingsTest::CLAVE)->value('value'), true);
+        $this->assertSame(1800, $guardado['agentes']['cotizacion_usd']['valor']);
+        $this->assertSame(35, $guardado['agentes']['ganancia_porcentaje']);
+    }
+
+    /**
+     * El texto de Martín conserva «incluye Agente de WhatsApp» y deja claro que la implementación es aparte del
+     * saldo mensual.
+     *
+     * @return void
+     */
+    public function test_el_bloque_de_martin_separa_implementacion_y_saldo(): void
+    {
+        $bloque = PreciosVigentesSettings::bloque_para_el_agente();
+
+        $this->assertStringContainsString('incluye: agente de WhatsApp', $bloque);
+        $this->assertStringContainsString('La implementación del Agente personal o del Agente de WhatsApp se paga aparte', $bloque);
+        $this->assertStringContainsString('la mensualidad es el saldo del mes', $bloque);
+    }
+
+    /**
      * Sin contrato guardado el seeder no inventa uno: rigen los defaults (ya son los nuevos).
      *
      * @return void

@@ -27,6 +27,12 @@ class PreciosAgentesMensualidadFijaSeeder extends Seeder
     /** Clave de `AdminSetting` que marca que el seeder ya se aplicó. */
     const MARCA = 'precios_agentes_mensualidad_fija_aplicada';
 
+    /** Defaults obsoletos y vigentes de la referencia informativa (no calculan el precio). */
+    const COTIZACION_OBSOLETA = 1675.0;
+    const COTIZACION_NUEVA    = 1700;
+    const GANANCIA_OBSOLETA   = 20.0;
+    const GANANCIA_NUEVA      = 50;
+
     /**
      * Saldo del mes (USD) y mensualidad fija (ARS) por clave de paquete.
      *
@@ -59,7 +65,21 @@ class PreciosAgentesMensualidadFijaSeeder extends Seeder
             $paquetes[] = ['clave' => $clave, 'tokens_usd' => $valores['tokens_usd'], 'mensualidad' => $valores['mensualidad']];
         }
 
-        PreciosVigentesSettings::persist_from_request(['agentes' => ['paquetes' => $paquetes]], null, 'Sistema');
+        $agentes = ['paquetes' => $paquetes];
+
+        /* Referencia informativa acordada (ganancia 50 % sobre $1700/USD): sólo reemplaza el default obsoleto; un valor
+           editado a mano se respeta. La fecha de la cotización no se toca. */
+        $guardado = PreciosVigentesSettings::to_array()['agentes'];
+
+        if ((float) $guardado['cotizacion_usd']['valor'] === self::COTIZACION_OBSOLETA) {
+            $agentes['cotizacion_usd'] = array_merge($guardado['cotizacion_usd'], ['valor' => self::COTIZACION_NUEVA]);
+        }
+
+        if ((float) $guardado['ganancia_porcentaje'] === self::GANANCIA_OBSOLETA) {
+            $agentes['ganancia_porcentaje'] = self::GANANCIA_NUEVA;
+        }
+
+        PreciosVigentesSettings::persist_from_request(['agentes' => $agentes], null, 'Sistema');
 
         AdminSetting::set(self::MARCA, now()->toDateTimeString());
 

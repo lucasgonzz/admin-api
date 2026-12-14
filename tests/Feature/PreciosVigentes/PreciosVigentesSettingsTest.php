@@ -69,8 +69,8 @@ class PreciosVigentesSettingsTest extends TestCase
             'agentes' => [
                 'incluye'                  => 'Agente de WhatsApp con la migración o configuración inicial del número',
                 'uso_de_tokens'            => 'Hacerle preguntas y pedirle cosas a los agentes, y generar imágenes para el negocio',
-                'cotizacion_usd'           => ['valor' => 1675, 'referencia' => 'Dólar blue, venta', 'fecha' => '2026-11-20'],
-                'ganancia_porcentaje'      => 20,
+                'cotizacion_usd'           => ['valor' => 1700, 'referencia' => 'Dólar blue, venta', 'fecha' => '2026-11-20'],
+                'ganancia_porcentaje'      => 50,
                 'aviso_consumo_porcentaje' => 80,
                 'paquetes'                 => [
                     ['clave' => 'inicial', 'nombre' => 'Inicial', 'tokens_usd' => 10, 'mensualidad' => 25000],
