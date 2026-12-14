@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Models\IaImagenPedido;
+use App\Services\IaApp\CostoImagenOpenAi;
 use App\Services\IaApp\IaEmpresaCliente;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -18,6 +19,8 @@ use Illuminate\Support\Facades\Storage;
  *
  *   POST {api del cliente}/api/admin-sync/ia-imagenes/{uuid}/resultado   (multipart)
  *     estado = lista | fallida · imagen (si lista) · error (opcional)
+ *     consumo (opcional, misión saldo-mensual-agentes) = string JSON de escalares con el costo REAL de la imagen
+ *     (ver `consumo_json`); sólo con costo real, en `lista` y en `fallida`, idéntico en cada reintento.
  *
  * Header `X-Admin-Api-Key` = `clients.api_key`, sin seguir redirecciones (ver `IaEmpresaCliente`).
  *
@@ -116,6 +119,13 @@ class EntregarImagenIaJob implements ShouldQueue
             $cuerpo['error'] = mb_substr((string) ($pedido->error !== null ? $pedido->error : 'No se pudo generar la imagen.'), 0, 500);
         }
 
+        // Contrato §12.1: el consumo real viaja como UN campo de texto (string JSON), porque los campos del multipart
+        // tienen que ser escalares. Sin costo real (estimado o sin cobro) no se manda: empresa no suma uso ficticio.
+        $consumo = $this->consumo_json($pedido);
+        if ($consumo !== null) {
+            $cuerpo['consumo'] = $consumo;
+        }
+
         // `entrega_proxima_en` = ahora: este intento está en curso (ia:imagenes-vencer no lo reencola).
         $pedido->entrega_intentos   = (int) $pedido->entrega_intentos + 1;
         $pedido->entrega_proxima_en = now();
@@ -177,6 +187,48 @@ class EntregarImagenIaJob implements ShouldQueue
         }
 
         $this->entrega_fallida($pedido, 'No se pudo entregar después de ' . $this->tries . ' intentos (' . $detalle . ').');
+    }
+
+    /**
+     * El campo `consumo` del contrato C1.4 (§12.1): string JSON con el costo y los tokens REALES del pedido, o null si
+     * el pedido no tiene costo real (`costo_origen` distinto de 'uso').
+     *
+     * Sólo escalares. El desglose de entrada (`input_text_tokens`, `input_image_tokens`) va únicamente si la respuesta de
+     * OpenAI lo trajo; la salida de gpt-image-2 es toda de imagen. Se arma siempre de lo guardado en el pedido, así que
+     * cada reintento manda exactamente el mismo texto.
+     *
+     * @param IaImagenPedido $pedido
+     *
+     * @return string|null
+     */
+    protected function consumo_json(IaImagenPedido $pedido)
+    {
+        if ($pedido->costo_origen !== 'uso' || $pedido->costo_cobrado_microusd === null) {
+            return null;
+        }
+
+        $consumo = [
+            'version'       => 1,
+            'modelo'        => GenerarImagenOpenAiJob::MODELO,
+            'costo_usd'     => number_format((int) $pedido->costo_cobrado_microusd / 1000000, 6, '.', ''),
+            'input_tokens'  => (int) $pedido->tokens_entrada,
+            'output_tokens' => (int) $pedido->tokens_salida,
+        ];
+
+        $detalle = CostoImagenOpenAi::desde_uso(is_array($pedido->uso_openai) ? $pedido->uso_openai : null, GenerarImagenOpenAiJob::MODELO);
+        if ($detalle !== null && $detalle['input_text_tokens'] !== null) {
+            $consumo['input_text_tokens']  = $detalle['input_text_tokens'];
+            $consumo['input_image_tokens'] = $detalle['input_image_tokens'];
+        }
+
+        $consumo['output_image_tokens'] = (int) $pedido->tokens_salida;
+
+        // Mes de reserva/liquidación: el ERP imputa el consumo a este mes y no al de la entrega.
+        if (is_string($pedido->periodo_consumo) && preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $pedido->periodo_consumo) === 1) {
+            $consumo['periodo'] = $pedido->periodo_consumo;
+        }
+
+        return json_encode($consumo);
     }
 
     /**

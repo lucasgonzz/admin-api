@@ -128,10 +128,26 @@ class IaImagenesService
                     return $this->repetido($cliente, $existente);
                 }
 
-                $plan = DB::table('ai_image_plans')->where('id', $cliente->ai_image_plan_id)
-                    ->where('activo', true)->sharedLock()->first();
-                if ($plan === null) {
-                    return $this->error(422, 'sin_plan_imagenes', 'Tu negocio todavía no tiene un plan de generación de imágenes activo.');
+                $periodo = now('America/Argentina/Buenos_Aires')->format('Y-m');
+
+                /* Addendum de coordinación (misión saldo-mensual-agentes): con el contexto `saldo_ia` del ERP y un plan de
+                   Agentes activo con tope de gasto positivo, la reserva es contra el SALDO del plan de Agentes (el límite
+                   sale del plan asignado, nunca del request) y no hace falta un plan de imágenes aparte ni se aplica un
+                   segundo límite monetario. Sin contexto o sin tope efectivo sigue el circuito del plan de imágenes. */
+                $saldo = isset($datos['saldo_ia']) && is_array($datos['saldo_ia']) ? $datos['saldo_ia'] : null;
+                $tope_agentes_microusd = $saldo !== null ? $this->tope_del_plan_de_agentes($cliente) : null;
+
+                if ($tope_agentes_microusd !== null && (string) $saldo['periodo'] !== $periodo) {
+                    return $this->error(422, 'saldo_ia_periodo', 'El saldo informado no es del mes en curso.');
+                }
+
+                $plan = null;
+                if ($tope_agentes_microusd === null) {
+                    $plan = DB::table('ai_image_plans')->where('id', $cliente->ai_image_plan_id)
+                        ->where('activo', true)->sharedLock()->first();
+                    if ($plan === null) {
+                        return $this->error(422, 'sin_plan_imagenes', 'Tu negocio todavía no tiene un plan de generación de imágenes activo.');
+                    }
                 }
 
                 $calidad = $cliente->ai_image_quality === 'high' ? 'high' : 'medium';
@@ -142,13 +158,22 @@ class IaImagenesService
                     return $this->error(503, 'imagenes_no_disponibles', 'La generación de imágenes todavía no está disponible.');
                 }
 
-                $periodo = now('America/Argentina/Buenos_Aires')->format('Y-m');
-                $ocupado = IaImagenPedido::where('client_id', $cliente->id)->where('periodo_consumo', $periodo)
+                // Lo ya cobrado o reservado en imágenes de este mes (el costo real, cuando se conoce, reemplaza a la reserva).
+                $ocupado = (int) IaImagenPedido::where('client_id', $cliente->id)->where('periodo_consumo', $periodo)
                     ->selectRaw('COALESCE(SUM(COALESCE(costo_cobrado_microusd, costo_reservado_microusd)), 0) AS ocupado')
                     ->value('ocupado');
-                $tope_microusd = (int) round(1000000 * (float) $plan->tope_usd_mensual);
-                if ((int) $ocupado + $costo > $tope_microusd) {
-                    return $this->error(429, 'tope_mensual_imagenes', 'Tu plan de imágenes llegó a su límite mensual para esta calidad.');
+
+                if ($tope_agentes_microusd !== null) {
+                    // Gasto informado por el ERP (tokens y búsquedas, SIN imágenes) + imágenes del mes + la estimación de ésta.
+                    $usado = (int) $saldo['gasto_sin_imagenes_microusd'] + $ocupado + $costo;
+                    if ($usado > $tope_agentes_microusd) {
+                        return $this->error(429, 'saldo_ia_agotado', 'El saldo de IA de este mes no alcanza para generar otra imagen.');
+                    }
+                } else {
+                    $tope_microusd = (int) round(1000000 * (float) $plan->tope_usd_mensual);
+                    if ($ocupado + $costo > $tope_microusd) {
+                        return $this->error(429, 'tope_mensual_imagenes', 'Tu plan de imágenes llegó a su límite mensual para esta calidad.');
+                    }
                 }
 
                 $tope_diario = (int) config('ia_app.imagenes.tope_diario_por_cliente', 60);
@@ -175,7 +200,19 @@ class IaImagenesService
 
                 $this->despachar_generacion($pedido);
 
-                return ['http' => 201, 'cuerpo' => $this->respuesta_de_alta($pedido)];
+                $cuerpo = $this->respuesta_de_alta($pedido);
+
+                // Saldo visible (aditivo): sólo cuando la reserva fue contra el saldo del plan de Agentes.
+                if ($tope_agentes_microusd !== null) {
+                    $cuerpo['saldo_ia'] = [
+                        'periodo'            => $periodo,
+                        'tope_microusd'      => $tope_agentes_microusd,
+                        'usado_microusd'     => $usado,
+                        'disponible_microusd' => max(0, $tope_agentes_microusd - $usado),
+                    ];
+                }
+
+                return ['http' => 201, 'cuerpo' => $cuerpo];
             });
         } catch (QueryException $e) {
             if ((string) $e->getCode() === '23000') {
@@ -192,6 +229,32 @@ class IaImagenesService
 
             return $this->error(503, 'imagenes_no_disponibles', 'No se pudo reservar el presupuesto para generar la imagen.');
         }
+    }
+
+    /**
+     * El saldo mensual del plan de Agentes ACTIVO que el cliente tiene asignado, en micro-USD, o null si no tiene
+     * plan activo o su tope de gasto no es positivo (entonces no hay saldo contra el cual reservar).
+     *
+     * Se lee dentro del lock del cliente (lectura compartida de la fila del plan) y SIEMPRE del plan asignado: nunca
+     * de lo que mande el request.
+     *
+     * @param Client $cliente Cliente ya bloqueado con `lockForUpdate`.
+     *
+     * @return int|null
+     */
+    private function tope_del_plan_de_agentes(Client $cliente)
+    {
+        if ($cliente->ai_plan_id === null) {
+            return null;
+        }
+
+        $plan = DB::table('ai_plans')->where('id', $cliente->ai_plan_id)->where('activo', true)->sharedLock()->first();
+
+        if ($plan === null || (float) $plan->tope_gasto_usd_mensual <= 0) {
+            return null;
+        }
+
+        return (int) round(1000000 * (float) $plan->tope_gasto_usd_mensual);
     }
 
     private function respuesta_de_alta(IaImagenPedido $pedido): array
@@ -218,7 +281,23 @@ class IaImagenesService
         return $tomado === 1 ? IaImagenPedido::find($id) : null;
     }
 
-    /** Guarda resultado y consumo juntos. Un error posterior de entrega solo reintenta la entrega. */
+    /**
+     * Guarda resultado y consumo juntos. Un error posterior de entrega solo reintenta la entrega.
+     *
+     * Misión saldo-mensual-agentes: si el `usage` de OpenAI trae tokens válidos se cobra el costo REAL
+     * (`CostoImagenOpenAi`, tarifa de `config/ia_precios_imagenes.php`), tanto en una imagen lista como en una fallida
+     * que OpenAI igual cobró, y se libera la reserva. Sin `usage` válido se mantiene lo de siempre: una imagen lista
+     * cobra la reserva (`costo_origen = 'estimado'`) y una fallida no cobra. Todo bajo el `lockForUpdate` y el estado
+     * `reservado`, que ya garantizan que se escribe una sola vez por uuid.
+     *
+     * @param int         $id       Pedido.
+     * @param string|null $binario  Imagen generada, o null si no hubo.
+     * @param array|null  $uso      `usage` de la respuesta de OpenAI.
+     * @param string|null $error    Motivo del fallo.
+     * @param bool        $incierto Si no se sabe si OpenAI cobró (se conserva la reserva).
+     *
+     * @return void
+     */
     public function finalizar_openai(int $id, ?string $binario, ?array $uso, ?string $error, bool $incierto = false): void
     {
         DB::transaction(function () use ($id, $binario, $uso, $error, $incierto) {
@@ -228,10 +307,14 @@ class IaImagenesService
                 return;
             }
 
+            $costo = CostoImagenOpenAi::desde_uso($uso, GenerarImagenOpenAiJob::MODELO);
+
             $pedido->uso_openai = $uso;
             $pedido->referencia_base64 = null;
             if ($binario === null) {
-                if (! $incierto) {
+                if ($costo !== null) {
+                    $this->cobrar_costo_real($pedido, $costo);
+                } elseif (! $incierto) {
                     $pedido->costo_reservado_microusd = null;
                 }
                 $this->marcar_fallida($pedido, $error);
@@ -240,14 +323,45 @@ class IaImagenesService
 
             $mime = (string) (@getimagesizefromstring($binario)['mime'] ?? '');
             if (! isset(self::EXTENSIONES[$mime]) || strlen($binario) > 15 * 1024 * 1024) {
+                if ($costo !== null) {
+                    $this->cobrar_costo_real($pedido, $costo);
+                }
                 $this->marcar_fallida($pedido, 'OpenAI devolvió una imagen inválida.');
                 return;
             }
 
-            $pedido->costo_cobrado_microusd = $pedido->costo_reservado_microusd;
-            $pedido->costo_reservado_microusd = null;
+            if ($costo !== null) {
+                $this->cobrar_costo_real($pedido, $costo);
+            } else {
+                // Sin `usage`: se cobra la reserva como siempre y queda marcado como estimado (no viaja a empresa).
+                $pedido->costo_cobrado_microusd = $pedido->costo_reservado_microusd;
+                $pedido->costo_reservado_microusd = null;
+                $pedido->costo_origen = 'estimado';
+            }
             $this->guardar_resultado($pedido, $mime, $binario);
         });
+    }
+
+    /**
+     * Cobra el costo real calculado con el `usage` y libera la reserva (sin guardar: lo hace quien llama).
+     *
+     * @param IaImagenPedido      $pedido Pedido bloqueado en la transacción de `finalizar_openai`.
+     * @param array<string, mixed> $costo  Resultado de `CostoImagenOpenAi::desde_uso`.
+     *
+     * @return void
+     */
+    private function cobrar_costo_real(IaImagenPedido $pedido, array $costo): void
+    {
+        $pedido->costo_cobrado_microusd = $costo['microusd'];
+        $pedido->costo_reservado_microusd = null;
+        $pedido->costo_origen = 'uso';
+        $pedido->tokens_entrada = $costo['tokens_entrada'];
+        $pedido->tokens_salida = $costo['tokens_salida'];
+
+        if ($costo['entrada_sin_desglose']) {
+            // La respuesta no separó texto de imagen en la entrada: se cobró con la tarifa superior (cota, no de menos).
+            Log::info('IaImagenesService: sin desglose de entrada; se cobró toda con la tarifa superior.', ['pedido_id' => (int) $pedido->id]);
+        }
     }
 
     /**
