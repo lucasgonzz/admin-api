@@ -368,7 +368,16 @@ class CobranzasMensualidadService
      */
     protected function pago_para_json(MensualidadPago $pago): array
     {
-        return [
+        // Misión pagos-mensualidades-martin: el pago manual también dice de dónde viene y si tiene comprobante adjunto.
+        $agente = MensualidadPago::columnas_del_agente_listas()
+            ? [
+                'origen'            => $pago->origen ?: MensualidadPago::ORIGEN_ADMIN,
+                'tiene_comprobante' => ! empty($pago->comprobante_path),
+                'revision_estado'   => $pago->revision_estado ?: MensualidadPago::REVISION_NO_REQUIERE,
+            ]
+            : ['origen' => MensualidadPago::ORIGEN_ADMIN, 'tiene_comprobante' => false, 'revision_estado' => MensualidadPago::REVISION_NO_REQUIERE];
+
+        return $agente + [
             'id'          => $pago->id,
             'periodo'     => $pago->periodo,
             'monto'       => $pago->monto !== null ? (float) $pago->monto : null,
@@ -458,7 +467,17 @@ class CobranzasMensualidadService
         $periodo = (string) $datos['periodo'];
 
         // La mitad de base (una transacción) y, ya con ella cerrada, la del aviso por red: ver los dos métodos.
-        $avance = $this->registrar_pago_en_base($client, $datos, $admin, $extras)['avance'];
+        try {
+            $avance = $this->registrar_pago_en_base($client, $datos, $admin, $extras)['avance'];
+        } catch (\Throwable $e) {
+            // 🔴 La copia del comprobante se deshace SÓLO si la escritura del pago no llegó a confirmarse. Cualquier cosa
+            // posterior (el aviso al cliente, armar la respuesta) queda fuera de este try: ahí el pago ya existe y
+            // su comprobante tiene que seguir.
+            if (isset($extras['comprobante_path'])) {
+                app(Mensualidad\ComprobanteDeMensualidadStore::class)->borrar_ruta((string) $extras['comprobante_path']);
+            }
+            throw $e;
+        }
         $aviso = $this->avisar_al_cliente($client, $avance);
 
         $resultado = $this->estado_del_mes($client, $periodo);
@@ -506,6 +525,20 @@ class CobranzasMensualidadService
 
         // Todo lo de acá adentro es escritura en la base propia: ver el 🔴 del docblock de `registrar_pago()`.
         return DB::transaction(function () use ($client, $datos, $admin, $periodo, $cerrar, $extras) {
+            // Un solo registrador por cliente a la vez (el humano y el agente se serializan acá) y siempre con la fecha
+            // VIGENTE: el modelo que llegó puede venir viejo, y un adelanto concurrente de otro mes no se pisa.
+            $client = Client::lockForUpdate()->findOrFail($client->id);
+
+            // Un mes que ya cerró un pago del agente (a la espera de revisión o verificado) no se cierra de nuevo a mano.
+            if (MensualidadPago::columnas_del_agente_listas() && ($extras['origen'] ?? MensualidadPago::ORIGEN_ADMIN) !== MensualidadPago::ORIGEN_AGENTE
+                && MensualidadPago::where('client_id', $client->id)->where('periodo', $periodo)
+                    ->where('origen', MensualidadPago::ORIGEN_AGENTE)
+                    ->whereIn('revision_estado', [MensualidadPago::REVISION_PENDIENTE, MensualidadPago::REVISION_VERIFICADO])->exists()) {
+                throw ValidationException::withMessages([
+                    'periodo' => ['Ese mes ya lo cerró un pago registrado por el agente. Verificalo u observalo en Cobranzas antes de cargar otro pago.'],
+                ]);
+            }
+
             $pago = MensualidadPago::create([
                 'client_id'   => $client->id,
                 'periodo'     => $periodo,
@@ -544,6 +577,9 @@ class CobranzasMensualidadService
      */
     public function avisar_al_cliente(Client $client, array $avance): array
     {
+        // El aviso lleva lo que hay HOY en la base: si otro mes adelantó la fecha mientras tanto, no se repone una vieja.
+        $client = $client->fresh() ?? $client;
+
         $vencimiento_avanzado = [
             'ocurrio'                => $avance['ocurrio'],
             'nueva_fecha'            => $avance['nueva_fecha'],

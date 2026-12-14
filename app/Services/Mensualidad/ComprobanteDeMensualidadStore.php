@@ -88,6 +88,40 @@ class ComprobanteDeMensualidadStore
     }
 
     /**
+     * Lee un archivo de un disco SIN pasarse del tope: primero el tamaño real en el disco y después una lectura
+     * limitada (un adjunto de soporte puede ser enorme y nunca se carga entero en memoria).
+     *
+     * @param string $disco Nombre del disco (`SupportMessageAttachment::disk`).
+     * @param string $ruta
+     *
+     * @return string|null null = no existe, no se puede leer, está vacío o pesa más de `MAX_BYTES`.
+     */
+    public function leer_acotado(string $disco, string $ruta): ?string
+    {
+        try {
+            $almacen = Storage::disk($disco);
+            if (! $almacen->exists($ruta)) {
+                return null;
+            }
+            $tamano = (int) $almacen->size($ruta);
+            if ($tamano < 1 || $tamano > self::MAX_BYTES) {
+                return null;
+            }
+            $flujo = $almacen->readStream($ruta);
+            if (! is_resource($flujo)) {
+                return null;
+            }
+            // Un byte de más: si el archivo creció entre el tamaño y la lectura, se detecta y se rechaza.
+            $bytes = stream_get_contents($flujo, self::MAX_BYTES + 1);
+            fclose($flujo);
+        } catch (\Throwable $e) {
+            return null;
+        }
+
+        return $bytes === false || $bytes === '' || strlen($bytes) > self::MAX_BYTES ? null : $bytes;
+    }
+
+    /**
      * Los bytes de un archivo subido a mano (multipart), o null si no se pueden leer.
      *
      * @param UploadedFile $archivo
@@ -112,12 +146,23 @@ class ComprobanteDeMensualidadStore
      * @param string $bytes
      * @param array  $inspeccion Lo que devolvió `inspeccionar()` para esos mismos bytes.
      *
-     * @return array{comprobante_path: string, comprobante_mime: string, comprobante_sha256: string, comprobante_bytes: int}
+     * @return array{comprobante_path: string, comprobante_mime: string, comprobante_sha256: string, comprobante_bytes: int}|null
+     *         null = el disco no pudo escribir la copia (no se registra ningún pago sin su comprobante).
      */
-    public function guardar(int $client_id, string $bytes, array $inspeccion): array
+    public function guardar(int $client_id, string $bytes, array $inspeccion): ?array
     {
         $ruta = self::CARPETA . '/' . $client_id . '/pago-' . Str::random(40) . '.' . $inspeccion['extension'];
-        Storage::disk(self::DISCO)->put($ruta, $bytes);
+        try {
+            $escrito = Storage::disk(self::DISCO)->put($ruta, $bytes);
+        } catch (\Throwable $e) {
+            $escrito = false;
+        }
+        if ($escrito !== true) {
+            // Una escritura a medias no debe dejar un archivo suelto.
+            $this->borrar_ruta($ruta);
+
+            return null;
+        }
 
         return [
             'comprobante_path'   => $ruta,

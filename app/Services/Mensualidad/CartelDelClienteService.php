@@ -64,13 +64,15 @@ class CartelDelClienteService
      * @param array|null                $sync   Lo que devolvió `ClientMensualidadSyncService::actualizar_en_cliente()` (null = no hubo aviso).
      * @param Carbon|null               $hoy
      *
-     * @return array{removible: bool, motivo: string, sincronizacion: string, nueva_fecha: string|null}
+     * @return array{removible: bool, motivo: string, sincronizacion: string, nueva_fecha: string|null, ack: array|null}
      */
     public function evaluar(Client $client, array $avance, ?array $sync, ?Carbon $hoy = null): array
     {
         $nueva = $avance['nueva_fecha'] ?? null;
-        $veredicto = function (bool $removible, string $motivo, string $sincronizacion) use ($nueva) {
-            return ['removible' => $removible, 'motivo' => $motivo, 'sincronizacion' => $sincronizacion, 'nueva_fecha' => $nueva];
+        // Lo que contestó el cliente (el ACK) queda guardado junto al veredicto, para el seguimiento humano.
+        $ack = $this->ack_de($sync);
+        $veredicto = function (bool $removible, string $motivo, string $sincronizacion) use ($nueva, $ack) {
+            return ['removible' => $removible, 'motivo' => $motivo, 'sincronizacion' => $sincronizacion, 'nueva_fecha' => $nueva, 'ack' => $ack];
         };
 
         if (empty($avance['ocurrio'])) {
@@ -104,6 +106,26 @@ class CartelDelClienteService
         }
 
         return $veredicto(true, self::MOTIVO_OK, self::SYNC_CONFIRMADA);
+    }
+
+    /**
+     * El resumen guardable de la respuesta del cliente al aviso (sin credenciales ni payload completo).
+     *
+     * @param array|null $sync
+     *
+     * @return array{soportado: bool, motivo: string|null, aplicado_fecha: bool|null}|null null = no hubo aviso.
+     */
+    public function ack_de(?array $sync): ?array
+    {
+        if ($sync === null) {
+            return null;
+        }
+
+        return [
+            'soportado'      => ! empty($sync['soportado']),
+            'motivo'         => isset($sync['motivo']) ? (string) $sync['motivo'] : null,
+            'aplicado_fecha' => isset($sync['aplicado']['fecha']) ? (bool) $sync['aplicado']['fecha'] : null,
+        ];
     }
 
     /**

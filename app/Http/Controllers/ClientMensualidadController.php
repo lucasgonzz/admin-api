@@ -18,6 +18,7 @@ use App\Services\CobranzasMensualidadService;
 use App\Services\Mensualidad\ComprobanteDeMensualidadStore;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 /**
  * API JSON para consultar y actualizar la mensualidad de un Client desde admin
@@ -183,10 +184,17 @@ class ClientMensualidadController extends Controller
          * 14/12/2026): con un pago del agente pendiente u observado para este cliente y período no se genera una
          * factura NUEVA, ni desde esta fila ni desde la tarjeta. Si el período ya tiene una Factura C autorizada se
          * sigue la respuesta idempotente de siempre (`emitir()` la devuelve sin emitir otra). */
-        if (MensualidadPago::columnas_del_agente_listas() && ! $service->ya_facturado($client, (string) $periodo)
-            && MensualidadPago::where('client_id', $client->id)->where('periodo', (string) $periodo)
-                ->where('origen', MensualidadPago::ORIGEN_AGENTE)
-                ->whereIn('revision_estado', [MensualidadPago::REVISION_PENDIENTE, MensualidadPago::REVISION_OBSERVADO])->exists()) {
+        // El chequeo se hace con el cliente bloqueado un instante: un registro del agente que está en curso termina antes
+        // de que se mire (no se factura «entre» el pago y su revisión). La emisión por AFIP queda afuera del candado.
+        $sin_revisar = MensualidadPago::columnas_del_agente_listas() && DB::transaction(function () use ($client, $service, $periodo) {
+            Client::lockForUpdate()->findOrFail($client->id);
+
+            return ! $service->ya_facturado($client, (string) $periodo)
+                && MensualidadPago::where('client_id', $client->id)->where('periodo', (string) $periodo)
+                    ->where('origen', MensualidadPago::ORIGEN_AGENTE)
+                    ->whereIn('revision_estado', [MensualidadPago::REVISION_PENDIENTE, MensualidadPago::REVISION_OBSERVADO])->exists();
+        });
+        if ($sin_revisar) {
             return response()->json([
                 'error'   => 'pago_del_agente_sin_revisar',
                 'message' => 'Hay un pago de este mes registrado por el agente que una persona todavía no verificó. Revisalo en Cobranzas antes de facturar.',
@@ -551,7 +559,6 @@ class ClientMensualidadController extends Controller
 
         // Sin comprobante responde EXACTAMENTE igual que siempre.
         $extras = [];
-        $copia = null;
         if ($request->hasFile('comprobante')) {
             $store = app(ComprobanteDeMensualidadStore::class);
             $bytes = $store->bytes_de_subido($request->file('comprobante'));
@@ -563,19 +570,15 @@ class ClientMensualidadController extends Controller
                 ], 422);
             }
             $extras = $store->guardar((int) $client->id, $bytes, $inspeccion);
-            $copia = $extras['comprobante_path'];
+            if ($extras === null) {
+                return response()->json(['message' => 'No se pudo guardar la copia del comprobante: no se registró el pago.'], 503);
+            }
         }
         unset($validated['comprobante']);
 
-        try {
-            $periodo = $service->registrar_pago($client, $validated, $request->user(), $extras);
-        } catch (\Throwable $e) {
-            // El pago no se guardó: la copia del comprobante no puede quedar huérfana.
-            if ($copia !== null) {
-                app(ComprobanteDeMensualidadStore::class)->borrar_ruta($copia);
-            }
-            throw $e;
-        }
+        // 🔴 Si la escritura del pago no se confirma, el motor retira la copia del comprobante; una falla POSTERIOR (el aviso
+        // al cliente, armar la respuesta) no la toca: el pago ya existe y su comprobante tiene que seguir.
+        $periodo = $service->registrar_pago($client, $validated, $request->user(), $extras);
 
         return response()->json(['periodo' => $periodo]);
     }

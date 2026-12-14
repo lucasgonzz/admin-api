@@ -708,6 +708,11 @@ class ClaudeSupportCodexController extends Controller
             $request->merge(['lease_token' => $header]);
         }
 
+        // El medio se acepta sin importar mayúsculas ('transferencia'); se guarda en la forma de `MEDIOS`.
+        if ($request->filled('medio') && is_string($request->input('medio')) && PagoPorAgenteService::medio_normalizado($request->input('medio')) !== null) {
+            $request->merge(['medio' => PagoPorAgenteService::medio_normalizado($request->input('medio'))]);
+        }
+
         // Validación acá (y no sólo en el servicio) porque es plata y es contrato: el cliente de la ruta es un agente.
         $datos = $request->validate([
             'lease_token'          => 'required|string|min:32|max:128',

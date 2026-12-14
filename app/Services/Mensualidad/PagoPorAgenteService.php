@@ -7,14 +7,19 @@ use App\Models\Client;
 use App\Models\MensualidadPago;
 use App\Models\MensualidadPeriodo;
 use App\Models\SupportCodexCase;
+use App\Models\SupportMessage;
 use App\Models\SupportMessageAttachment;
 use App\Models\SupportTicket;
 use App\Services\CobranzasMensualidadService;
+use App\Services\Prueba\PruebaCicloService;
 use App\Services\PruebaImportacionService;
 use App\Services\SupportCodexService;
 use App\Services\SupportCodexSettings;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /**
  * El pago de una mensualidad registrado por el agente (Martín) desde un ticket de soporte (misión
@@ -44,7 +49,7 @@ use Illuminate\Support\Facades\Storage;
  */
 class PagoPorAgenteService
 {
-    /** Medios que el agente puede declarar. */
+    /** Medios que el agente puede declarar (se aceptan sin importar mayúsculas: `medio_normalizado()`). */
     const MEDIOS = ['Transferencia', 'Mercado Pago', 'Otro'];
 
     /** @var CobranzasMensualidadService */
@@ -112,6 +117,25 @@ class PagoPorAgenteService
         }
 
         return (int) str_replace('.', '', number_format((float) $monto, 2, '.', ''));
+    }
+
+    /**
+     * El medio declarado, sin importar mayúsculas ni espacios de los costados, en la forma guardada.
+     *
+     * @param mixed $medio
+     *
+     * @return string|null null = no es uno de `MEDIOS`.
+     */
+    public static function medio_normalizado($medio): ?string
+    {
+        $buscado = mb_strtolower(trim((string) $medio));
+        foreach (self::MEDIOS as $permitido) {
+            if (mb_strtolower($permitido) === $buscado) {
+                return $permitido;
+            }
+        }
+
+        return null;
     }
 
     /** 15000000 => '150000.00'. */
@@ -198,23 +222,24 @@ class PagoPorAgenteService
     public function registrar(SupportTicket $ticket, string $lease_token, array $d): array
     {
         $ticket->loadMissing('client');
+        $esperado_msg = isset($d['expected_message_id']) && $d['expected_message_id'] !== '' ? (int) $d['expected_message_id'] : null;
 
-        // 1. La reserva (lanza 423/409 como el resto del monitor) y el estado del ticket.
-        $this->asegurar_reserva($ticket, $lease_token, isset($d['expected_message_id']) ? (int) $d['expected_message_id'] : null);
+        // 1. La reserva (lanza 423/409 como el resto del monitor). Es un filtro temprano: lo que vale se repite
+        //    adentro de la transacción, con el caso bloqueado.
+        $this->asegurar_reserva($ticket, $lease_token, false);
 
-        // 2. El adjunto: tiene que ser de ESTE ticket (si no, 404) y un entrante confiable del dueño.
+        // 2. El adjunto: tiene que ser de ESTE ticket (si no, 404) y un entrante del dueño.
         $adjunto = SupportMessageAttachment::where('id', (int) $d['attachment_id'])
             ->whereHas('message', function ($q) use ($ticket) {
-                $q->where('support_ticket_id', $ticket->id);
+                $q->where('support_ticket_id', $ticket->id)->where('sender_type', 'user');
             })->with('message')->first();
         if ($adjunto === null) {
             return $this->error(404, 'adjunto_no_encontrado', 'Ese adjunto no es de este ticket.');
         }
 
         $freno = $this->freno_del_contacto($ticket);
-        if ($freno === null && ! ($ticket->mensaje_confiable_para_codex($adjunto->message)
-            && $this->importacion->es_entrante_del_dueno($ticket, $adjunto->message))) {
-            $freno = ['status' => 403, 'codigo' => 'contacto_no_habilitado', 'mensaje' => 'El comprobante tiene que haber llegado desde el WhatsApp registrado del dueño.'];
+        if ($freno === null && ! $this->entrante_del_dueno($ticket, $adjunto->message)) {
+            $freno = ['status' => 403, 'codigo' => 'contacto_no_habilitado', 'mensaje' => 'El comprobante tiene que haber llegado del dueño verificado del negocio (su WhatsApp registrado o su sesión firmada del sistema).'];
         }
         if ($freno !== null) {
             return $this->error($freno['status'], $freno['codigo'], $freno['mensaje']);
@@ -231,32 +256,68 @@ class PagoPorAgenteService
         if ($recibido === null) {
             return $this->error(422, 'importe_invalido', 'El importe tiene que ser un monto mayor a cero con hasta dos decimales.');
         }
+        $medio = isset($d['medio']) && trim((string) $d['medio']) !== '' ? self::medio_normalizado($d['medio']) : 'Transferencia';
+        if ($medio === null) {
+            return $this->error(422, 'medio_invalido', 'El medio tiene que ser: ' . implode(', ', self::MEDIOS) . '.');
+        }
 
-        // 4. El archivo, leído y medido en el servidor (nada se escribe todavía).
-        $disco = Storage::disk($adjunto->disk);
-        $bytes = $disco->exists($adjunto->path) ? $disco->get($adjunto->path) : null;
+        // 4. El archivo, leído con tope y medido en el servidor (nada se escribe todavía).
+        $bytes = $this->store->leer_acotado((string) $adjunto->disk, (string) $adjunto->path);
         $inspeccion = $bytes === null ? null : $this->store->inspeccionar($bytes);
         if ($inspeccion === null) {
-            return $this->error(422, 'comprobante_invalido', 'El adjunto tiene que ser una imagen (JPG, PNG, WebP) o un PDF de hasta 8 MB.');
+            return $this->error(422, 'comprobante_invalido', 'El adjunto tiene que ser una imagen (JPG, PNG, WebP) o un PDF de hasta 8 MB, y estar disponible.');
         }
 
         $periodo = (string) $d['periodo'];
         $operation_id = (string) $d['operation_id'];
         $referencia = isset($d['referencia_operacion']) && trim((string) $d['referencia_operacion']) !== '' ? trim((string) $d['referencia_operacion']) : null;
+        $adjunto_id = (int) $adjunto->id;
         $ruta = null;
 
+        // El cálculo del mes puede salir por HTTP (cotización del paquete de IA): se calienta ACÁ, antes de abrir el
+        // candado del cliente, y adentro se reusa lo memorizado.
+        $this->cobranzas->estado_del_mes($client, $periodo);
+
         try {
-            $res = DB::transaction(function () use ($ticket, $client, $d, $periodo, $operation_id, $referencia, $recibido, $inspeccion, $bytes, &$ruta) {
-                // Dos llamadas simultáneas del mismo cliente se serializan acá.
+            $res = DB::transaction(function () use ($ticket, $client, $d, $lease_token, $esperado_msg, $adjunto_id, $periodo, $operation_id, $referencia, $medio, $recibido, $inspeccion, $bytes, &$ruta) {
+                // La reserva y el caso se bloquean primero (mismo orden que el resto del monitor); después el cliente.
+                $case = SupportCodexCase::where('support_ticket_id', $ticket->id)->lockForUpdate()->first();
+                $this->soporte->assert_lease($case, $lease_token);
                 $client = Client::lockForUpdate()->findOrFail($client->id);
 
-                // Repetición: no se crea nada. Por la operación, o por el mismo comprobante del mismo ticket.
+                // El ticket tal como está AHORA: puede haberse cerrado o cambiado de cliente mientras se leía el archivo.
+                $vivo = SupportTicket::findOrFail($ticket->id);
+                $vivo->setRelation('client', $client);
+                if ((int) $vivo->client_id !== (int) $client->id) {
+                    return $this->error(409, 'ticket_cambio', 'El ticket cambió de cliente: se descarta el pago.');
+                }
+                $this->asegurar_caso_vigente($vivo, $case);
+
+                // Repetición: no se crea nada ni se avisa de nuevo. Por la operación, o por el mismo comprobante del mismo ticket.
                 $previo = MensualidadPago::where('client_id', $client->id)->where('support_ticket_id', $ticket->id)
                     ->where(function ($q) use ($operation_id, $inspeccion) {
                         $q->where('agente_operation_id', $operation_id)->orWhere('comprobante_sha256', $inspeccion['sha256']);
                     })->orderBy('id')->first();
                 if ($previo !== null) {
                     return ['repetido' => $previo];
+                }
+
+                // El último entrante sigue siendo el que se atiende, y el comprobante sigue siendo del dueño.
+                $this->asegurar_ultimo_entrante($vivo, $case, $esperado_msg);
+                $mensaje = SupportMessage::where('support_ticket_id', $vivo->id)->where('sender_type', 'user')
+                    ->whereHas('attachments', function ($q) use ($adjunto_id) {
+                        $q->where('id', $adjunto_id);
+                    })->first();
+                $freno = $this->freno_del_contacto($vivo);
+                if ($freno === null && ($mensaje === null || ! $this->entrante_del_dueno($vivo, $mensaje))) {
+                    $freno = ['status' => 403, 'codigo' => 'contacto_no_habilitado', 'mensaje' => 'El comprobante ya no está acreditado como del dueño.'];
+                }
+                if ($freno === null) {
+                    $freno = $this->freno_del_cliente($client);
+                    $freno = $freno === null ? null : ['status' => 409] + $freno;
+                }
+                if ($freno !== null) {
+                    return $this->error($freno['status'], $freno['codigo'], $freno['mensaje']);
                 }
 
                 $periodos = $this->estados_adeudados($client);
@@ -299,13 +360,19 @@ class PagoPorAgenteService
 
                 // Recién acá se escribe: el archivo (privado, nombre propio de este pago) y el pago.
                 $columnas = $this->store->guardar((int) $client->id, $bytes, $inspeccion);
+                if ($columnas === null) {
+                    return $this->error(503, 'comprobante_no_guardado', 'No se pudo guardar la copia del comprobante: no se registró ningún pago.');
+                }
                 $ruta = $columnas['comprobante_path'];
+
+                // El vencimiento ORIGINAL, antes de adelantarlo: el «de X a Y» de la revisión no se deduce restando un mes.
+                $original = $client->payment_expired_at ? $client->payment_expired_at->toDateString() : null;
 
                 $escrito = $this->cobranzas->registrar_pago_en_base($client, [
                     'periodo'        => $periodo,
                     'monto'          => self::texto_de_centavos($esperado),
                     'fecha_pago'     => $fecha_pago,
-                    'medio'          => isset($d['medio']) && $d['medio'] !== '' ? (string) $d['medio'] : 'Transferencia',
+                    'medio'          => $medio,
                     'observacion'    => 'Registrado por el agente desde el ticket #' . (int) $ticket->id . '. Pendiente de revisión.',
                     'cerrar_periodo' => true,
                 ], null, $columnas + [
@@ -316,32 +383,61 @@ class PagoPorAgenteService
                     'importe_comprobante_centavos' => $recibido,
                     'importe_esperado_centavos'    => $esperado,
                     'referencia_operacion'         => $referencia,
-                    'cartel_resultado'             => ['sincronizacion' => CartelDelClienteService::SYNC_EN_CURSO],
+                    'cartel_resultado'             => ['sincronizacion' => CartelDelClienteService::SYNC_EN_CURSO, 'vencimiento_original' => $original],
                 ]);
 
-                return ['nuevo' => $escrito, 'client' => $client];
+                // La fecha NUEVA queda guardada junto a la original: aunque el aviso se pierda, la revisión muestra «de X a Y».
+                $escrito['pago']->cartel_resultado = [
+                    'sincronizacion' => CartelDelClienteService::SYNC_EN_CURSO, 'vencimiento_original' => $original,
+                    'nueva_fecha'    => $escrito['avance']['nueva_fecha'] ?? null,
+                ];
+                $escrito['pago']->save();
+
+                return ['nuevo' => $escrito, 'client' => $client, 'original' => $original];
             });
         } catch (\Throwable $e) {
             // La transacción se deshizo: la copia del comprobante no puede quedar huérfana.
             $this->store->borrar_ruta($ruta);
+            if ($e instanceof ValidationException) {
+                // Una regla del motor (por ejemplo, sin cotización para cerrar el mes con paquete de IA): lo resuelve una persona.
+                return $this->error(422, 'esperado_no_disponible', 'El motor de cobranzas rechazó el pago: lo resuelve una persona. ' . implode(' ', Arr::flatten($e->errors())));
+            }
             throw $e;
         }
 
         if (isset($res['status'])) {
-            // Un freno de las reglas: se decide antes de escribir el archivo, así que no hay nada que deshacer.
+            // Un freno de las reglas. Si ya se había escrito el archivo (sólo falla `registrar_pago_en_base` por lanzar), no hay
+            // pago: el archivo se retira; si no se escribió, `$ruta` es null y no hay nada.
+            $this->store->borrar_ruta($ruta);
+
             return $res;
         }
         if (isset($res['repetido'])) {
             return ['status' => 200, 'cuerpo' => ['registrada' => false] + $this->cuerpo_de($res['repetido'])];
         }
 
-        // 5. Fuera de la transacción: el aviso al cliente, y el resultado queda guardado (aunque sea incierto).
-        $client = $res['client']->fresh();
+        // 5. Fuera de la transacción: el aviso al cliente. 🔴 Desde acá el pago EXISTE y su comprobante no se borra, pase
+        //    lo que pase con el aviso: un fallo se guarda como sincronización incierta, a seguimiento humano.
         $pago = $res['nuevo']['pago'];
-        $aviso = $this->cobranzas->avisar_al_cliente($client, $res['nuevo']['avance']);
-        $veredicto = $this->cartel->evaluar($client->fresh(), $res['nuevo']['avance'], $aviso['sync']);
-        $pago->cartel_resultado = $veredicto;
-        $pago->save();
+        $avance = $res['nuevo']['avance'];
+        try {
+            $client = $res['client']->fresh();
+            $aviso = $this->cobranzas->avisar_al_cliente($client, $avance);
+            $veredicto = $this->cartel->evaluar($client->fresh(), $avance, $aviso['sync']);
+        } catch (\Throwable $e) {
+            Log::warning('pago_por_agente: falló el aviso al cliente (el pago quedó guardado)', ['pago_id' => $pago->id, 'error' => $e->getMessage()]);
+            $veredicto = [
+                'removible' => false, 'motivo' => CartelDelClienteService::MOTIVO_FECHA_NO_CONFIRMADA,
+                'sincronizacion' => CartelDelClienteService::SYNC_INCIERTA, 'nueva_fecha' => $avance['nueva_fecha'] ?? null, 'ack' => null,
+            ];
+        }
+        $pago->cartel_resultado = $veredicto + ['vencimiento_original' => $res['original']];
+        try {
+            $pago->save();
+        } catch (\Throwable $e) {
+            // Queda `en_curso` en la base (visible en la tarjeta como seguimiento humano).
+            Log::warning('pago_por_agente: no se pudo guardar el resultado del aviso', ['pago_id' => $pago->id, 'error' => $e->getMessage()]);
+        }
 
         return ['status' => 201, 'cuerpo' => ['registrada' => true] + $this->cuerpo_de($pago)];
     }
@@ -369,6 +465,8 @@ class PagoPorAgenteService
                 // Sin veredicto guardado: el aviso quedó en curso (o el proceso murió): no se promete nada.
                 'motivo'         => $en_curso ? CartelDelClienteService::MOTIVO_FECHA_NO_CONFIRMADA : (string) $guardado['motivo'],
                 'sincronizacion' => $en_curso ? CartelDelClienteService::SYNC_EN_CURSO : (string) $guardado['sincronizacion'],
+                'vencimiento_original' => isset($guardado['vencimiento_original']) ? $guardado['vencimiento_original'] : null,
+                'nueva_fecha'          => isset($guardado['nueva_fecha']) ? $guardado['nueva_fecha'] : null,
             ],
             'pago'          => [
                 'id'                => (int) $pago->id,
@@ -383,36 +481,94 @@ class PagoPorAgenteService
     }
 
     /**
-     * La reserva vigente del ticket y que la atención siga en pie. Con `expected_message_id` (opcional en este contrato)
-     * también que siga siendo el mensaje que se está atendiendo.
+     * Filtro temprano de la reserva (fuera de la transacción): reserva vigente y atención en pie. Lanza 423/409 como el
+     * resto del monitor. Lo definitivo se repite dentro de la escritura con `asegurar_caso_vigente()`.
      *
      * @param SupportTicket $ticket
      * @param string        $lease_token
-     * @param int|null      $expected_message_id
+     * @param bool          $bloquear    true = bloquea la fila del caso (para usar dentro de una transacción).
+     *
+     * @return SupportCodexCase
+     */
+    private function asegurar_reserva(SupportTicket $ticket, string $lease_token, bool $bloquear): SupportCodexCase
+    {
+        $consulta = SupportCodexCase::where('support_ticket_id', $ticket->id);
+        $case = ($bloquear ? $consulta->lockForUpdate() : $consulta)->first();
+        $this->soporte->assert_lease($case, $lease_token);
+        $this->asegurar_caso_vigente($ticket, $case);
+
+        return $case;
+    }
+
+    /**
+     * Que el ticket siga abierto, atendido por el agente y sin pausa de revisión.
+     *
+     * @param SupportTicket    $ticket
+     * @param SupportCodexCase $case
      *
      * @return void
      */
-    private function asegurar_reserva(SupportTicket $ticket, string $lease_token, ?int $expected_message_id): void
+    private function asegurar_caso_vigente(SupportTicket $ticket, SupportCodexCase $case): void
     {
-        $case = SupportCodexCase::where('support_ticket_id', $ticket->id)->first();
-        $this->soporte->assert_lease($case, $lease_token);
-
         if ($ticket->status !== SupportTicket::STATUS_ABIERTO) {
-            throw new \Symfony\Component\HttpKernel\Exception\HttpException(409, 'ticket_cerrado: El ticket no está abierto.');
+            throw new HttpException(409, 'ticket_cerrado: El ticket no está abierto.');
         }
         if (! SupportCodexSettings::manages($ticket) || ! (bool) $ticket->claude_auto_reply) {
-            throw new \Symfony\Component\HttpKernel\Exception\HttpException(409, 'disabled_or_ineligible: Este ticket no está habilitado para atención automática.');
+            throw new HttpException(409, 'disabled_or_ineligible: Este ticket no está habilitado para atención automática.');
         }
         if (in_array($case->state, ['manual_review', 'closed'], true)) {
-            throw new \Symfony\Component\HttpKernel\Exception\HttpException(409, 'manual_review: La atención está pausada y requiere revisión.');
-        }
-        if ($expected_message_id !== null && (int) $case->expected_message_id !== $expected_message_id) {
-            throw new \Symfony\Component\HttpKernel\Exception\HttpException(409, 'stale_message: Cambió la conversación; se descarta el pago.');
+            throw new HttpException(409, 'manual_review: La atención está pausada y requiere revisión.');
         }
     }
 
     /**
-     * Sólo el dueño verificado (la misma puerta de las importaciones de Martín), sin exigir la implementación contratada.
+     * Que el último mensaje real del ticket siga siendo el que la reserva atiende (y, si Martín lo mandó, el
+     * `expected_message_id`) y siga siendo confiable. Si el cliente escribió algo más, el pago se descarta y se relee.
+     *
+     * @param SupportTicket    $ticket
+     * @param SupportCodexCase $case
+     * @param int|null         $expected_message_id
+     *
+     * @return void
+     */
+    private function asegurar_ultimo_entrante(SupportTicket $ticket, SupportCodexCase $case, ?int $expected_message_id): void
+    {
+        $consulta = SupportMessage::where('support_ticket_id', $ticket->id);
+        SupportMessage::apply_mensaje_real_conditions($consulta, 'support_messages');
+        $ultimo = $consulta->where('is_trial_import_notice', false)->orderByDesc('id')->first();
+
+        if ($ultimo === null || (int) $case->expected_message_id !== (int) $ultimo->id
+            || ($expected_message_id !== null && $expected_message_id !== (int) $ultimo->id)
+            || ! $ticket->mensaje_confiable_para_codex($ultimo)) {
+            throw new HttpException(409, 'stale_message: Cambió la conversación; se descarta el pago.');
+        }
+    }
+
+    /**
+     * ¿El mensaje es un entrante del dueño verificado? En WhatsApp: el remitente es el número registrado del dueño. En el
+     * sistema (ERP): el mensaje trae la marca de identidad firmada del dueño del ticket (nunca un empleado).
+     *
+     * @param SupportTicket       $ticket
+     * @param SupportMessage|null $mensaje
+     *
+     * @return bool
+     */
+    private function entrante_del_dueno(SupportTicket $ticket, ?SupportMessage $mensaje): bool
+    {
+        if ($mensaje === null || ! $ticket->mensaje_confiable_para_codex($mensaje)) {
+            return false;
+        }
+        if ($ticket->source === 'whatsapp') {
+            return $this->importacion->es_entrante_del_dueno($ticket, $mensaje);
+        }
+
+        return $ticket->source === 'erp' && $mensaje->sender_type === 'user' && (int) $mensaje->support_ticket_id === (int) $ticket->id
+            && $this->importacion->es_soporte_del_sistema_del_dueno($ticket);
+    }
+
+    /**
+     * Sólo el dueño verificado, sin exigir la implementación contratada: por WhatsApp, la misma puerta de las
+     * importaciones de Martín; por el sistema (ERP), la conversación de Soporte del dueño con identidad firmada.
      *
      * @param SupportTicket $ticket
      *
@@ -420,6 +576,21 @@ class PagoPorAgenteService
      */
     private function freno_del_contacto(SupportTicket $ticket): ?array
     {
+        $ticket->loadMissing('client');
+
+        if ($ticket->source === 'erp') {
+            $client = $ticket->client;
+            if ($ticket->status !== SupportTicket::STATUS_ABIERTO) {
+                return ['status' => 409, 'codigo' => 'ticket_cerrado', 'mensaje' => 'El ticket no está abierto.'];
+            }
+            if ($client === null || ! $client->is_active || $client->estado !== PruebaCicloService::CLIENTE_ACTIVO
+                || ! $this->importacion->es_soporte_del_sistema_del_dueno($ticket) || $ticket->es_contacto_empleado()) {
+                return ['status' => 403, 'codigo' => 'contacto_no_habilitado', 'mensaje' => 'El pago de la mensualidad es sólo para el dueño verificado de un negocio activo.'];
+            }
+
+            return null;
+        }
+
         $puerta = $this->importacion->puerta_activo($ticket);
         if ($puerta !== null && $puerta['estado'] !== 'sin_implementacion') {
             return ['status' => $puerta['estado'] === 'ticket_cerrado' ? 409 : 403, 'codigo' => $puerta['estado'], 'mensaje' => $puerta['mensaje']];
