@@ -19,12 +19,15 @@ use Tests\Feature\ImportacionesDeMartin\BaseDeImportacionesDeMartin;
  */
 class PagoPorAgenteAceptacionTest extends BaseDeImportacionesDeMartin
 {
+    use FixturesDelPagoPorAgente;
+
     const PERIODO = '2026-09';
 
     protected function setUp(): void
     {
         parent::setUp();
 
+        $this->preparar_fixtures_del_pago();
         Carbon::setTestNow(Carbon::parse('2026-09-15 10:00:00', 'America/Argentina/Buenos_Aires'));
         $this->fakear_http(['*' => Http::response(['ok' => true], 200)]);
 
