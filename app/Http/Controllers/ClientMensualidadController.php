@@ -15,6 +15,8 @@ use App\Services\Afip\AfipFacturacionService;
 use App\Services\ClientMensualidadService;
 use App\Services\ClientMensualidadSyncService;
 use App\Services\CobranzasMensualidadService;
+use App\Services\Mensualidad\ComprobanteDeMensualidadStore;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 /**
@@ -176,6 +178,20 @@ class ClientMensualidadController extends Controller
 
         // Período a facturar: por default, el mes/año actual ('YYYY-MM').
         $periodo = $request->input('periodo', date('Y-m'));
+
+        /* 🔴 La factura del pago del agente es humana y va DESPUÉS de la revisión (misión pagos-mensualidades-martin,
+         * 14/12/2026): con un pago del agente pendiente u observado para este cliente y período no se genera una
+         * factura NUEVA, ni desde esta fila ni desde la tarjeta. Si el período ya tiene una Factura C autorizada se
+         * sigue la respuesta idempotente de siempre (`emitir()` la devuelve sin emitir otra). */
+        if (MensualidadPago::columnas_del_agente_listas() && ! $service->ya_facturado($client, (string) $periodo)
+            && MensualidadPago::where('client_id', $client->id)->where('periodo', (string) $periodo)
+                ->where('origen', MensualidadPago::ORIGEN_AGENTE)
+                ->whereIn('revision_estado', [MensualidadPago::REVISION_PENDIENTE, MensualidadPago::REVISION_OBSERVADO])->exists()) {
+            return response()->json([
+                'error'   => 'pago_del_agente_sin_revisar',
+                'message' => 'Hay un pago de este mes registrado por el agente que una persona todavía no verificó. Revisalo en Cobranzas antes de facturar.',
+            ], 409);
+        }
 
         /* Sin chequear el resultado ni frenar si `soportado` da false: es exactamente lo que ya
          * hace el botón manual "Traer empleados" (si el cliente no soporta la sincronización, no
@@ -529,11 +545,101 @@ class ClientMensualidadController extends Controller
             'medio'          => ['nullable', 'string', 'max:40'],
             'observacion'    => ['nullable', 'string'],
             'cerrar_periodo' => ['nullable', 'boolean'],
+            // Misión pagos-mensualidades-martin: la captura del comprobante, opcional (multipart). Se valida por contenido.
+            'comprobante'    => ['nullable', 'file', 'max:8192'],
         ]);
 
-        return response()->json([
-            'periodo' => $service->registrar_pago($client, $validated, $request->user()),
+        // Sin comprobante responde EXACTAMENTE igual que siempre.
+        $extras = [];
+        $copia = null;
+        if ($request->hasFile('comprobante')) {
+            $store = app(ComprobanteDeMensualidadStore::class);
+            $bytes = $store->bytes_de_subido($request->file('comprobante'));
+            $inspeccion = $bytes === null ? null : $store->inspeccionar($bytes);
+            if ($inspeccion === null) {
+                return response()->json([
+                    'message' => 'El comprobante tiene que ser una imagen (JPG, PNG, WebP) o un PDF de hasta 8 MB.',
+                    'errors'  => ['comprobante' => ['El comprobante tiene que ser una imagen (JPG, PNG, WebP) o un PDF de hasta 8 MB.']],
+                ], 422);
+            }
+            $extras = $store->guardar((int) $client->id, $bytes, $inspeccion);
+            $copia = $extras['comprobante_path'];
+        }
+        unset($validated['comprobante']);
+
+        try {
+            $periodo = $service->registrar_pago($client, $validated, $request->user(), $extras);
+        } catch (\Throwable $e) {
+            // El pago no se guardó: la copia del comprobante no puede quedar huérfana.
+            if ($copia !== null) {
+                app(ComprobanteDeMensualidadStore::class)->borrar_ruta($copia);
+            }
+            throw $e;
+        }
+
+        return response()->json(['periodo' => $periodo]);
+    }
+
+    /**
+     * Descarga el comprobante de un pago (misión pagos-mensualidades-martin). Es el ÚNICO camino: el archivo vive en
+     * un disco privado, sin URL pública. El pago tiene que ser de este cliente.
+     *
+     * @param  int|string $clientId
+     * @param  int|string $pagoId
+     * @return \Symfony\Component\HttpFoundation\Response
+     */
+    public function comprobante_json($clientId, $pagoId)
+    {
+        $pago = MensualidadPago::where('client_id', Client::findOrFail($clientId)->id)->findOrFail($pagoId);
+        $respuesta = app(ComprobanteDeMensualidadStore::class)->descargar($pago);
+
+        if ($respuesta === null) {
+            return response()->json(['message' => 'Este pago no tiene comprobante.'], 404);
+        }
+
+        return $respuesta;
+    }
+
+    /**
+     * La verificación humana de un pago registrado por el agente: `verificado` u `observado` (con nota). Sólo una
+     * persona: un admin agente recibe 403 `solo_humano` (y la ruta figura como excluida del panel de agentes).
+     * Verificar NO factura; observar NO revierte el vencimiento (se corrige a mano, como siempre).
+     *
+     * @param  Request    $request {estado: verificado|observado, nota?}
+     * @param  int|string $clientId
+     * @param  int|string $pagoId
+     * @return JsonResponse
+     */
+    public function revision_json(Request $request, $clientId, $pagoId): JsonResponse
+    {
+        $admin = $request->user();
+        if ($admin === null || (bool) $admin->es_agente) {
+            return response()->json(['error' => 'solo_humano', 'message' => 'La verificación de un pago la hace una persona.'], 403);
+        }
+
+        $validated = $request->validate([
+            'estado' => ['required', 'in:' . MensualidadPago::REVISION_VERIFICADO . ',' . MensualidadPago::REVISION_OBSERVADO],
+            'nota'   => ['required_if:estado,' . MensualidadPago::REVISION_OBSERVADO, 'nullable', 'string', 'max:1000'],
         ]);
+
+        $pago = MensualidadPago::where('client_id', Client::findOrFail($clientId)->id)->findOrFail($pagoId);
+        if ($pago->origen !== MensualidadPago::ORIGEN_AGENTE || $pago->revision_estado === MensualidadPago::REVISION_NO_REQUIERE) {
+            return response()->json(['error' => 'pago_sin_revision', 'message' => 'Este pago no es de los que revisa una persona.'], 409);
+        }
+
+        $pago->revision_estado = $validated['estado'];
+        $pago->revision_nota = isset($validated['nota']) && trim((string) $validated['nota']) !== '' ? trim((string) $validated['nota']) : null;
+        $pago->revisado_por_admin_id = $admin->id;
+        $pago->revisado_at = now();
+        $pago->save();
+
+        return response()->json(['pago' => [
+            'id'              => (int) $pago->id,
+            'periodo'         => $pago->periodo,
+            'revision_estado' => $pago->revision_estado,
+            'revision_nota'   => $pago->revision_nota,
+            'revisado_at'     => $pago->revisado_at ? $pago->revisado_at->toDateTimeString() : null,
+        ]]);
     }
 
     /**

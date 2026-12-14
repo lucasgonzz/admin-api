@@ -446,12 +446,43 @@ class CobranzasMensualidadService
      * @param Client     $client
      * @param array      $datos  {periodo, monto?, fecha_pago?, medio?, observacion?, cerrar_periodo?}
      * @param Admin|null $admin  Quién lo registra.
+     * @param array      $extras Columnas propias del pago (el comprobante adjunto a mano, ver `registrar_pago_en_base()`).
      *
      * @return array<string, mixed> El `estado_de()` del mes ya recalculado, con una clave más:
      *                              `vencimiento_avanzado` = {ocurrio, nueva_fecha, sincronizado,
-     *                              motivo_no_sincronizado, motivo}.
+     *                              motivo_no_sincronizado, motivo} y `aplicado_fecha` (aditiva: lo que el
+     *                              cliente confirmó de la fecha; null si no hubo aviso).
      */
-    public function registrar_pago(Client $client, array $datos, ?Admin $admin = null): array
+    public function registrar_pago(Client $client, array $datos, ?Admin $admin = null, array $extras = []): array
+    {
+        $periodo = (string) $datos['periodo'];
+
+        // La mitad de base (una transacción) y, ya con ella cerrada, la del aviso por red: ver los dos métodos.
+        $avance = $this->registrar_pago_en_base($client, $datos, $admin, $extras)['avance'];
+        $aviso = $this->avisar_al_cliente($client, $avance);
+
+        $resultado = $this->estado_del_mes($client, $periodo);
+        $resultado['vencimiento_avanzado'] = $aviso['vencimiento_avanzado'];
+        // Aditivo (misión pagos-mensualidades-martin): lo que el cliente CONFIRMÓ de la fecha (null = no hubo aviso o no respondió).
+        $resultado['aplicado_fecha'] = $aviso['aplicado_fecha'];
+
+        return $resultado;
+    }
+
+    /**
+     * La mitad de base de `registrar_pago()` (misión pagos-mensualidades-martin, 14/12/2026): crea el pago, deja
+     * el mes `pagado` (o recalculado) y adelanta el vencimiento si corresponde, todo en UNA transacción. NO hace
+     * ningún llamado de red: quien la llama avisa al cliente con `avisar_al_cliente()` cuando la transacción (y
+     * la suya, si la anida) ya cerró.
+     *
+     * @param Client     $client
+     * @param array      $datos  {periodo, monto?, fecha_pago?, medio?, observacion?, cerrar_periodo?}
+     * @param Admin|null $admin  Quién lo registra.
+     * @param array      $extras Columnas propias del pago (lista blanca: `MensualidadPago::COLUMNAS_EXTRA`).
+     *
+     * @return array{pago: MensualidadPago, avance: array{ocurrio: bool, nueva_fecha: string|null, motivo: string|null}}
+     */
+    public function registrar_pago_en_base(Client $client, array $datos, ?Admin $admin = null, array $extras = []): array
     {
         $periodo = (string) $datos['periodo'];
 
@@ -473,9 +504,9 @@ class CobranzasMensualidadService
             }
         }
 
-        // Todo lo de acá adentro es escritura en la base propia: ver el 🔴 del docblock.
-        $avance = DB::transaction(function () use ($client, $datos, $admin, $periodo, $cerrar) {
-            MensualidadPago::create([
+        // Todo lo de acá adentro es escritura en la base propia: ver el 🔴 del docblock de `registrar_pago()`.
+        return DB::transaction(function () use ($client, $datos, $admin, $periodo, $cerrar, $extras) {
+            $pago = MensualidadPago::create([
                 'client_id'   => $client->id,
                 'periodo'     => $periodo,
                 'monto'       => isset($datos['monto']) && $datos['monto'] !== '' ? round((float) $datos['monto'], 2) : null,
@@ -484,7 +515,7 @@ class CobranzasMensualidadService
                 'observacion' => isset($datos['observacion']) && $datos['observacion'] !== '' ? (string) $datos['observacion'] : null,
                 'admin_id'    => $admin ? $admin->id : null,
                 'importado'   => false,
-            ]);
+            ] + array_intersect_key($extras, array_flip(MensualidadPago::COLUMNAS_EXTRA)));
 
             $fila = $this->fila_del_mes($client, $periodo);
 
@@ -495,9 +526,24 @@ class CobranzasMensualidadService
                 $this->recalcular_por_pagos($fila);
             }
 
-            return $this->avanzar_vencimiento_si_corresponde($client, $fila, $cerrar);
+            return ['pago' => $pago, 'avance' => $this->avanzar_vencimiento_si_corresponde($client, $fila, $cerrar)];
         });
+    }
 
+    /**
+     * La mitad de red de `registrar_pago()`: si el vencimiento se adelantó de verdad, le avisa al sistema del cliente.
+     * Va SIEMPRE fuera de toda transacción. Nunca tira excepción (el camino de red tiene su try/catch adentro de
+     * ClientMensualidadSyncService).
+     *
+     * `sincronizado` sólo dice que el HTTP anduvo; `aplicado_fecha` es lo que el cliente confirmó de la fecha.
+     *
+     * @param Client $client
+     * @param array  $avance El `avance` de `registrar_pago_en_base()`.
+     *
+     * @return array{vencimiento_avanzado: array<string, mixed>, aplicado_fecha: bool|null, sync: array<string, mixed>|null}
+     */
+    public function avisar_al_cliente(Client $client, array $avance): array
+    {
         $vencimiento_avanzado = [
             'ocurrio'                => $avance['ocurrio'],
             'nueva_fecha'            => $avance['nueva_fecha'],
@@ -505,14 +551,10 @@ class CobranzasMensualidadService
             'motivo_no_sincronizado' => null,
             'motivo'                 => $avance['motivo'],
         ];
+        $sincronizado = null;
 
-        /* Best-effort, YA FUERA de la transacción (misma filosofía que `traer_del_cliente()`/
-         * `actualizar_en_cliente()`: se degradan solas): si el adelanto ocurrió de verdad, recién
-         * ahí vale la pena avisarle al sistema del cliente. Si el cliente no soporta
-         * sincronización, el pago y la fecha ya quedaron guardados en admin igual (la transacción
-         * de arriba ya cerró); lo único que no pasa es el aviso, y eso se informa acá para que no
-         * sea un silencio. Nunca tira excepción (el camino de red está en try/catch adentro de
-         * ClientMensualidadSyncService), así que no hace falta un try/catch acá tampoco. */
+        /* Best-effort, YA FUERA de la transacción: si el cliente no soporta sincronización, el pago y la fecha ya
+         * quedaron guardados en admin igual; lo único que no pasa es el aviso, y eso se informa para que no sea un silencio. */
         if ($avance['ocurrio']) {
             // Sin bloqueo: registrar un pago no bloquea ni desbloquea el sistema del cliente (P4).
             $sincronizado = $this->sync_service->actualizar_en_cliente($client, false);
@@ -522,10 +564,11 @@ class CobranzasMensualidadService
             }
         }
 
-        $resultado = $this->estado_del_mes($client, $periodo);
-        $resultado['vencimiento_avanzado'] = $vencimiento_avanzado;
-
-        return $resultado;
+        return [
+            'vencimiento_avanzado' => $vencimiento_avanzado,
+            'aplicado_fecha'       => $sincronizado !== null && isset($sincronizado['aplicado']['fecha']) ? (bool) $sincronizado['aplicado']['fecha'] : null,
+            'sync'                 => $sincronizado,
+        ];
     }
 
     /**
@@ -616,6 +659,8 @@ class CobranzasMensualidadService
     {
         $periodo = $pago->periodo;
         $pago->delete();
+        // El comprobante es propio de ESTE pago (nombre independiente): borrarlo no toca el de ningún otro.
+        app(Mensualidad\ComprobanteDeMensualidadStore::class)->borrar($pago);
 
         $fila = MensualidadPeriodo::where('client_id', $client->id)->where('periodo', $periodo)->first();
 
