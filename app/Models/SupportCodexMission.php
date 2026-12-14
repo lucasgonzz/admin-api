@@ -24,6 +24,7 @@ class SupportCodexMission extends Model
             $result += ['mission' => $this->mission, 'mission_hash' => $this->mission_hash,
                 'scope_confirmed_message_id' => $this->scope_confirmed_message_id,
                 'origin_message_id' => $this->origin_message_id === null ? null : (int) $this->origin_message_id,
+                'feature_dispatch_key' => $this->feature_dispatch_key,
                 'manual_start_requested' => $this->local_mission_request_id !== null];
         }
         return $result;

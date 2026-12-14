@@ -8,7 +8,6 @@ use App\Mail\ComercioCityMail;
 use App\Mail\ComercioCityMailPayload;
 use App\Mail\Helpers\RechazosDeCorreoHelper;
 use App\Models\SupportCodexMission;
-use App\Models\SupportCodexOperation;
 use App\Models\SupportFeatureDispatchAudit;
 use App\Models\SupportMessage;
 use App\Models\SupportTicket;
@@ -23,14 +22,14 @@ class AuditoriaDeFuncionalidadDeSoporteService
     private const MAILER = 'support_monitor';
 
     /**
-     * Comprueba el tramo del pedido contra la escalación real. El llamador bloquea el ticket y
+     * Recibe el límite real de la conversación validado por el llamador, que bloquea el ticket y
      * guarda el inicio en la misma transacción. La cola database comparte esa transacción.
      */
-    public function registrar(SupportCodexMission $mission, SupportCodexOperation $operation): SupportFeatureDispatchAudit
+    public function registrar(SupportCodexMission $mission, int $last_message_id): SupportFeatureDispatchAudit
     {
         $auditoria = SupportFeatureDispatchAudit::firstOrCreate(['support_codex_mission_id' => $mission->id], [
             'first_message_id' => $mission->origin_message_id,
-            'last_message_id' => $operation->message_id,
+            'last_message_id' => $last_message_id,
             'status' => 'pending',
         ]);
 

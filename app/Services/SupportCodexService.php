@@ -424,7 +424,7 @@ class SupportCodexService
             // El helper debe verificar esta capacidad ANTES de pedir el modo nuevo: un admin
             // anterior ignoraría el campo y ejecutaría el resume que consume la consulta.
             // Coordinación de horarios (contrato C4, 25/11/2026): apagada por configuración, sus capacidades salen en false.
-            'capabilities' => ['feature_autostart' => true, 'mission_owner_notice' => true, 'multiple_missions' => true, 'upgrade_confirmation_message' => true, 'upgrade_reconfirmation' => SupportUpgradeCoordination::enabled(), 'overnight_upgrade' => SupportUpgradeCoordination::enabled(), 'mission_started_notice' => true, 'coordinated_maintenance' => SupportMaintenancePolicy::available() && SupportUpgradeCoordination::enabled(), 'support_store_upgrade' => SupportMaintenancePolicy::available(), 'mission_progress' => true, 'continue_pending' => true, 'mission_started' => true, 'feature_handoff_closure' => true, 'human_review_action' => true, 'migration_blocked_handoff' => true, 'whatsapp_catalog_import' => true, 'human_approval' => true, 'recover_dispatch' => true, 'natural_thanks_closure' => true, 'outbound_attachments' => true, 'upgrade_window' => SupportUpgradeCoordination::enabled(), 'mission_fix_evidence' => true, 'upgrade_agreement' => SupportUpgradeCoordination::enabled(), 'scheduled_upgrade' => SupportScheduledUpgradeService::enabled(), 'verification_fallback' => SupportScheduledUpgradeService::enabled(), 'prueba_import' => $capacidades_de_prueba['prueba_import'], 'prueba_import_resolver' => $capacidades_de_prueba['prueba_import_resolver'],
+            'capabilities' => ['feature_autostart' => true, 'feature_handoff_independent' => true, 'mission_owner_notice' => true, 'multiple_missions' => true, 'upgrade_confirmation_message' => true, 'upgrade_reconfirmation' => SupportUpgradeCoordination::enabled(), 'overnight_upgrade' => SupportUpgradeCoordination::enabled(), 'mission_started_notice' => true, 'coordinated_maintenance' => SupportMaintenancePolicy::available() && SupportUpgradeCoordination::enabled(), 'support_store_upgrade' => SupportMaintenancePolicy::available(), 'mission_progress' => true, 'continue_pending' => true, 'mission_started' => true, 'feature_handoff_closure' => true, 'human_review_action' => true, 'migration_blocked_handoff' => true, 'whatsapp_catalog_import' => true, 'human_approval' => true, 'recover_dispatch' => true, 'natural_thanks_closure' => true, 'outbound_attachments' => true, 'upgrade_window' => SupportUpgradeCoordination::enabled(), 'mission_fix_evidence' => true, 'upgrade_agreement' => SupportUpgradeCoordination::enabled(), 'scheduled_upgrade' => SupportScheduledUpgradeService::enabled(), 'verification_fallback' => SupportScheduledUpgradeService::enabled(), 'prueba_import' => $capacidades_de_prueba['prueba_import'], 'prueba_import_resolver' => $capacidades_de_prueba['prueba_import_resolver'],
                 'soporte_import' => $soporte_activo, 'soporte_import_resolver' => $soporte_activo,
                 'soporte_import_stock_existente' => $soporte_activo,
                 // Misión cruzada importaciones-de-martin (11/11/2026): la planilla derivada del PDF del dueño, el Excel
@@ -2032,17 +2032,19 @@ class SupportCodexService
                 $case->local_mission_claim_token = $known->local_mission_claim_token;
             }
             $case->save();
-            // Una escalación posterior no cambia la evidencia de un despacho ya confirmado.
-            $evidencia = [];
-            if ($case->mission_started_at === null) {
-                $evidencia = [
-                    'origin_message_id' => $input['origin_message_id'] ?? null,
-                    'escalation_operation_id' => SupportCodexOperation::where('operation_id', $input['operation_id'])->value('id'),
-                ];
+            // Un acuse posterior no cambia el pedido ya registrado por el carril independiente.
+            if ($known === null || $known->feature_dispatch_key === null) {
+                $evidencia = [];
+                if ($case->mission_started_at === null) {
+                    $evidencia = [
+                        'origin_message_id' => $input['origin_message_id'] ?? null,
+                        'escalation_operation_id' => SupportCodexOperation::where('operation_id', $input['operation_id'])->value('id'),
+                    ];
+                }
+                SupportCodexMission::capture($case, array_filter($evidencia + [
+                    'mission_type' => $input['mission_type'] ?? null, 'scope_confirmed_message_id' => $input['scope_confirmed_message_id'] ?? null,
+                ], function ($value) { return $value !== null; }));
             }
-            SupportCodexMission::capture($case, array_filter($evidencia + [
-                'mission_type' => $input['mission_type'] ?? null, 'scope_confirmed_message_id' => $input['scope_confirmed_message_id'] ?? null,
-            ], function ($value) { return $value !== null; }));
             $case->confirmation_due_at = null;
             $ticket->escalated_at = now();
             $ticket->escalation_reason = $case->mission_started_at !== null
@@ -2403,6 +2405,65 @@ class SupportCodexService
         return $mission;
     }
 
+    /**
+     * Persiste un pedido confirmado con la reserva vigente. El acuse sigue su propio carril:
+     * puede necesitar aprobación o una plantilla mientras el encargo ya queda listo para lanzar.
+     */
+    public function feature_handoff(int $id, array $input): array
+    {
+        $result = DB::transaction(function () use ($id, $input) {
+            $ticket = SupportTicket::whereKey($id)->lockForUpdate()->firstOrFail();
+            $texto = trim($input['mission']);
+            $hash = hash('sha256', $texto);
+            $mission = SupportCodexMission::where('support_ticket_id', $id)->where('feature_dispatch_key', $input['operation_id'])->first();
+            if ($mission !== null) {
+                // Un reintento de lectura puede llegar después de que el acuse haya consumido la reserva.
+                if (! hash_equals($mission->feature_dispatch_key, $input['operation_id']) || ! hash_equals($mission->mission_hash, $hash)
+                    || (int) $mission->origin_message_id !== (int) $input['origin_message_id']
+                    || (int) $mission->scope_confirmed_message_id !== (int) $input['scope_confirmed_message_id']
+                    || (int) $mission->scope_confirmed_message_id !== (int) $input['expected_message_id']) {
+                    $this->fail(409, 'operation_conflict', 'La clave de despacho corresponde a otro alcance.');
+                }
+                return ['mission_id' => (int) $mission->id, 'ticket' => $this->context($ticket, null, (int) $mission->id)];
+            }
+
+            // Reusa el control del turno y la confirmación, sin exigir ventana ni verificar el envío del acuse.
+            $case = $this->assert_current($ticket, $input + ['action' => 'escalar'], false);
+            $this->assert_feature_scope($ticket, $input + ['mission_type' => 'funcionalidad']);
+            if ($this->es_cliente_de_ensayo($ticket)) {
+                $this->fail(409, 'disabled_or_ineligible', 'Ese negocio de ensayo no inicia misiones automáticamente.');
+            }
+            $mission = SupportCodexMission::where('support_ticket_id', $id)->where('mission_hash', $hash)->first();
+            if ($mission !== null && ($mission->feature_dispatch_key === null || $mission->mission_started_at !== null
+                    || $mission->completed_at !== null || $mission->local_mission_request_id !== null
+                    || (int) $mission->origin_message_id !== (int) $input['origin_message_id']
+                    || (int) $mission->scope_confirmed_message_id >= (int) $input['scope_confirmed_message_id'])) {
+                $this->fail(409, 'operation_conflict', 'El mismo encargo ya está registrado con otra clave.');
+            }
+            $this->bind_thread($case, $input['thread_id']);
+            $case->save();
+
+            // El mismo alcance pendiente puede requerir una confirmación posterior si llegó otro
+            // entrante antes del inicio. La nueva clave sustituye la autorización anterior.
+            $mission = $mission ?? new SupportCodexMission([
+                'support_ticket_id' => $id,
+                'mission_type' => 'funcionalidad',
+                'mission' => $texto,
+                'mission_hash' => $hash,
+                'origin_message_id' => (int) $input['origin_message_id'],
+            ]);
+            $mission->fill([
+                'scope_confirmed_message_id' => (int) $input['scope_confirmed_message_id'],
+                'feature_dispatch_key' => $input['operation_id'],
+            ])->save();
+
+            return ['mission_id' => (int) $mission->id, 'ticket' => $this->context($ticket, $case, (int) $mission->id)];
+        });
+        Cache::forget(EscenaService::CACHE_KEY);
+
+        return $result;
+    }
+
     private function assert_feature_scope(SupportTicket $ticket, array $input): void
     {
         if (isset($input['origin_message_id'])) {
@@ -2419,7 +2480,7 @@ class SupportCodexService
         $confirmation = SupportMessage::where('support_ticket_id', $ticket->id)->where('sender_type', 'user')
             ->find($input['scope_confirmed_message_id'] ?? 0);
         $body = $confirmation === null ? '' : Str::ascii(mb_strtolower(trim((string) $confirmation->body)));
-        if ($confirmation === null || ! SupportMessage::cuenta_para_respuesta($confirmation)
+        if ($confirmation === null || ! SupportMessage::cuenta_para_respuesta($confirmation) || ! $ticket->mensaje_confiable_para_codex($confirmation)
             || (int) $confirmation->id !== (int) $input['expected_message_id']
             || strpos($body, '?') !== false || ! preg_match('/^(si\b|dale\b|confirmo\b|de acuerdo\b|exacto\b|correcto\b|asi\b|eso\b|perfecto\b)/u', $body)
             || preg_match('/\b(no|pero|falta|todavia)\b/u', $body)) {
@@ -2439,6 +2500,15 @@ class SupportCodexService
             $this->fail(409, 'invalid_feature_dispatch', 'La tarea no corresponde a una mejora confirmada para el inicio automático.');
         }
 
+        if ($mission->feature_dispatch_key !== null) {
+            if (! hash_equals($mission->feature_dispatch_key, $input['operation_id'])) {
+                $this->fail(409, 'invalid_feature_dispatch', 'La clave no corresponde al despacho de esta mejora.');
+            }
+
+            // El último mensaje del tramo es la confirmación real. El acuse puede seguir en borrador.
+            return app(AuditoriaDeFuncionalidadDeSoporteService::class)->registrar($mission, (int) $mission->scope_confirmed_message_id);
+        }
+
         // Ni el texto del caso ni el UUID presentado prueban una escalación: tiene que ser la operación exacta que
         // registró la misión, con la confirmación real y la última respuesta enviada como límite de la conversación.
         $operacion = SupportCodexOperation::where('support_ticket_id', $ticket->id)->where('operation_id', $input['operation_id'])
@@ -2448,7 +2518,7 @@ class SupportCodexService
             $this->fail(409, 'invalid_feature_dispatch', 'No se comprobó la escalación enviada para esta misión.');
         }
 
-        return app(AuditoriaDeFuncionalidadDeSoporteService::class)->registrar($mission, $operacion);
+        return app(AuditoriaDeFuncionalidadDeSoporteService::class)->registrar($mission, (int) $operacion->message_id);
     }
 
     /** Registra una tarea ya creada y, si corresponde, cierra el traspaso de una mejora. */
