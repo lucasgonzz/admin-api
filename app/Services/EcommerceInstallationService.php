@@ -834,7 +834,7 @@ class EcommerceInstallationService
         // (fuente primaria) con fallback a la tienda-api propia del cliente. $logo_source indica
         // de qué campo salió el logo ('tienda' u 'empresa') solo para trazabilidad en logs.
         // $meta_description alimenta VUE_APP_SITE_DESCRIPTION (grupo 270/04).
-        [$primary_color, $logo_url, $logo_source, $meta_description] = $this->fetch_online_configuration_branding();
+        [$primary_color, $logo_url, $logo_source, $meta_description, $background_color] = $this->fetch_online_configuration_branding();
 
         // b) .env del SPA: las 3 variables base que necesita tienda-spa para bootear más las dos
         // keys de Google Maps / Firebase que mergea build_spa_env_file_content() desde config
@@ -874,7 +874,7 @@ class EcommerceInstallationService
 
         // c) Patchea vue.config.js: themeColor + name dentro del bloque pwa. Idempotente: solo
         // reemplaza el valor de las líneas ya existentes (no agrega ni duplica líneas).
-        $this->patch_spa_vue_config($spa_build_path, $primary_color, $this->pwa_display_name());
+        $this->patch_spa_vue_config($spa_build_path, $primary_color, $this->pwa_display_name(), $background_color);
 
         // d) Íconos PWA: se regeneran SIEMPRE (con logo si hay, o con un ícono placeholder —
         // inicial del comercio sobre el color primario— si no hay), para que ningún cliente
@@ -1972,8 +1972,14 @@ class EcommerceInstallationService
      * Cada intento fallido se loguea en 'warning' explicitando la fuente y el motivo, para que un
      * cliente sin ningún logo quede visible en el log en vez de pasar desapercibido.
      *
-     * @return array{0: string, 1: string|null, 2: string|null, 3: string}
-     *         [primary_color, logo_url|null, logo_source|null, meta_description]
+     * El 5.º elemento es el color de FONDO de la app instalada (PWA), ya resuelto con
+     * `EcommerceDistCustomizer::resolve_background_color()` (color propio, si no el de la plantilla,
+     * si no blanco). Sale de la misma fuente que ganó; si ganó una empresa-api vieja (que todavía no
+     * informa el fondo) se consulta la tienda-api SÓLO para el fondo (misma base de datos: no se
+     * mezclan datos de dos comercios). Los otros cuatro elementos no cambian.
+     *
+     * @return array{0: string, 1: string|null, 2: string|null, 3: string, 4: string}
+     *         [primary_color, logo_url|null, logo_source|null, meta_description, background_color]
      */
     protected function fetch_online_configuration_branding(): array
     {
@@ -1983,13 +1989,21 @@ class EcommerceInstallationService
         // 1) Fuente primaria: empresa-api del cliente.
         $empresa_branding = $this->fetch_branding_from_empresa_api();
         if ($empresa_branding !== null) {
-            return $this->resolve_branding_from_source($empresa_branding, $default_color, 'empresa-api');
+            /** Fondo ya resuelto: de empresa-api si lo informa, si no de la tienda-api. */
+            $background_color = $this->resolve_background_for_empresa_source($empresa_branding);
+
+            return $this->resolve_branding_from_source($empresa_branding, $default_color, 'empresa-api', $background_color);
         }
 
         // 2) Fuente secundaria (fallback): tienda-api del propio cliente.
         $tienda_branding = $this->fetch_branding_from_tienda_api();
         if ($tienda_branding !== null) {
-            return $this->resolve_branding_from_source($tienda_branding, $default_color, 'tienda-api');
+            $background_color = EcommerceDistCustomizer::resolve_background_color(
+                $tienda_branding['background_color'],
+                $tienda_branding['online_template_slug']
+            );
+
+            return $this->resolve_branding_from_source($tienda_branding, $default_color, 'tienda-api', $background_color);
         }
 
         // 3) Ninguna de las dos fuentes respondió: color por defecto, sin logo.
@@ -2000,7 +2014,45 @@ class EcommerceInstallationService
             'warning'
         );
 
-        return [$default_color, null, null, ''];
+        return [$default_color, null, null, '', EcommerceDistCustomizer::FONDO_POR_DEFECTO];
+    }
+
+    /**
+     * Fondo de la app instalada cuando la fuente que ganó es empresa-api.
+     *
+     * - empresa-api nueva (`background_color` presente, aunque sea null/''): se usa su fondo y su
+     *   plantilla, sin otra llamada.
+     * - empresa-api vieja (no trae la clave = `null`): se consulta la tienda-api sólo por el fondo.
+     * - Si tampoco responde: blanco, con un warning para que quede visible en el log del deploy.
+     *
+     * @param  array<string, string|null>  $empresa_branding  Salida de `fetch_branding_from_empresa_api()`.
+     * @return string  Un color hex válido.
+     */
+    protected function resolve_background_for_empresa_source(array $empresa_branding): string
+    {
+        if ($empresa_branding['background_color'] !== null) {
+            return EcommerceDistCustomizer::resolve_background_color(
+                $empresa_branding['background_color'],
+                $empresa_branding['online_template_slug']
+            );
+        }
+
+        $tienda_branding = $this->fetch_branding_from_tienda_api();
+        if ($tienda_branding !== null) {
+            return EcommerceDistCustomizer::resolve_background_color(
+                $tienda_branding['background_color'],
+                $tienda_branding['online_template_slug']
+            );
+        }
+
+        $this->log(
+            'compile_spa',
+            'Sin color de fondo de la tienda (empresa-api no lo informa y tienda-api no respondió); '
+            . 'el arranque de la app queda en ' . EcommerceDistCustomizer::FONDO_POR_DEFECTO,
+            'warning'
+        );
+
+        return EcommerceDistCustomizer::FONDO_POR_DEFECTO;
     }
 
     /**
@@ -2008,7 +2060,9 @@ class EcommerceInstallationService
      * Reusa el mismo patrón de autenticación server-to-server que SyncClientEmployeesFromEmpresaService
      * (header X-Admin-Api-Key + ClientEmpresaApiUrlResolver).
      *
-     * @return array{logo_url: string, image_url: string, primary_color: string, meta_description: string}|null
+     * @return array{logo_url: string, image_url: string, primary_color: string, meta_description: string, background_color: string|null, online_template_slug: string|null}|null
+     *         `background_color` y `online_template_slug` son null cuando la respuesta no trae la clave
+     *         (empresa-api vieja: "esta fuente no sabe") y '' cuando la trae vacía ("sabe y no hay").
      *         Null si no se pudo resolver la URL, falta api_key, o la llamada HTTP falló/no fue exitosa.
      */
     protected function fetch_branding_from_empresa_api(): ?array
@@ -2082,6 +2136,10 @@ class EcommerceInstallationService
             // Descripción para las etiquetas Open Graph del ecommerce (grupo 270/01). Si no vino
             // en el payload de empresa-api, se propaga vacía (el prompt 03 ya la trata como opcional).
             'meta_description' => isset($branding['meta_description']) ? trim((string) $branding['meta_description']) : '',
+            // Colores de la app instalada (misión pwa-colores-tienda). Null = empresa-api vieja que no
+            // trae la clave; '' = la trae pero sin valor.
+            'background_color'     => array_key_exists('background_color', $branding) ? trim((string) $branding['background_color']) : null,
+            'online_template_slug' => array_key_exists('online_template_slug', $branding) ? trim((string) $branding['online_template_slug']) : null,
         ];
     }
 
@@ -2092,7 +2150,7 @@ class EcommerceInstallationService
      * desplegada, así que esta llamada típicamente falla; en una re-ejecución (update) con
      * tienda-api ya viva, sí trae el color/logo reales.
      *
-     * @return array{logo_url: string, image_url: string, primary_color: string, meta_description: string}|null
+     * @return array{logo_url: string, image_url: string, primary_color: string, meta_description: string, background_color: string, online_template_slug: string}|null
      *         Null si falta api_url/user_id o la llamada HTTP falló/no fue exitosa.
      */
     protected function fetch_branding_from_tienda_api(): ?array
@@ -2151,6 +2209,9 @@ class EcommerceInstallationService
             // GET /api/commerce/{id} de tienda-api carga la relación online_configuration completa
             // (sin lista de columnas), así que la columna meta_description viaja sola (grupo 270/04).
             'meta_description' => isset($online_configuration['meta_description']) ? trim((string) $online_configuration['meta_description']) : '',
+            // Colores de la app instalada (misión pwa-colores-tienda): el fondo elegido y el slug de la plantilla.
+            'background_color'     => isset($online_configuration['background_color']) ? trim((string) $online_configuration['background_color']) : '',
+            'online_template_slug' => isset($online_configuration['online_template']['slug']) ? trim((string) $online_configuration['online_template']['slug']) : '',
         ];
     }
 
@@ -2159,14 +2220,20 @@ class EcommerceInstallationService
      * cadena logo_url -> image_url -> null y color -> default, y deja el log de éxito/aviso.
      * El color y el logo siempre salen de la misma fuente que respondió (nunca se mezclan).
      *
-     * @param  array{logo_url: string, image_url: string, primary_color: string, meta_description: string}  $branding
+     * @param  array<string, string|null>  $branding  Branding crudo de la fuente (logo_url, image_url,
+     *                                                 primary_color, meta_description, ...).
      * @param  string  $default_color
      * @param  string  $source_label  'empresa-api' o 'tienda-api', solo para el mensaje de log.
-     * @return array{0: string, 1: string|null, 2: string|null, 3: string}
-     *         [primary_color, logo_url|null, logo_source|null, meta_description]
+     * @param  string  $background_color  Fondo de la app ya resuelto (se agrega como 5.º elemento y al log).
+     * @return array{0: string, 1: string|null, 2: string|null, 3: string, 4: string}
+     *         [primary_color, logo_url|null, logo_source|null, meta_description, background_color]
      */
-    protected function resolve_branding_from_source(array $branding, string $default_color, string $source_label): array
-    {
+    protected function resolve_branding_from_source(
+        array $branding,
+        string $default_color,
+        string $source_label,
+        string $background_color = EcommerceDistCustomizer::FONDO_POR_DEFECTO
+    ): array {
         /** Color: el de la fuente si vino, si no el color por defecto (con warning). */
         $primary_color = $branding['primary_color'];
         if ($primary_color === '') {
@@ -2191,11 +2258,11 @@ class EcommerceInstallationService
         }
 
         if ($logo_source !== null) {
-            $this->log('compile_spa', "Branding resuelto desde {$source_label} — color: {$primary_color} | logo: {$logo_source}");
+            $this->log('compile_spa', "Branding resuelto desde {$source_label} — color: {$primary_color} | logo: {$logo_source} | fondo: {$background_color}");
         } else {
             $this->log(
                 'compile_spa',
-                "Branding resuelto desde {$source_label} — color: {$primary_color} | sin logo disponible",
+                "Branding resuelto desde {$source_label} — color: {$primary_color} | sin logo disponible | fondo: {$background_color}",
                 'warning'
             );
         }
@@ -2205,7 +2272,7 @@ class EcommerceInstallationService
         // al momento de escribirla al .env (grupo 270/04).
         $meta_description = isset($branding['meta_description']) ? $branding['meta_description'] : '';
 
-        return [$primary_color, $logo_url, $logo_source, $meta_description];
+        return [$primary_color, $logo_url, $logo_source, $meta_description, $background_color];
     }
 
     /**
@@ -2237,10 +2304,14 @@ class EcommerceInstallationService
      * @param  string  $spa_build_path
      * @param  string  $theme_color
      * @param  string  $display_name
+     * @param  string|null  $background_color  Fondo de la app instalada. Si viene, pisa la línea
+     *                                          `background_color:` del manifest (misión pwa-colores-tienda);
+     *                                          null = no se toca (los comandos son exactamente los de siempre).
      * @return void
-     * @throws \RuntimeException  Si el archivo no tiene exactamente una línea "name:".
+     * @throws \RuntimeException  Si el archivo no tiene exactamente una línea "name:", o (con fondo) más de
+     *                            una línea "background_color:".
      */
-    protected function patch_spa_vue_config(string $spa_build_path, string $theme_color, string $display_name)
+    protected function patch_spa_vue_config(string $spa_build_path, string $theme_color, string $display_name, ?string $background_color = null)
     {
         $vue_config_file = $spa_build_path . '/vue.config.js';
 
@@ -2257,6 +2328,31 @@ class EcommerceInstallationService
             );
         }
 
+        // Con fondo: cuántas líneas `background_color:` hay. 1 = se pisa; 0 = un master viejo de la tienda
+        // que todavía no la trae (se avisa y se sigue); más de 1 = el sed pisaría una equivocada.
+        $patch_background = false;
+        if ($background_color !== null) {
+            $background_line_count = (int) trim($this->exec_build_ssh(
+                'compile_spa',
+                'grep -c ' . escapeshellarg('^[[:space:]]*background_color:') . ' ' . escapeshellarg($vue_config_file) . ' || true',
+                false
+            ));
+            if ($background_line_count > 1) {
+                throw new \RuntimeException(
+                    'vue.config.js tiene ' . $background_line_count . ' lineas "background_color:" (se esperaba 1 como maximo). '
+                    . 'El patch del fondo de la PWA reemplazaria mas de una linea. Revisar tienda-spa/vue.config.js.'
+                );
+            }
+            if ($background_line_count === 0) {
+                $this->log(
+                    'compile_spa',
+                    'vue.config.js no tiene la linea "background_color:" (tienda-spa vieja): la app instalada arranca con el fondo de fabrica, no con ' . $background_color,
+                    'warning'
+                );
+            }
+            $patch_background = $background_line_count === 1;
+        }
+
         $theme_color_escaped = $this->escape_sed_replacement($theme_color);
         $display_name_escaped = $this->escape_sed_replacement($display_name);
 
@@ -2270,10 +2366,18 @@ class EcommerceInstallationService
             'sed -i ' . escapeshellarg('s/^\\(\\s*\\)name:.*/\\1name: "' . $display_name_escaped . '",/')
             . ' ' . escapeshellarg($vue_config_file)
         );
+        if ($patch_background) {
+            $this->exec_build_ssh(
+                'compile_spa',
+                'sed -i ' . escapeshellarg('s/^\\(\\s*\\)background_color:.*/\\1background_color: "' . $this->escape_sed_replacement($background_color) . '",/')
+                . ' ' . escapeshellarg($vue_config_file)
+            );
+        }
 
         $this->log(
             'compile_spa',
-            "vue.config.js patcheado — themeColor: {$theme_color} | name: {$display_name}",
+            "vue.config.js patcheado — themeColor: {$theme_color} | name: {$display_name}"
+            . ($patch_background ? " | background_color: {$background_color}" : ''),
             'success'
         );
     }
