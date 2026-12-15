@@ -292,7 +292,7 @@ trait ArtefactosDeReleaseDeTienda
             }
 
             // a) Branding en vivo, con la misma cadena de fuentes que la vía vieja.
-            list($primary_color, $logo_url, $logo_source, $meta_description) = $this->fetch_online_configuration_branding();
+            list($primary_color, $logo_url, $logo_source, $meta_description, $background_color) = $this->fetch_online_configuration_branding();
 
             // b) Las variables de config.js: la MISMA fuente que el .env de la vía vieja.
             $api_url_for_env = $this->get_ecommerce_api_url_for_env();
@@ -312,25 +312,18 @@ trait ArtefactosDeReleaseDeTienda
             // c) Íconos PWA y og:image: mismos scripts node, en la carpeta de esta corrida.
             $this->tienda_generar_branding($logo_url, $primary_color, $site_name, $branding_dir);
 
-            // d) Personalización local del zip del release.
-            $default_color = trim((string) config('services.deploy_tienda.default_theme_color', '#c5111d'));
-            $tokens        = EcommerceDistCustomizer::site_tokens(
-                $env_vars['VUE_APP_SITE_NAME'],
-                $env_vars['VUE_APP_SITE_DESCRIPTION'],
-                $env_vars['VUE_APP_SITE_URL'],
-                $primary_color,
-                $default_color
-            );
-
+            // d) Personalización local del zip del release (tokens, config.js, branding y fondo del manifest).
             $destino = storage_path('app/deployments/tienda_dist_' . $uuid . '.zip');
             // El sello de ESTE deploy (mismo formato que VUE_APP_ICONS_VERSION de la vía vieja): hace
             // que el service worker y el precache cambien en cada corrida aunque la versión sea la
             // misma, así un cambio de branding le llega a quien ya tiene la tienda instalada.
-            $resumen = (new EcommerceDistCustomizer())->customize(
+            $resumen = $this->tienda_personalizar_dist(
                 $dist_release,
                 $destino,
-                $tokens,
+                $env_vars,
                 $config_vars,
+                $primary_color,
+                $background_color,
                 $branding_dir,
                 date('YmdHis')
             );
@@ -341,7 +334,8 @@ trait ArtefactosDeReleaseDeTienda
             $this->log(
                 $step,
                 'Dist de la versión ' . $this->tienda_version->version . ' personalizado para la tienda: '
-                . count($resumen['tokens']) . ' tokens reemplazados (color ' . $tokens[EcommerceDistCustomizer::TOKEN_THEME_COLOR]
+                . count($resumen['tokens']) . ' tokens reemplazados (color ' . $resumen['theme_color']
+                . ', fondo ' . $resumen['background_color']
                 . '), config.js con ' . count($resumen['claves_config_js']) . ' claves y '
                 . (int) $resumen['archivos_de_branding'] . ' archivos de branding. Sello de deploy ' . $resumen['sello']
                 . ' en ' . (int) $resumen['urls_selladas'] . ' URLs de íconos/manifest, en service-worker.js y en '
@@ -354,6 +348,58 @@ trait ArtefactosDeReleaseDeTienda
             }
             $this->tienda_borrar_carpeta_local($branding_dir);
         }
+    }
+
+    /**
+     * Personaliza el zip del release para la tienda: arma los tokens con el color primario (barra de
+     * la app), llama a `EcommerceDistCustomizer::customize()` con el fondo de la app instalada y
+     * devuelve su resumen. Está separado de `tienda_artefacto_compile_spa()` porque esa etapa baja el
+     * release de GitHub (no simulable en un test): así el cableado de colores se prueba con un zip
+     * armado a mano.
+     *
+     * @param  string                $dist_release      Zip del release ya bajado.
+     * @param  string                $destino           Ruta del zip personalizado a crear.
+     * @param  array<string, mixed>  $env_vars          Variables del SPA (`build_spa_env_vars()`): nombre, descripción y URL.
+     * @param  array<string, mixed>  $config_vars       Variables de `config.js`.
+     * @param  string                $primary_color     Color primario del branding (barra: `theme_color`).
+     * @param  string                $background_color  Fondo ya resuelto (`background_color` del manifest).
+     * @param  string                $branding_dir      Carpeta con los íconos y la og:image generados.
+     * @param  string                $sello             Sello de este deploy.
+     * @return array<string, mixed>  Resumen de `customize()` más `theme_color` (el primario normalizado).
+     *
+     * @throws \RuntimeException  Si la personalización frena (ver `EcommerceDistCustomizer`).
+     */
+    protected function tienda_personalizar_dist(
+        string $dist_release,
+        string $destino,
+        array $env_vars,
+        array $config_vars,
+        string $primary_color,
+        string $background_color,
+        string $branding_dir,
+        string $sello
+    ): array {
+        $default_color = trim((string) config('services.deploy_tienda.default_theme_color', '#c5111d'));
+        $tokens        = EcommerceDistCustomizer::site_tokens(
+            $env_vars['VUE_APP_SITE_NAME'],
+            $env_vars['VUE_APP_SITE_DESCRIPTION'],
+            $env_vars['VUE_APP_SITE_URL'],
+            $primary_color,
+            $default_color
+        );
+
+        $resumen = (new EcommerceDistCustomizer())->customize(
+            $dist_release,
+            $destino,
+            $tokens,
+            $config_vars,
+            $branding_dir,
+            $sello,
+            $background_color
+        );
+        $resumen['theme_color'] = $tokens[EcommerceDistCustomizer::TOKEN_THEME_COLOR];
+
+        return $resumen;
     }
 
     /**
