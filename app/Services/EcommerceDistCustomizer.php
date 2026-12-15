@@ -69,6 +69,21 @@ final class EcommerceDistCustomizer
     /** Color de tema si el branding no trae uno válido (el mismo default de `vue.config.js`). */
     const COLOR_POR_DEFECTO = '#c5111d';
 
+    /**
+     * Fondo de la app instalada si la tienda no tiene un color de fondo válido ni su plantilla trae uno.
+     *
+     * ⚠️ COPIA DELIBERADA de `tienda-spa/src/helpers/online_configuration_theme.js`
+     * (`default_theme_colors` y `background_color_por_plantilla`): tienen que cambiar juntas, porque el
+     * fondo de la pantalla de arranque de la app tiene que ser el mismo que pinta la tienda.
+     */
+    const FONDO_POR_DEFECTO = '#FFFFFF';
+
+    /** Fondo por plantilla (slug de `online_template`) cuando la tienda no eligió uno propio. */
+    const FONDOS_POR_PLANTILLA = ['comerciocity' => '#EDEDED'];
+
+    /** Forma válida de un color de fondo: `#RGB` o `#RRGGBB` (la misma regla que `normalize_hex_color` de la tienda). */
+    const PATRON_COLOR_DE_FONDO = '/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/';
+
     /** Nombre si el comercio no tiene ninguno (el mismo fallback de `vue.config.js`). */
     const NOMBRE_POR_DEFECTO = 'Tienda';
 
@@ -227,6 +242,65 @@ final class EcommerceDistCustomizer
         }
 
         return self::COLOR_POR_DEFECTO;
+    }
+
+    /**
+     * Resuelve el color de fondo de la app instalada con la MISMA regla que la tienda
+     * (`online_configuration_theme.js`): el color propio si es `#RGB`/`#RRGGBB`, si no el de la
+     * plantilla, si no blanco.
+     *
+     * @param  string|null  $color          Color de fondo crudo de la configuración online (puede ser null).
+     * @param  string|null  $template_slug  Slug de la plantilla online (`comerciocity`, `moderno`, ...).
+     * @return string  Un color hex válido, nunca vacío.
+     */
+    public static function resolve_background_color(?string $color, ?string $template_slug): string
+    {
+        $color = trim((string) $color);
+        if (preg_match(self::PATRON_COLOR_DE_FONDO, $color) === 1) {
+            return $color;
+        }
+
+        $slug = trim((string) $template_slug);
+        if ($slug !== '' && array_key_exists($slug, self::FONDOS_POR_PLANTILLA)) {
+            return self::FONDOS_POR_PLANTILLA[$slug];
+        }
+
+        return self::FONDO_POR_DEFECTO;
+    }
+
+    /**
+     * Fija `background_color` en un `manifest.json` ya con los tokens reemplazados. Si la clave no
+     * estaba, la agrega; el resto de las claves queda igual.
+     *
+     * @param  string  $json   Contenido del manifest (objeto JSON).
+     * @param  string  $color  Color hex `#RGB` o `#RRGGBB`.
+     * @return string  El manifest con el fondo, con acentos y barras sin escapar.
+     *
+     * @throws \RuntimeException  Si el color no es un hex válido, si el JSON no es un objeto o si no se
+     *                            puede volver a codificar.
+     */
+    public static function set_manifest_background_color(string $json, string $color): string
+    {
+        if (preg_match(self::PATRON_COLOR_DE_FONDO, $color) !== 1) {
+            throw new \RuntimeException(
+                'El color de fondo «' . $color . '» no es un hex válido (#RGB o #RRGGBB): no se escribe en manifest.json.'
+            );
+        }
+
+        // Como objeto (no array): un `{}` vacío tiene que seguir siendo `{}` al volver a codificar.
+        $manifest = json_decode($json);
+        if (! is_object($manifest)) {
+            throw new \RuntimeException('manifest.json no es un objeto JSON: no se le puede fijar el color de fondo.');
+        }
+
+        $manifest->background_color = $color;
+
+        $codificado = json_encode($manifest, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        if ($codificado === false) {
+            throw new \RuntimeException('No se pudo volver a codificar manifest.json con el fondo: ' . json_last_error_msg());
+        }
+
+        return $codificado;
     }
 
     /**
@@ -486,10 +560,14 @@ final class EcommerceDistCustomizer
      *                                               `ARCHIVOS_DE_BRANDING`, en sus rutas relativas.
      * @param  string|null            $sello         Sello de ESTE deploy (ver la sección "El sello de
      *                                               deploy y el service worker"). Null = `date('YmdHis')`.
+     * @param  string|null            $manifest_background_color  Color de fondo (`#RGB`/`#RRGGBB`) que se
+     *                                               escribe en `background_color` del manifest. Null = no se
+     *                                               toca el fondo (el manifest queda como con 6 argumentos).
      * @return array<string, mixed>  Resumen: `archivos_de_branding` (cuántos se pisaron),
      *                               `config_js_bytes`, `claves_config_js`, `tokens` (los
      *                               reemplazados), `sello`, `urls_selladas` y `precache_manifest`
-     *                               (el nombre nuevo del archivo de precache).
+     *                               (el nombre nuevo del archivo de precache) y `background_color`
+     *                               (el fondo escrito en el manifest, o null).
      *
      * @throws \RuntimeException  Ante cualquiera de los frenos del docblock de la clase.
      */
@@ -499,7 +577,8 @@ final class EcommerceDistCustomizer
         array $tokens,
         array $config_vars,
         string $branding_dir,
-        ?string $sello = null
+        ?string $sello = null,
+        ?string $manifest_background_color = null
     ): array {
         if (! class_exists(\ZipArchive::class)) {
             throw new \RuntimeException(
@@ -510,6 +589,13 @@ final class EcommerceDistCustomizer
         $sello = $sello === null ? date('YmdHis') : trim($sello);
         if (preg_match(self::PATRON_SELLO, $sello) !== 1) {
             throw new \RuntimeException('El sello de deploy «' . $sello . '» no es válido (letras, números, punto, guion; hasta 64).');
+        }
+
+        // El fondo se valida ANTES de copiar nada: un color roto no tiene que dejar ni un zip a medias.
+        if ($manifest_background_color !== null && preg_match(self::PATRON_COLOR_DE_FONDO, $manifest_background_color) !== 1) {
+            throw new \RuntimeException(
+                'El color de fondo «' . $manifest_background_color . '» no es un hex válido (#RGB o #RRGGBB).'
+            );
         }
 
         if (! is_file($source_zip)) {
@@ -533,8 +619,8 @@ final class EcommerceDistCustomizer
         }
 
         try {
-            $resumen = $this->customize_copy($target_zip, $tokens, $config_vars, $branding, $sello);
-            $this->verify_result($target_zip, $branding, $sello);
+            $resumen = $this->customize_copy($target_zip, $tokens, $config_vars, $branding, $sello, $manifest_background_color);
+            $this->verify_result($target_zip, $branding, $sello, $manifest_background_color);
         } catch (\Throwable $e) {
             if (is_file($target_zip)) {
                 @unlink($target_zip);
@@ -554,11 +640,19 @@ final class EcommerceDistCustomizer
      * @param  array<string, mixed>   $config_vars  Variables de `config.js`.
      * @param  array<string, string>  $branding     Ruta en el zip => ruta local.
      * @param  string                 $sello        Sello de este deploy (ya validado).
+     * @param  string|null            $manifest_background_color  Fondo del manifest, o null para no tocarlo.
      * @return array<string, mixed>
      *
      * @throws \RuntimeException
      */
-    private function customize_copy(string $zip_path, array $tokens, array $config_vars, array $branding, string $sello): array
+    private function customize_copy(
+        string $zip_path,
+        array $tokens,
+        array $config_vars,
+        array $branding,
+        string $sello,
+        ?string $manifest_background_color = null
+    ): array
     {
         $zip = new \ZipArchive();
         if ($zip->open($zip_path) !== true) {
@@ -606,6 +700,11 @@ final class EcommerceDistCustomizer
             // 3) manifest.json: tokens escapados como string JSON, y el JSON validado.
             $manifest = $this->read_entry($zip, $nombres[self::ARCHIVO_MANIFEST]);
             $manifest = self::replace_tokens_in_json($manifest, $tokens);
+            // 3 antes) El fondo de la pantalla de arranque de la app instalada: se escribe ACÁ, antes de
+            // calcular la revision del precache, para que el md5 sea el del manifest final.
+            if ($manifest_background_color !== null) {
+                $manifest = self::set_manifest_background_color($manifest, $manifest_background_color);
+            }
             $this->assert_without_leftovers($manifest, self::ARCHIVO_MANIFEST);
             $this->write_entry($zip, $nombres[self::ARCHIVO_MANIFEST], $manifest);
 
@@ -670,6 +769,7 @@ final class EcommerceDistCustomizer
             'sello'                => $sello,
             'urls_selladas'        => $urls_selladas,
             'precache_manifest'    => $nombre_precache_nuevo,
+            'background_color'     => $manifest_background_color,
         ];
     }
 
@@ -728,11 +828,12 @@ final class EcommerceDistCustomizer
      * @param  string                 $zip_path
      * @param  array<string, string>  $branding  Ruta en el zip => ruta local.
      * @param  string                 $sello     Sello de este deploy.
+     * @param  string|null            $manifest_background_color  Si vino, el manifest final tiene que traerlo.
      * @return void
      *
      * @throws \RuntimeException
      */
-    private function verify_result(string $zip_path, array $branding, string $sello): void
+    private function verify_result(string $zip_path, array $branding, string $sello, ?string $manifest_background_color = null): void
     {
         $zip = new \ZipArchive();
         if ($zip->open($zip_path) !== true) {
@@ -748,6 +849,18 @@ final class EcommerceDistCustomizer
                 }
                 $finales[$archivo] = $this->read_entry($zip, $nombre);
                 $this->assert_without_leftovers($finales[$archivo], $archivo);
+            }
+
+            // 0) Si se pidió un fondo, el manifest que se va a subir lo tiene.
+            if ($manifest_background_color !== null) {
+                $manifest_final = json_decode($finales[self::ARCHIVO_MANIFEST]);
+                if (! is_object($manifest_final)
+                    || ! isset($manifest_final->background_color)
+                    || $manifest_final->background_color !== $manifest_background_color) {
+                    throw new \RuntimeException(
+                        'manifest.json no quedó con background_color ' . $manifest_background_color . ': la app instalada arrancaría con otro fondo.'
+                    );
+                }
             }
 
             // a) El ?v= de íconos y manifest lleva el sello, y ningún otro ?v= lo tiene.
