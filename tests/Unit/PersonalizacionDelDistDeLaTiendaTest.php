@@ -740,4 +740,175 @@ class PersonalizacionDelDistDeLaTiendaTest extends TestCase
 
         $this->assertSame(['/index.html' => 'nuevo', '/a.js' => 'otro'], EcommerceDistCustomizer::precache_revisions($nuevo));
     }
+
+    /* ------------------------------------------------------------------------------------------
+     | Fondo de la app instalada (misión pwa-colores-tienda, 15/12/2026)
+     |----------------------------------------------------------------------------------------- */
+
+    /**
+     * Entradas de un release como el publicado hoy (1.7.0 y anteriores): el plugin PWA deja
+     * `background_color` en `#000000`, y el nombre trae acentos y una barra para probar el escapado.
+     * El precache se arma con el md5 del manifest CON tokens, como en el zip real.
+     *
+     * @param bool $con_fondo  False = un manifest sin la clave `background_color`.
+     *
+     * @return array{0: array<string, string>, 1: string}  Entradas del zip y manifest original.
+     */
+    private function entradas_con_fondo_negro(bool $con_fondo = true): array
+    {
+        $manifest = [
+            'name'        => '__CC_SITE_NAME__',
+            'short_name'  => '__CC_SITE_NAME__',
+            'theme_color' => '__CC_THEME_COLOR__',
+            'icons'       => [
+                ['src' => './img/icons/android-chrome-192x192.png', 'sizes' => '192x192', 'type' => 'image/png'],
+            ],
+            'start_url'   => '.',
+            'display'     => 'standalone',
+        ];
+        if ($con_fondo) {
+            $manifest['background_color'] = '#000000';
+        }
+        $manifest_json = json_encode($manifest, JSON_UNESCAPED_SLASHES);
+
+        $entradas                     = $this->entradas_de_release();
+        $entradas['manifest.json']    = $manifest_json;
+        $entradas[self::PRECACHE_DEL_RELEASE] = str_replace(
+            md5($this->manifest_json()),
+            md5($manifest_json),
+            $entradas[self::PRECACHE_DEL_RELEASE]
+        );
+
+        return [$entradas, $manifest_json];
+    }
+
+    /**
+     * Corre `customize` con el fondo como 7.º argumento y devuelve el zip resultante.
+     *
+     * @param array<string, string> $entradas
+     * @param string|null           $fondo
+     *
+     * @return string
+     */
+    private function personalizar_con_fondo(array $entradas, ?string $fondo): string
+    {
+        $tokens  = EcommerceDistCustomizer::site_tokens('Café Ñandú/Sur', '', 'https://sur.com.ar', '#1a2B3c', '#c5111d');
+        $destino = $this->dir . DIRECTORY_SEPARATOR . 'salida' . DIRECTORY_SEPARATOR . 'tienda_dist.zip';
+        (new EcommerceDistCustomizer())->customize(
+            $this->zip_de_release($entradas),
+            $destino,
+            $tokens,
+            $this->config_vars(),
+            $this->carpeta_de_branding(),
+            '20261215101500',
+            $fondo
+        );
+
+        return $destino;
+    }
+
+    /** CA1: el fondo se resuelve igual que `online_configuration_theme.js` de la tienda. */
+    public function test_el_fondo_se_resuelve_como_en_la_tienda(): void
+    {
+        $this->assertSame('#123456', EcommerceDistCustomizer::resolve_background_color('#123456', 'moderno'));
+        $this->assertSame('#AbC', EcommerceDistCustomizer::resolve_background_color(' #AbC ', null));
+        $this->assertSame('#EDEDED', EcommerceDistCustomizer::resolve_background_color(null, 'comerciocity'));
+        $this->assertSame('#FFFFFF', EcommerceDistCustomizer::resolve_background_color('', 'clasico'));
+        $this->assertSame('#EDEDED', EcommerceDistCustomizer::resolve_background_color('#12345678', 'comerciocity'), '8 dígitos no vale.');
+        $this->assertSame('#FFFFFF', EcommerceDistCustomizer::resolve_background_color('red', null));
+        $this->assertSame('#fff', EcommerceDistCustomizer::resolve_background_color('#fff', 'constructor'));
+        $this->assertSame('#FFFFFF', EcommerceDistCustomizer::resolve_background_color(null, 'constructor'));
+    }
+
+    /** CA2: el manifest sale con el fondo de la tienda, sin tocar el resto, con el precache al día. */
+    public function test_el_manifest_sale_con_el_fondo_de_la_tienda(): void
+    {
+        list($entradas, $manifest_original) = $this->entradas_con_fondo_negro();
+
+        $zip      = $this->personalizar_con_fondo($entradas, '#EDEDED');
+        $contenido = (string) $this->leer($zip, 'manifest.json');
+        $manifest = json_decode($contenido, true);
+
+        $esperado = json_decode(
+            EcommerceDistCustomizer::replace_tokens_in_json(
+                $manifest_original,
+                EcommerceDistCustomizer::site_tokens('Café Ñandú/Sur', '', 'https://sur.com.ar', '#1a2B3c', '#c5111d')
+            ),
+            true
+        );
+        $esperado['background_color'] = '#EDEDED';
+
+        $this->assertSame('#EDEDED', $manifest['background_color']);
+        $this->assertSame('Café Ñandú/Sur', $manifest['name']);
+        $this->assertEquals($esperado, $manifest, 'El resto de las claves queda idéntico.');
+        $this->assertStringNotContainsString('\u00', $contenido, 'El nombre no se escapa a \\uXXXX.');
+        $this->assertStringNotContainsString('\/', $contenido, 'Las barras no se escapan.');
+
+        $revisiones = EcommerceDistCustomizer::precache_revisions($this->precache_de($zip)[1]);
+        $this->assertSame(md5($contenido), $revisiones['/manifest.json'], 'El precache lleva el md5 del manifest FINAL.');
+    }
+
+    /** CA2: si el manifest del release no traía la clave, queda agregada. */
+    public function test_el_fondo_se_agrega_si_el_manifest_no_lo_traia(): void
+    {
+        list($entradas) = $this->entradas_con_fondo_negro(false);
+
+        $manifest = json_decode((string) $this->leer($this->personalizar_con_fondo($entradas, '#EDEDED'), 'manifest.json'), true);
+
+        $this->assertSame('#EDEDED', $manifest['background_color']);
+    }
+
+    /** CA3: con 6 argumentos (como el carril B) el manifest queda byte a byte como hoy. */
+    public function test_sin_fondo_el_manifest_queda_como_hoy(): void
+    {
+        list($entradas, $manifest_original) = $this->entradas_con_fondo_negro();
+        $tokens = EcommerceDistCustomizer::site_tokens('Café Ñandú/Sur', '', 'https://sur.com.ar', '#1a2B3c', '#c5111d');
+
+        $zip = $this->personalizar_con_fondo($entradas, null);
+
+        $this->assertSame(
+            EcommerceDistCustomizer::replace_tokens_in_json($manifest_original, $tokens),
+            (string) $this->leer($zip, 'manifest.json')
+        );
+        $this->assertStringContainsString('"background_color":"#000000"', (string) $this->leer($zip, 'manifest.json'));
+
+        // Y con 6 argumentos de verdad (sin el 7.º), igual.
+        $destino = $this->dir . DIRECTORY_SEPARATOR . 'seis' . DIRECTORY_SEPARATOR . 'tienda_dist.zip';
+        (new EcommerceDistCustomizer())->customize(
+            $this->zip_de_release($entradas),
+            $destino,
+            $tokens,
+            $this->config_vars(),
+            $this->carpeta_de_branding(),
+            '20261215101500'
+        );
+        $this->assertSame(
+            (string) $this->leer($zip, 'manifest.json'),
+            (string) $this->leer($destino, 'manifest.json')
+        );
+    }
+
+    /** CA3: un fondo inválido frena y no deja el zip de destino. */
+    public function test_un_fondo_invalido_frena_y_no_deja_zip(): void
+    {
+        list($entradas) = $this->entradas_con_fondo_negro();
+        $destino = $this->dir . DIRECTORY_SEPARATOR . 'salida' . DIRECTORY_SEPARATOR . 'tienda_dist.zip';
+
+        try {
+            $this->personalizar_con_fondo($entradas, 'azul');
+            $this->fail('Un fondo que no es hex tiene que frenar la corrida.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('azul', $e->getMessage());
+        }
+
+        $this->assertFileDoesNotExist($destino);
+    }
+
+    /** CA3: un manifest que no es un objeto JSON frena. */
+    public function test_un_manifest_que_no_es_objeto_frena(): void
+    {
+        $this->expectException(\RuntimeException::class);
+
+        EcommerceDistCustomizer::set_manifest_background_color('[]', '#fff');
+    }
 }
