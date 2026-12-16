@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Helpers\AdminApiPublicUrl;
 use App\Models\Client;
 use App\Models\ClientApi;
 use Illuminate\Support\Carbon;
@@ -99,6 +100,15 @@ class ClientAdminSyncClaveService extends ClientInboundKeySyncService
 
     /** La variable del `.env` de empresa-api con la clave que ESE sistema le manda al admin (cliente → admin). */
     const VARIABLE_SALIDA = 'ADMIN_API_OUTBOUND_KEY';
+
+    /** Base pública del Admin que usa el sistema del cliente. */
+    public const VARIABLE_URL_IMPRESION = 'ADMIN_PRINT_AGENT_ADMIN_URL';
+
+    /** Credencial saliente que sólo usa el canal de impresión. */
+    public const VARIABLE_CLAVE_IMPRESION = 'ADMIN_PRINT_AGENT_ADMIN_KEY';
+
+    /** Identidad de la carpeta desplegada, que nunca se copia desde otro frente. */
+    public const VARIABLE_FRENTE_IMPRESION = 'ADMIN_API_CLIENT_FRONT_ID';
 
     /** Salida: el `.env` tiene la variable con algún valor. */
     const SALIDA_CARGADA = 'cargada';
@@ -684,6 +694,87 @@ class ClientAdminSyncClaveService extends ClientInboundKeySyncService
                 $sub->whereNull('inbound_api_key')->orWhereRaw("TRIM(inbound_api_key) = ''");
             })
             ->update(['inbound_api_key' => $nueva]);
+    }
+
+    /**
+     * Prepara el frente donde va a quedar instalado el sistema para consultar el cierre de impresión.
+     * Usa la credencial saliente persistida y conserva los valores locales cargados.
+     * @param Client $client Comercio asociado al despliegue.
+     * @param ClientApi $front Frente destino, incluso cuando es el activo.
+     * @return array{written: array, warning: string|null} Nombres solamente, sin valores.
+     */
+    public function provision_print_upgrade_front(Client $client, ClientApi $front): array
+    {
+        if ((int) $front->client_id !== (int) $client->id
+            || $this->motivo_de_path_no_confiable($front, '') !== null
+            || $this->es_la_raiz_de_la_cuenta_compartida($this->env_ssh_service->get_api_path($front))) {
+            return ['written' => [], 'warning' => 'El frente destino no es una carpeta validada de este comercio.'];
+        }
+
+        // Si el .env declara el dueño, debe ser el mismo que el Admin asignó a este cliente.
+        $original = $this->env_ssh_service->read_env_raw_for($front);
+        $environment = $this->env_ssh_service->parse_env_content($original);
+        $env_owner = trim((string) ($environment[self::VARIABLE_DEL_DUENO] ?? ''));
+        if ($env_owner !== '' && $env_owner !== trim((string) $client->user_id)) {
+            return ['written' => [], 'warning' => 'El dueño del .env del destino no coincide con el de Admin.'];
+        }
+
+        // La URL canónica incluye /public cuando Admin se sirve en hosting compartido.
+        $admin_url = AdminApiPublicUrl::base();
+        if (!$this->is_safe_print_admin_base($admin_url)) {
+            return ['written' => [], 'warning' => 'Admin carece de una URL pública HTTPS válida para este canal.'];
+        }
+
+        // Se lee la clave vigente en la base antes de decidir si se puede completar el destino.
+        $persisted_key = trim((string) Client::query()->whereKey($client->id)->value('inbound_api_key'));
+        $existing_key = trim((string) ($environment[self::VARIABLE_CLAVE_IMPRESION] ?? ''));
+        if ($existing_key !== '' && !hash_equals($persisted_key, $existing_key)) {
+            return ['written' => [], 'warning' => 'La clave de impresión del frente difiere de la registrada. Se conservó la configuración existente.'];
+        }
+
+        // La URL dedicada y la identidad del frente se derivan exclusivamente del despliegue.
+        $additions = [];
+        if (($environment[self::VARIABLE_URL_IMPRESION] ?? '') !== $admin_url) {
+            $additions[self::VARIABLE_URL_IMPRESION] = $admin_url;
+        }
+        if ($existing_key === '') {
+            $additions[self::VARIABLE_CLAVE_IMPRESION] = $persisted_key !== ''
+                ? $persisted_key : $this->generar_y_guardar_la_clave_de_salida($client);
+        }
+        if ((string) ($environment[self::VARIABLE_FRENTE_IMPRESION] ?? '') !== (string) $front->id) {
+            $additions[self::VARIABLE_FRENTE_IMPRESION] = (string) $front->id;
+        }
+
+        if ($additions !== [] && !$this->env_ssh_service->write_env_vars_if_unchanged_for(
+            $front, hash('sha256', $original), $additions, 'impresion-' . now()->format('Ymd-His-u')
+        )) {
+            return ['written' => [], 'warning' => 'El .env cambió durante la preparación. Se conservó la edición concurrente.'];
+        }
+
+        return ['written' => array_keys($additions), 'warning' => null];
+    }
+
+    /**
+     * Comprueba que la base pública canónica sea HTTPS y utilizable como prefijo de la ruta.
+     * @param string $url Base que sale de AdminApiPublicUrl.
+     * @return bool
+     */
+    private function is_safe_print_admin_base(string $url): bool
+    {
+        // Acepta prefijos literales, por ejemplo /public, y descarta cambios de ruta o credenciales.
+        $parts = parse_url($url);
+        if (filter_var($url, FILTER_VALIDATE_URL) === false || !is_array($parts)
+            || ($parts['scheme'] ?? null) !== 'https' || empty($parts['host'])
+            || filter_var($parts['host'], FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) === false
+            || array_intersect(['user', 'pass', 'query', 'fragment'], array_keys($parts))) {
+            return false;
+        }
+
+        // La URL que ve la aplicación debe permanecer en el mismo par host/prefijo anunciado.
+        $path = $parts['path'] ?? '';
+
+        return preg_match('~\A(?:/[a-zA-Z0-9_.-]+)*\z~', $path) === 1
+            && preg_match('~(?:^|/)\.{1,2}(?:/|$)~', $path) === 0;
     }
 
     /* ==============================================================================================

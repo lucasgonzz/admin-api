@@ -447,6 +447,72 @@ class EnvSshService
     }
 
     /**
+     * Respalda y aplica variables sólo si sigue vigente el .env que leyó el llamador.
+     * Mantiene chequeo y reemplazo en un único comando remoto, bajo el lock del aprovisionamiento.
+     * @param array<string, string> $vars Variables a reemplazar, sin comillas.
+     * @return bool False si cambió el .env entre lectura y escritura.
+     */
+    public function write_env_vars_if_unchanged_for(ClientApi $client_api, string $expected, array $vars, string $timestamp): bool
+    {
+        if (!preg_match('/\A[a-f0-9]{64}\z/', $expected) || !preg_match('/\A[a-zA-Z0-9-]+\z/', $timestamp)) {
+            throw new \InvalidArgumentException('La revisión o el identificador del respaldo del .env es inválido.');
+        }
+
+        $this->connect_for($client_api);
+        $env_file = $this->get_api_path($client_api) . '/.env';
+        $temp_file = $env_file . '.cc-env-' . bin2hex(random_bytes(8));
+        $env = $this->escape_remote_arg($env_file);
+        $temp = $this->escape_remote_arg($temp_file);
+        $backup = $this->escape_remote_arg($env_file . '.bak-' . $timestamp);
+        $assert_revision = 'if [ "${revision%% *}" != ' . $expected . ' ]; then echo ENV_CHANGED; exit 0; fi';
+
+        // Copia exacta del original para respaldar antes de modificar el temporal.
+        $commands = [
+            'umask 077',
+            'exec 9>' . $this->escape_remote_arg($env_file . '.cc-env.lock') . ' || exit 1',
+            'flock -w 2 9 || exit 1',
+            'revision=$(sha256sum < ' . $env . ') || exit 1',
+            $assert_revision,
+            'trap ' . $this->escape_remote_arg('rm -f ' . $temp) . ' EXIT',
+            'cp -p ' . $env . ' ' . $temp . ' || exit 1',
+            'revision=$(sha256sum < ' . $temp . ') || exit 1',
+            $assert_revision,
+            'cp -p ' . $temp . ' ' . $backup . ' || exit 1',
+        ];
+
+        foreach ($vars as $key => $value) {
+            if (!preg_match('/\A[A-Za-z_][A-Za-z0-9_]*\z/', $key)) {
+                throw new \InvalidArgumentException('La operación contiene un nombre de variable de .env inválido.');
+            }
+            $this->assert_valor_escribible($key, $value);
+
+            // Aplica las variables sobre el temporal y conserva las líneas ajenas a la operación.
+            $formatted = $this->format_env_value($value);
+            $grep = 'grep -q ' . $this->escape_remote_arg('^' . $key . '=') . ' ' . $temp;
+            $replace = $this->escape_remote_arg('s|^' . $key . '=.*|' . $key . '=' . $this->escape_sed_replacement($formatted) . '|');
+            $append = $this->build_append_command($temp_file, $key . '=' . $formatted);
+            $commands[] = 'if ' . $grep . '; then sed -i ' . $replace . ' ' . $temp
+                . '; else ' . $append . '; fi || exit 1';
+        }
+
+        // Detecta también una edición externa que haya ocurrido preparando el reemplazo.
+        $commands[] = 'revision=$(sha256sum < ' . $env . ') || exit 1';
+        $commands[] = $assert_revision;
+        $commands[] = 'mv -f ' . $temp . ' ' . $env . ' && echo ENV_WRITTEN';
+
+        $result = trim($this->exec_remoto(implode("\n", $commands), 'actualizar el .env bajo control de revisión'));
+        if ($result === 'ENV_CHANGED') {
+            return false;
+        }
+        if ($result !== 'ENV_WRITTEN') {
+            throw new \RuntimeException('No se confirmó la actualización condicional del .env.');
+        }
+        $this->assert_escritura_aplicada($env_file, $vars);
+
+        return true;
+    }
+
+    /**
      * Borra el config cacheado de la API de esa ClientApi (`bootstrap/cache/config.php`), para que Laravel vuelva a leer el `.env`.
      *
      * 🔴 POR QUÉ. Con el config cacheado, un cambio en el `.env` NO se lee: la variable que se acaba de escribir no tiene
