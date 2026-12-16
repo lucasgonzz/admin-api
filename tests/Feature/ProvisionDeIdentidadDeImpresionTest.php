@@ -13,6 +13,8 @@ use Tests\TestCase;
 
 class ProvisionDeIdentidadDeImpresionTest extends TestCase
 {
+    use DatabaseTransactions;
+
     /** @var string URL pública canónica del Admin sintético, incluido el prefijo de shared. */
     private const ADMIN = 'https://api-admin.comerciocity.test/public';
 
