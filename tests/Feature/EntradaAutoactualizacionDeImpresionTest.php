@@ -45,7 +45,15 @@ class EntradaAutoactualizacionDeImpresionTest extends TestCase
         $this->query($client, $active, '9.237.0')->assertOk()->assertExactJson(['upgrade_id' => null]);
         $this->query($client, $active)->assertOk()->assertExactJson(['upgrade_id' => $upgrade->uuid]);
 
-        $this->upgrade($client, $old, ['deployment_status' => 'paused_post_tasks', 'status' => 'pendiente']);
+        // Un pendiente que nunca arrancó no invalida el último cierre comprobable.
+        $this->upgrade($client, $old, ['deployment_started_at' => null, 'deployment_status' => null, 'status' => 'pendiente']);
+        $this->query($client, $active)->assertOk()->assertExactJson(['upgrade_id' => $upgrade->uuid]);
+
+        // Si arrancó y falló, no resucita la señal de un cierre anterior aunque siga la versión.
+        $last_attempt = $this->upgrade($client, $old, ['deployment_status' => 'paused_post_tasks', 'status' => 'pendiente']);
+        $this->query($client, $active)->assertOk()->assertExactJson(['upgrade_id' => null]);
+
+        $last_attempt->update(['deployment_status' => 'failed']);
         $this->query($client, $active)->assertOk()->assertExactJson(['upgrade_id' => null]);
     }
 
@@ -100,6 +108,7 @@ class EntradaAutoactualizacionDeImpresionTest extends TestCase
         return ClientVersionUpgrade::create($overrides + [
             'client_id' => $client->id, 'from_version_id' => $client->current_version_id,
             'to_version_id' => $client->current_version_id, 'target_client_api_id' => $api->id,
+            'deployment_started_at' => now(),
             'status' => 'terminada', 'deployment_status' => 'completed',
             'default_version_sync_status' => 'success', 'sistema_configurado_at' => now(), 'finished_at' => now(),
         ]);
@@ -108,10 +117,7 @@ class EntradaAutoactualizacionDeImpresionTest extends TestCase
     /** Simula la consulta que hace ERP con su propia clave de sincronización. */
     private function query(Client $client, ClientApi $api, string $version = self::VERSION)
     {
-        // El proceso de PHP observa /public en hosting compartido y raíz en VPS.
-        $base_url = $api->url . ($api->hosting_type === 'shared_hosting' ? '/public' : '');
-
-        return $this->getJson(self::PATH . '?' . http_build_query(['api_url' => $base_url, 'version' => $version]), [
+        return $this->getJson(self::PATH . '?' . http_build_query(['front_id' => $api->id, 'version' => $version]), [
             'X-Admin-Api-Key' => $client->inbound_api_key,
         ]);
     }
