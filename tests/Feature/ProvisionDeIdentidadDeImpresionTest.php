@@ -32,7 +32,7 @@ class ProvisionDeIdentidadDeImpresionTest extends TestCase
         $this->assertSame(40, strlen($saved_key));
         $this->assertSame([
             'ADMIN_SYNC_REQUIRE_API_KEY' => 'false',
-            'ADMIN_API_URL' => self::ADMIN,
+            'ADMIN_PRINT_AGENT_ADMIN_URL' => self::ADMIN,
             'ADMIN_API_OUTBOUND_KEY' => $saved_key,
             'ADMIN_API_CLIENT_FRONT_ID' => (string) $front->id,
         ], $env->read_env_for($front));
@@ -64,17 +64,48 @@ class ProvisionDeIdentidadDeImpresionTest extends TestCase
         $this->assertSame('clave-persistida', $env->read_env_for($front)['ADMIN_API_OUTBOUND_KEY']);
     }
 
-    /** La preparación automática no envía una credencial a un Admin por HTTP o ajeno. */
-    public function test_preserva_una_url_no_canonica_sin_agregarle_credenciales(): void
+    /** El canal nuevo dispone de /public aunque esté ausente en la URL general instalada. */
+    public function test_preserva_la_url_general_de_instalaciones_anteriores(): void
     {
-        $raw = "ADMIN_API_URL=http://desconocido.test\nADMIN_API_OUTBOUND_KEY=\n";
+        $legacy_url = 'https://api-admin.comerciocity.test';
+        $raw = "ADMIN_API_URL={$legacy_url}\nADMIN_API_OUTBOUND_KEY=\n";
         [$client, $front, $env] = $this->scenario($raw);
 
         (new ClientAdminSyncClaveService($env))->provision_print_upgrade_front($client, $front);
 
-        $this->assertSame($raw, $env->envs[$front->id]);
+        $values = $env->read_env_for($front);
+        $this->assertSame($legacy_url, $values['ADMIN_API_URL']);
+        $this->assertSame(self::ADMIN, $values['ADMIN_PRINT_AGENT_ADMIN_URL']);
+        $this->assertSame($client->fresh()->inbound_api_key, $values['ADMIN_API_OUTBOUND_KEY']);
+        $this->assertSame((string) $front->id, $values['ADMIN_API_CLIENT_FRONT_ID']);
+    }
+
+    /** Un cambio remoto que llega después de leer el archivo cancela la escritura prevista. */
+    public function test_respeta_una_credencial_cargada_mientras_prepara_el_frente(): void
+    {
+        $env = new class extends EnvSshServiceFake {
+            private $first_read = true;
+
+            public function read_env_raw_for(ClientApi $client_api): string
+            {
+                $contents = parent::read_env_raw_for($client_api);
+                if ($this->first_read) {
+                    $this->first_read = false;
+                    $this->envs[$client_api->id] = "ADMIN_API_OUTBOUND_KEY=credencial-cargada-en-paralelo\n";
+                }
+
+                return $contents;
+            }
+        };
+        [$client, $front] = $this->scenario("ADMIN_API_OUTBOUND_KEY=\n", $env);
+        $client->update(['inbound_api_key' => 'clave-persistida']);
+
+        $result = (new ClientAdminSyncClaveService($env))->provision_print_upgrade_front($client, $front);
+
+        $this->assertSame('credencial-cargada-en-paralelo', $env->read_env_for($front)['ADMIN_API_OUTBOUND_KEY']);
         $this->assertSame([], $env->operaciones);
-        $this->assertNull($client->fresh()->inbound_api_key);
+        $this->assertSame([], $result['written']);
+        $this->assertNotNull($result['warning']);
     }
 
     /** Comprueba que el paso ordinario se enganchó antes del sync legado y las migraciones. */
@@ -90,7 +121,7 @@ class ProvisionDeIdentidadDeImpresionTest extends TestCase
     }
 
     /** Arma un comercio que actualiza sobre su mismo frente y usa un .env en memoria. */
-    private function scenario(string $raw_env): array
+    private function scenario(string $raw_env, ?EnvSshServiceFake $env = null): array
     {
         // Los registros son exclusivos de la prueba y se revierten con la transacción.
         config(['services.admin_api.public_url' => self::ADMIN]);
@@ -103,7 +134,7 @@ class ProvisionDeIdentidadDeImpresionTest extends TestCase
         $client->update(['active_client_api_id' => $front->id]);
 
         // El fake conserva la verificación y el formateo sin abrir una conexión real.
-        $env = new EnvSshServiceFake();
+        $env = $env ?? new EnvSshServiceFake();
         $env->envs[$front->id] = $raw_env;
 
         return [$client, $front, $env];
