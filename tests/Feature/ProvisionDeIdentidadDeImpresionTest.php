@@ -33,7 +33,7 @@ class ProvisionDeIdentidadDeImpresionTest extends TestCase
         $this->assertSame([
             'ADMIN_SYNC_REQUIRE_API_KEY' => 'false',
             'ADMIN_PRINT_AGENT_ADMIN_URL' => self::ADMIN,
-            'ADMIN_API_OUTBOUND_KEY' => $saved_key,
+            'ADMIN_PRINT_AGENT_ADMIN_KEY' => $saved_key,
             'ADMIN_API_CLIENT_FRONT_ID' => (string) $front->id,
         ], $env->read_env_for($front));
         $this->assertSame([$front->id . ' backup', $front->id . ' escribir'], $env->operaciones);
@@ -47,28 +47,30 @@ class ProvisionDeIdentidadDeImpresionTest extends TestCase
     /** Reusa la credencial existente de Admin para un frente nuevo y preserva valores locales no vacíos. */
     public function test_reusa_la_clave_persistida_y_respeta_una_clave_distinta_cargada(): void
     {
-        [$client, $front, $env] = $this->scenario('ADMIN_API_URL=' . self::ADMIN . "\nADMIN_API_OUTBOUND_KEY=otra-clave\n");
+        [$client, $front, $env] = $this->scenario('ADMIN_API_URL=' . self::ADMIN . "\nADMIN_PRINT_AGENT_ADMIN_KEY=otra-clave\n");
         $client->update(['inbound_api_key' => 'clave-persistida']);
         $service = new ClientAdminSyncClaveService($env);
 
         $service->provision_print_upgrade_front($client, $front);
 
-        $this->assertSame('otra-clave', $env->read_env_for($front)['ADMIN_API_OUTBOUND_KEY']);
+        $this->assertSame('otra-clave', $env->read_env_for($front)['ADMIN_PRINT_AGENT_ADMIN_KEY']);
         $this->assertSame('clave-persistida', $client->fresh()->inbound_api_key);
 
         // Simula que el destino nuevo trae un marcador equivocado y todavía no tiene clave.
-        $env->envs[$front->id] = "ADMIN_API_CLIENT_FRONT_ID=9\nADMIN_API_OUTBOUND_KEY=\n";
+        $env->envs[$front->id] = "ADMIN_API_CLIENT_FRONT_ID=9\nADMIN_PRINT_AGENT_ADMIN_KEY=\n";
         $service->provision_print_upgrade_front($client, $front);
 
         $this->assertSame((string) $front->id, $env->read_env_for($front)['ADMIN_API_CLIENT_FRONT_ID']);
-        $this->assertSame('clave-persistida', $env->read_env_for($front)['ADMIN_API_OUTBOUND_KEY']);
+        $this->assertSame('clave-persistida', $env->read_env_for($front)['ADMIN_PRINT_AGENT_ADMIN_KEY']);
     }
 
-    /** El canal nuevo dispone de /public aunque esté ausente en la URL general instalada. */
-    public function test_preserva_la_url_general_de_instalaciones_anteriores(): void
+    /**
+     * El canal nuevo dispone de /public y credencial propia aunque permanezca una URL general anterior.
+     * @dataProvider URLs_generales_anteriores
+     */
+    public function test_preserva_la_url_general_de_instalaciones_anteriores(string $legacy_url): void
     {
-        $legacy_url = 'https://api-admin.comerciocity.test';
-        $raw = "ADMIN_API_URL={$legacy_url}\nADMIN_API_OUTBOUND_KEY=\n";
+        $raw = "ADMIN_API_URL={$legacy_url}\n";
         [$client, $front, $env] = $this->scenario($raw);
 
         (new ClientAdminSyncClaveService($env))->provision_print_upgrade_front($client, $front);
@@ -76,8 +78,17 @@ class ProvisionDeIdentidadDeImpresionTest extends TestCase
         $values = $env->read_env_for($front);
         $this->assertSame($legacy_url, $values['ADMIN_API_URL']);
         $this->assertSame(self::ADMIN, $values['ADMIN_PRINT_AGENT_ADMIN_URL']);
-        $this->assertSame($client->fresh()->inbound_api_key, $values['ADMIN_API_OUTBOUND_KEY']);
+        $this->assertArrayNotHasKey('ADMIN_API_OUTBOUND_KEY', $values);
+        $this->assertSame($client->fresh()->inbound_api_key, $values['ADMIN_PRINT_AGENT_ADMIN_KEY']);
         $this->assertSame((string) $front->id, $values['ADMIN_API_CLIENT_FRONT_ID']);
+    }
+
+    public function URLs_generales_anteriores(): array
+    {
+        return [
+            'instalación sin /public' => ['https://api-admin.comerciocity.test'],
+            'integración ajena por HTTP' => ['http://desconocido.test'],
+        ];
     }
 
     /** Un cambio remoto que llega después de leer el archivo cancela la escritura prevista. */
@@ -91,18 +102,18 @@ class ProvisionDeIdentidadDeImpresionTest extends TestCase
                 $contents = parent::read_env_raw_for($client_api);
                 if ($this->first_read) {
                     $this->first_read = false;
-                    $this->envs[$client_api->id] = "ADMIN_API_OUTBOUND_KEY=credencial-cargada-en-paralelo\n";
+                    $this->envs[$client_api->id] = "ADMIN_PRINT_AGENT_ADMIN_KEY=credencial-cargada-en-paralelo\n";
                 }
 
                 return $contents;
             }
         };
-        [$client, $front] = $this->scenario("ADMIN_API_OUTBOUND_KEY=\n", $env);
+        [$client, $front] = $this->scenario("ADMIN_PRINT_AGENT_ADMIN_KEY=\n", $env);
         $client->update(['inbound_api_key' => 'clave-persistida']);
 
         $result = (new ClientAdminSyncClaveService($env))->provision_print_upgrade_front($client, $front);
 
-        $this->assertSame('credencial-cargada-en-paralelo', $env->read_env_for($front)['ADMIN_API_OUTBOUND_KEY']);
+        $this->assertSame('credencial-cargada-en-paralelo', $env->read_env_for($front)['ADMIN_PRINT_AGENT_ADMIN_KEY']);
         $this->assertSame([], $env->operaciones);
         $this->assertSame([], $result['written']);
         $this->assertNotNull($result['warning']);
