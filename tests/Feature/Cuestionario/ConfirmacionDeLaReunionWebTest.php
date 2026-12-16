@@ -45,6 +45,7 @@ class ConfirmacionDeLaReunionWebTest extends BaseDelCuestionario
         $envio = $this->confirmacion_de($enviado['uuid']);
         $this->assertSame($enviado['telefono'], $envio->chat_telefono);
         $this->assertSame('programado', $envio->estado);
+        $this->assertTrue($envio->vence_at->equalTo(Carbon::parse($inicio, 'America/Argentina/Buenos_Aires')), 'Si la reunión empieza antes de las seis horas, ahí vence su confirmación.');
         $this->assertCount(1, $envio->burbujas);
         $this->assertStringContainsString('Hola Raúl', $envio->burbujas[0]);
         $this->assertStringContainsString((string) $reserva->json('turno.texto'), $envio->burbujas[0]);
