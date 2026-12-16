@@ -2,79 +2,37 @@
 
 namespace Tests\Feature\Cuestionario;
 
+use App\Jobs\ConfirmarReunionWebJob;
+use App\Models\AdminSetting;
 use App\Models\FollowupTemplate;
+use App\Models\LeadCuestionario;
 use App\Models\LeadMessage;
+use App\Models\WhatsappWebEnvio;
+use App\Services\Diagnostico\CuestionarioConversacionService;
+use App\Services\Prueba\PruebaSettings;
+use App\Services\WhatsappWeb\WhatsappWebColaService;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\Artisan;
 
-/**
- * La confirmación por WhatsApp de la videollamada reservada desde el cuestionario (misión formulario-calificacion-leads, criterio CA12
- * del PLAN; decisión D9).
- *
- * Al reservar, el lead recibe por WhatsApp la plantilla `cc_videollamada_lucas_web` (UTILITY, `es_AR`) con tres variables: `{{1}}` el
- * primer nombre, `{{2}}` el turno en texto y `{{3}}` «Entrás desde este link: <meet>» si quedó agendada con calendario, o «Lucas te
- * escribe por acá para confirmarte el horario.» si quedó a coordinar. El envío sale DESPUÉS de responder y sólo si la plantilla está
- * aprobada en Meta (el mismo gate que la confirmación de la demo de la landing): si no lo está, no sale nada y queda un evento en el hilo
- * que lo dice, para que Lucas sepa que el lead no recibió el mensaje. El aviso a Lucas ya lo da la tarea de la reunión.
- *
- * El comando `cuestionario:crear-plantilla` crea la plantilla en Meta; sin `--crear` sólo simula (no llama a Meta ni escribe filas).
- *
- * Hoy están EN ROJO: las rutas y el comando no existen.
- */
+/** La reserva inicia una confirmación en el mismo WhatsApp personal del diagnóstico. */
 class ConfirmacionDeLaReunionWebTest extends BaseDelCuestionario
 {
-    /** Nombre de la plantilla de la confirmación (PLAN §2). */
     private const PLANTILLA = 'cc_videollamada_lucas_web';
 
-    /** Cuerpo de la plantilla, como se crea en Meta. */
-    private const CUERPO = "Hola {{1}}, quedó agendada tu videollamada con Lucas de ComercioCity para el {{2}}. {{3}}\n\nSi necesitás cambiar el horario, respondé este mensaje.";
+    private const ORIGEN_CONFIRMACION = 'confirmacion_reunion';
 
-    /**
-     * Registra la plantilla en la tabla, aprobada por Meta o todavía en revisión.
-     *
-     * @param bool $aprobada
-     *
-     * @return FollowupTemplate
-     */
-    private function registrar_la_plantilla(bool $aprobada): FollowupTemplate
+    public function test_agendada_con_meet_sale_por_el_worker_del_personal_sin_usar_la_plantilla_principal(): void
     {
-        return FollowupTemplate::create([
+        $plantilla = FollowupTemplate::create([
             'template_name' => self::PLANTILLA,
             'estado'        => 'videollamada_lucas',
             'dia_numero'    => 0,
-            'body_template' => self::CUERPO,
+            'body_template' => 'Hola {{1}}, queda confirmada tu videollamada del {{2}}. {{3}}',
             'language_code' => 'es_AR',
-            'activa'        => $aprobada,
-            'meta_status'   => $aprobada ? 'APPROVED' : 'PENDING',
+            'activa'        => true,
+            'meta_status'   => 'APPROVED',
             'meta_category' => 'UTILITY',
         ]);
-    }
-
-    /**
-     * Cómo queda el texto de la plantilla con sus tres variables.
-     *
-     * @param array<int, string> $variables
-     *
-     * @return string
-     */
-    private function texto_con(array $variables): string
-    {
-        $texto = self::CUERPO;
-        foreach ($variables as $i => $valor) {
-            $texto = str_replace('{{' . ($i + 1) . '}}', $valor, $texto);
-        }
-
-        return $texto;
-    }
-
-    /**
-     * CA12. Con la plantilla aprobada y el turno agendado con calendario, sale UNA plantilla al teléfono del lead con el primer nombre, el
-     * texto del turno y «Entrás desde este link: <meet>», y el mensaje queda en el hilo (de sistema, con el id de WhatsApp).
-     *
-     * @return void
-     */
-    public function test_plantilla_aprobada_agendada(): void
-    {
-        $plantilla = $this->registrar_la_plantilla(true);
         $this->crear_a_lucas_para_la_reunion(true);
         $enviado = $this->enviar_y_obtener('calificado');
         $inicio  = $this->primer_horario_libre($enviado['uuid']);
@@ -82,75 +40,110 @@ class ConfirmacionDeLaReunionWebTest extends BaseDelCuestionario
         $reserva = $this->reservar_turno($enviado['uuid'], ['inicio' => $inicio]);
         $reserva->assertStatus(201);
         $this->assertSame('agendada', $reserva->json('estado'));
+        $this->assertSame(self::$MEET_DE_PRUEBA, $reserva->json('meet_url'));
 
-        $this->assertCount(1, $this->whatsapp->plantillas, 'Sale una sola plantilla de WhatsApp.');
-        $envio = $this->whatsapp->plantillas[0];
-        $this->assertSame($enviado['telefono'], $envio['to']);
-        $this->assertSame(self::PLANTILLA, $envio['template']);
-        $this->assertSame('es_AR', $envio['language']);
-        $this->assertSame(
-            ['Raúl', (string) $reserva->json('turno.texto'), 'Entrás desde este link: ' . self::$MEET_DE_PRUEBA],
-            $envio['variables'],
-            'Primer nombre, turno y link de Meet.'
-        );
+        $envio = $this->confirmacion_de($enviado['uuid']);
+        $this->assertSame($enviado['telefono'], $envio->chat_telefono);
+        $this->assertSame('programado', $envio->estado);
+        $this->assertCount(1, $envio->burbujas);
+        $this->assertStringContainsString('Hola Raúl', $envio->burbujas[0]);
+        $this->assertStringContainsString((string) $reserva->json('turno.texto'), $envio->burbujas[0]);
+        $this->assertStringContainsString(self::$MEET_DE_PRUEBA, $envio->burbujas[0]);
+        $this->assertSame([], $this->whatsapp->plantillas, 'La plantilla principal aprobada nunca se usa.');
+        $this->assertSame([], $this->whatsapp->textos);
+        $this->assertFalse(LeadMessage::query()->where('lead_id', $enviado['lead']->id)->where('followup_template_id', $plantilla->id)->exists());
+        $this->assertFalse(LeadMessage::query()->where('lead_id', $enviado['lead']->id)->where('system_message_kind', 'reunion_lucas_web')->exists());
 
-        $mensaje = LeadMessage::query()->where('lead_id', $enviado['lead']->id)->where('followup_template_id', $plantilla->id)->first();
-        $this->assertNotNull($mensaje, 'El mensaje queda en el hilo del lead.');
-        $this->assertSame('sistema', $mensaje->sender);
-        $this->assertSame('wamid.cuestionario.1', $mensaje->whatsapp_message_id);
-        $this->assertSame($this->texto_con($envio['variables']), $mensaje->content);
-        $this->assertFalse(LeadMessage::query()->where('lead_id', $enviado['lead']->id)->where('content', 'like', 'No salió el WhatsApp%')->exists());
+        $worker = app(WhatsappWebColaService::class)->reclamar('worker-personal-de-prueba');
+        $this->assertNotNull($worker);
+        $this->assertSame((int) $envio->id, $worker['id']);
+        $this->assertSame(self::ORIGEN_CONFIRMACION, $worker['origen']);
+        $this->assertSame($enviado['telefono'], $worker['telefono']);
+        $this->assertSame($envio->burbujas, $worker['burbujas']);
+
+        $cuestionario = LeadCuestionario::query()->findOrFail($envio->lead_cuestionario_id);
+        $ficha = app(CuestionarioConversacionService::class)->mostrar($cuestionario, null, 20);
+        $this->assertCount(1, $ficha['envios_web']);
+        $this->assertSame((int) $envio->id, $ficha['envios_web'][0]['id']);
+        $this->assertSame(self::ORIGEN_CONFIRMACION, $ficha['envios_web'][0]['origen']);
+        $this->assertSame('reclamado', $ficha['envios_web'][0]['estado']);
     }
 
-    /**
-     * CA12. Con la plantilla aprobada y el turno a coordinar (sin calendario), la tercera variable es «Lucas te escribe por acá para
-     * confirmarte el horario.» y no hay link.
-     *
-     * @return void
-     */
-    public function test_plantilla_aprobada_a_coordinar(): void
+    public function test_franja_sin_calendario_confirma_la_preferencia_aunque_no_haya_plantilla_ni_primer_contacto(): void
     {
-        $this->registrar_la_plantilla(true);
+        config(['cuestionario.primer_contacto.activo' => false]);
+        Carbon::setTestNow(Carbon::parse('2026-12-01 22:00:00', 'America/Argentina/Buenos_Aires'));
         $this->crear_a_lucas_para_la_reunion(false);
         $enviado = $this->enviar_y_obtener('calificado');
 
         $reserva = $this->reservar_turno($enviado['uuid'], ['dia' => '2026-12-03', 'franja' => 'tarde']);
         $reserva->assertStatus(201);
         $this->assertSame('a_coordinar', $reserva->json('estado'));
+        $this->assertNull($reserva->json('meet_url'));
 
-        $this->assertCount(1, $this->whatsapp->plantillas, 'Sale una sola plantilla de WhatsApp.');
-        $envio = $this->whatsapp->plantillas[0];
-        $this->assertSame($enviado['telefono'], $envio['to']);
-        $this->assertSame(self::PLANTILLA, $envio['template']);
-        $this->assertSame(
-            ['Raúl', (string) $reserva->json('turno.texto'), 'Lucas te escribe por acá para confirmarte el horario.'],
-            $envio['variables']
-        );
-        $this->assertStringNotContainsString('meet.google.com', implode(' ', $envio['variables']), 'Sin calendario no hay link.');
+        $envio = $this->confirmacion_de($enviado['uuid']);
+        $this->assertStringContainsString((string) $reserva->json('turno.texto'), $envio->burbujas[0]);
+        $this->assertStringContainsString('Lucas te escribe por acá para confirmarte el horario.', $envio->burbujas[0]);
+        $this->assertStringNotContainsString('meet.google.com', $envio->burbujas[0]);
+        $this->assertTrue($envio->programado_para->equalTo(Carbon::now()), 'La confirmación transaccional se programa al reservar, aun de noche.');
+        $this->assertTrue($envio->vence_at->equalTo(Carbon::now()->addHours(6)));
+        $this->assertSame([], $this->whatsapp->plantillas);
+        $this->assertSame([], $this->whatsapp->textos);
+        $this->assertFalse(LeadMessage::query()->where('lead_id', $enviado['lead']->id)->where('content', 'like', 'No salió el WhatsApp de confirmación%')->exists());
+        $reclamo = app(WhatsappWebColaService::class)->reclamar('worker-personal-de-prueba');
+        $this->assertNotNull($reclamo);
+        $this->assertSame((int) $envio->id, $reclamo['id']);
     }
 
-    /**
-     * CA12. Con la plantilla todavía sin aprobar (en revisión en Meta), NO sale ningún WhatsApp y queda UN evento en el hilo que dice «No
-     * salió el WhatsApp de confirmación…» con el motivo; la reserva igual se hizo (la pantalla y el Meet no dependen de Meta).
-     *
-     * @return void
-     */
-    public function test_sin_aprobar_deja_evento(): void
+    public function test_reserva_y_job_repetidos_no_duplican_la_confirmacion(): void
     {
-        $this->registrar_la_plantilla(false);
         $this->crear_a_lucas_para_la_reunion(false);
         $enviado = $this->enviar_y_obtener('calificado');
+        $turno = ['dia' => '2026-12-03', 'franja' => 'tarde'];
+
+        $this->reservar_turno($enviado['uuid'], $turno)->assertStatus(201);
+        $primera = $this->confirmacion_de($enviado['uuid']);
+        $this->reservar_turno($enviado['uuid'], $turno)->assertStatus(409);
+
+        $job = new ConfirmarReunionWebJob((int) $primera->lead_cuestionario_id);
+        $job->handle();
+
+        $this->assertSame((int) $primera->id, (int) $this->confirmacion_de($enviado['uuid'])->id);
+    }
+
+    public function test_un_ensayo_puede_reservar_sin_encolar_una_confirmacion(): void
+    {
+        FollowupTemplate::create([
+            'template_name' => self::PLANTILLA,
+            'estado'        => 'videollamada_lucas',
+            'dia_numero'    => 0,
+            'body_template' => 'Hola {{1}}, queda confirmada tu videollamada del {{2}}. {{3}}',
+            'language_code' => 'es_AR',
+            'activa'        => true,
+            'meta_status'   => 'APPROVED',
+            'meta_category' => 'UTILITY',
+        ]);
+        $this->crear_a_lucas_para_la_reunion(false);
+        $correo = 'ensayo-reunion-diagnostico@ejemplo.test';
+        AdminSetting::set(PruebaSettings::KEY_ENSAYO_CORREOS, $correo);
+        $enviado = $this->enviar_y_obtener('calificado', ['email' => $correo]);
+        $this->assertTrue($enviado['respuesta']->json('ensayo'));
 
         $this->reservar_turno($enviado['uuid'], ['dia' => '2026-12-03', 'franja' => 'tarde'])->assertStatus(201);
 
-        $this->assertSame([], $this->whatsapp->plantillas, 'Sin plantilla aprobada no se manda ninguna.');
+        $id = $this->fila_del_cuestionario($enviado['uuid'])->id;
+        $this->assertFalse(WhatsappWebEnvio::query()->where('lead_cuestionario_id', $id)->exists());
+        $this->assertSame([], $this->whatsapp->plantillas);
         $this->assertSame([], $this->whatsapp->textos);
+    }
 
-        $eventos = LeadMessage::query()->where('lead_id', $enviado['lead']->id)->where('content', 'like', 'No salió el WhatsApp de confirmación%')->get();
-        $this->assertCount(1, $eventos, 'Queda un evento que dice por qué no salió.');
-        $this->assertSame('sistema', $eventos[0]->sender);
-        $this->assertStringContainsString(self::PLANTILLA, (string) $eventos[0]->content, 'Nombra la plantilla.');
-        $this->assertStringContainsString('aprobad', (string) $eventos[0]->content, 'Dice que falta la aprobación.');
+    private function confirmacion_de(string $uuid): WhatsappWebEnvio
+    {
+        $id = $this->fila_del_cuestionario($uuid)->id;
+        $filas = WhatsappWebEnvio::query()->where('lead_cuestionario_id', $id)->where('origen', self::ORIGEN_CONFIRMACION)->get();
+        $this->assertCount(1, $filas, 'La reserva tiene una sola confirmación en la cola del WhatsApp personal.');
+
+        return $filas->first();
     }
 
     /**
