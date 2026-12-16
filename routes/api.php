@@ -346,6 +346,9 @@ Route::middleware('admin.inbound.strict')->prefix('inbound/agentes')->group(func
     Route::get('soporte/{uuid}', 'Api\InboundAgentesController@conversacion')->whereUuid('uuid');
 });
 
+// La credencial de ERP identifica al único comercio del que se consulta un despliegue confirmado.
+Route::middleware('admin.inbound.strict')->get('inbound/print-agent/upgrade', 'Api\\PrintAgentUpgradeController@show');
+
 /* Aviso inmediato de pedido nuevo de la tienda (misión cruzada whatsapp-aviso-pedido, 25/11/2026, contrato C3):
    el empresa-api del cliente avisa que llegó un pedido y el admin encola el WhatsApp del asistente. Clave
    obligatoria: el cliente sale de X-Admin-Api-Key. Bloque aislado a propósito (otras misiones tocan este archivo). */
