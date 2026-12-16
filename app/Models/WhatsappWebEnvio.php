@@ -8,13 +8,17 @@ use Illuminate\Database\Eloquent\Model;
  * Un envío de varias burbujas por WhatsApp Web (misión diagnostico-whatsapp-auto, 13/12/2026).
  *
  * Lo crea el primer contacto automático del diagnóstico web (`origen = primer_contacto`) o Lucas desde el panel con la ventana de 24 h
- * cerrada (`origen = admin`); lo reclama y lo escribe el worker de lucas-pc. La lógica vive en `App\Services\Diagnostico\*` y
+ * cerrada (`origen = admin`), o se crea al reservar una videollamada (`origen = confirmacion_reunion`). El worker de lucas-pc los reclama y escribe.
+ * La lógica vive en `App\Services\Diagnostico\*` y
  * `App\Services\WhatsappWeb\*`: esto es sólo el modelo con las constantes del ciclo de vida.
  */
 class WhatsappWebEnvio extends Model
 {
     /** Origen: el guion automático a quien completa el diagnóstico web. */
     const ORIGEN_PRIMER_CONTACTO = 'primer_contacto';
+
+    /** Origen: la confirmación automática al reservar una videollamada desde el diagnóstico. */
+    const ORIGEN_CONFIRMACION_REUNION = 'confirmacion_reunion';
 
     /** Origen: lo que Lucas manda desde el panel de conversación. */
     const ORIGEN_ADMIN = 'admin';

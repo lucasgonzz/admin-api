@@ -354,8 +354,8 @@ class PrimerContactoProgramacionTest extends BaseDeDiagnosticoWhatsapp
 
     /**
      * Esperado de CA9: un envío `programado` sin reunión pasa a «…para la reunión del lunes» cuando el lead reserva turno
-     * (`POST landing/diagnostico/{uuid}/reserva`), sigue siendo UNA fila; y al reclamar, el saludo usa la hora del reclamo («buenas tardes») y las
-     * burbujas quedan congeladas.
+     * (`POST landing/diagnostico/{uuid}/reserva`), sigue siendo un solo primer contacto; al reclamarlo después de la confirmación,
+     * el saludo usa la hora del reclamo («buenas tardes») y las burbujas quedan congeladas.
      *
      * @return void
      */
@@ -375,12 +375,28 @@ class PrimerContactoProgramacionTest extends BaseDeDiagnosticoWhatsapp
         $reserva->assertStatus(201);
 
         $filas = $this->envios_del_cuestionario((int) $enviado['cuestionario']->id);
-        $this->assertCount(1, $filas, 'La reserva no crea otro envío: recalcula el que estaba.');
-        $this->assertSame($id, (int) $filas[0]->id);
-        $this->assertSame('programado', $filas[0]->estado);
-        $recalculadas = json_decode((string) $filas[0]->burbujas, true);
+        $this->assertCount(2, $filas, 'La reserva agrega una confirmación y recalcula el primer contacto existente.');
+        $primeros_contactos = $filas->where('origen', 'primer_contacto');
+        $confirmaciones = $filas->where('origen', 'confirmacion_reunion');
+        $this->assertCount(1, $primeros_contactos);
+        $this->assertCount(1, $confirmaciones);
+        $primer_contacto = $primeros_contactos->first();
+        $this->assertSame($id, (int) $primer_contacto->id);
+        $this->assertSame('programado', $primer_contacto->estado);
+        $recalculadas = json_decode((string) $primer_contacto->burbujas, true);
         $this->assertSame('Te escribo por el formulario que completaste para la reunión del lunes', $recalculadas[2]);
         $this->assertSame($inicial[1], $recalculadas[1]);
+
+        /* La confirmación se reclama primero. El resultado del worker no simula el eco del personal. */
+        $confirmacion = $this->como_worker('POST', 'whatsapp-web-envios/reclamar', ['worker' => 'lucas-pc']);
+        $confirmacion->assertStatus(200);
+        $confirmacion_id = (int) $confirmaciones->first()->id;
+        $this->assertSame($confirmacion_id, (int) $confirmacion->json('envio.id'));
+        $this->como_worker('POST', 'whatsapp-web-envios/' . $confirmacion_id . '/resultado', [
+            'lease_token'       => $confirmacion->json('envio.lease_token'),
+            'resultado'         => 'enviado',
+            'burbujas_enviadas' => 1,
+        ])->assertStatus(200);
 
         /* El worker reclama a las 13:30: el saludo es el de la tarde y las burbujas se congelan en la fila. */
         $this->fijar_ahora('2026-12-12 13:30:00');
