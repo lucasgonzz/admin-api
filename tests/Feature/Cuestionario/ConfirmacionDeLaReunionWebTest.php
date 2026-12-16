@@ -48,6 +48,7 @@ class ConfirmacionDeLaReunionWebTest extends BaseDelCuestionario
         $this->assertTrue($envio->vence_at->equalTo(Carbon::parse($inicio, 'America/Argentina/Buenos_Aires')), 'Si la reunión empieza antes de las seis horas, ahí vence su confirmación.');
         $this->assertCount(1, $envio->burbujas);
         $this->assertStringContainsString('Hola Raúl', $envio->burbujas[0]);
+        $this->assertStringContainsString('Habla Martín de ComercioCity', $envio->burbujas[0]);
         $this->assertStringContainsString((string) $reserva->json('turno.texto'), $envio->burbujas[0]);
         $this->assertStringContainsString(self::$MEET_DE_PRUEBA, $envio->burbujas[0]);
         $this->assertSame([], $this->whatsapp->plantillas, 'La plantilla principal aprobada nunca se usa.');
@@ -114,6 +115,28 @@ class ConfirmacionDeLaReunionWebTest extends BaseDelCuestionario
         $job->handle();
 
         $this->assertSame((int) $primera->id, (int) $this->confirmacion_de($enviado['uuid'])->id);
+    }
+
+    public function test_una_confirmacion_vencida_se_muestra_y_no_se_reprograma(): void
+    {
+        $lucas = $this->crear_a_lucas_para_la_reunion(true);
+        $enviado = $this->enviar_y_obtener('calificado');
+        $inicio = $this->primer_horario_libre($enviado['uuid']);
+        $this->reservar_turno($enviado['uuid'], ['inicio' => $inicio])->assertStatus(201);
+        $envio = $this->confirmacion_de($enviado['uuid']);
+        Carbon::setTestNow($envio->vence_at->copy()->addSecond());
+        app(WhatsappWebColaService::class)->mantener(\Illuminate\Support\Carbon::now());
+
+        $cuestionario = LeadCuestionario::query()->findOrFail($envio->lead_cuestionario_id);
+        $conversacion = app(CuestionarioConversacionService::class);
+        $ficha = $conversacion->mostrar($cuestionario, null, 20);
+        $this->assertSame('vencido', $ficha['envios_web'][0]['estado']);
+        $this->assertFalse($ficha['envios_web'][0]['reprogramable']);
+
+        $resultado = $conversacion->reprogramar_envio($cuestionario, (int) $envio->id, $lucas);
+        $this->assertSame(409, $resultado['status']);
+        $this->assertSame('no_reprogramable', $resultado['body']['code']);
+        $this->assertSame('vencido', $envio->fresh()->estado);
     }
 
     public function test_un_ensayo_puede_reservar_sin_encolar_una_confirmacion(): void
