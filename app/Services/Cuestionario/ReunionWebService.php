@@ -191,11 +191,11 @@ class ReunionWebService
 
         $meta_eventos = $this->registrar_el_schedule_en_meta($lead, $contexto_web);
 
-        /* La confirmación por WhatsApp sale después de responder: no hace esperar a la persona. */
+        /* Se encola después de responder. El worker del WhatsApp personal hará el envío. */
         try {
-            dispatch(new ConfirmarReunionWebJob((int) $lead->id, (string) $agendado['estado'], (string) $agendado['texto'], $meet_url))->afterResponse();
+            dispatch(new ConfirmarReunionWebJob((int) $cuestionario->id))->afterResponse();
         } catch (\Throwable $e) {
-            Log::error('Cuestionario: no se pudo despachar la confirmación de la reunión.', ['lead_id' => $lead->id, 'error' => $e->getMessage()]);
+            Log::error('Cuestionario: no se pudo despachar la confirmación de la reunión.', ['cuestionario_id' => $cuestionario->id, 'error' => $e->getMessage()]);
         }
 
         return [

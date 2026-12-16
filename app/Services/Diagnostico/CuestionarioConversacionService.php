@@ -140,17 +140,17 @@ class CuestionarioConversacionService
             ->orderByDesc('id')
             ->first();
 
-        /* Los últimos 20 manuales, el más nuevo al final. */
-        $manuales = WhatsappWebEnvio::query()
+        /* Los últimos envíos manuales y la confirmación de la reunión, el más nuevo al final. */
+        $envios = WhatsappWebEnvio::query()
             ->where('lead_cuestionario_id', $cuestionario->id)
-            ->where('origen', WhatsappWebEnvio::ORIGEN_ADMIN)
+            ->whereIn('origen', [WhatsappWebEnvio::ORIGEN_ADMIN, WhatsappWebEnvio::ORIGEN_CONFIRMACION_REUNION])
             ->orderByDesc('id')
             ->limit(self::ENVIOS_WEB_VISIBLES)
             ->get()
             ->reverse();
         $envios_web = [];
-        foreach ($manuales as $manual) {
-            $envios_web[] = $this->presentar_envio($manual);
+        foreach ($envios as $envio) {
+            $envios_web[] = $this->presentar_envio($envio);
         }
 
         $sugerencia = $this->sugerencia_vigente($cuestionario);
@@ -228,7 +228,8 @@ class CuestionarioConversacionService
             'ecos_recibidos'    => $this->contar_ecos($envio, $burbujas),
             'detalle'           => $envio->resultado_detalle !== null && $envio->resultado_detalle !== '' ? (string) $envio->resultado_detalle : null,
             'cancelable'        => $envio->estado === WhatsappWebEnvio::ESTADO_PROGRAMADO,
-            'reprogramable'     => in_array($envio->estado, [WhatsappWebEnvio::ESTADO_VENCIDO, WhatsappWebEnvio::ESTADO_FALLO], true),
+            'reprogramable'     => $envio->origen !== WhatsappWebEnvio::ORIGEN_CONFIRMACION_REUNION
+                && in_array($envio->estado, [WhatsappWebEnvio::ESTADO_VENCIDO, WhatsappWebEnvio::ESTADO_FALLO], true),
         ];
     }
 
@@ -528,6 +529,10 @@ class CuestionarioConversacionService
         $envio = $this->envio_del_diagnostico($cuestionario, $envio_id);
         if ($envio === null) {
             return $this->error(404, 'envio_inexistente', 'No hay un envío con ese id en este diagnóstico.');
+        }
+
+        if ($envio->origen === WhatsappWebEnvio::ORIGEN_CONFIRMACION_REUNION) {
+            return $this->error(409, 'no_reprogramable', 'La confirmación automática de la videollamada no se vuelve a programar.');
         }
 
         if (! in_array($envio->estado, [WhatsappWebEnvio::ESTADO_VENCIDO, WhatsappWebEnvio::ESTADO_FALLO], true)) {
