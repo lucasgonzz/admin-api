@@ -154,7 +154,7 @@ class DeploymentService
      *
      * @var array<int, string>
      */
-    const CLAVES_PROPIAS_DEL_FRENTE_EXACTAS = ['APP_NAME'];
+    const CLAVES_PROPIAS_DEL_FRENTE_EXACTAS = ['APP_NAME', ClientAdminSyncClaveService::VARIABLE_FRENTE_IMPRESION];
 
     /**
      * Claves que CLAVES_PROPIAS_DEL_FRENTE_PATRON atrapa por el nombre pero que son COMPARTIDAS
@@ -850,6 +850,7 @@ class DeploymentService
                 case 'sync_env_keys':
                     // Sin timestamp propio en el upgrade: es un complemento del `.env` que nunca
                     // aborta (degrada a warning), no un hito que el panel tenga que mostrar aparte.
+                    $this->provision_print_agent_upgrade_front();
                     $this->step_sync_env_keys();
                     break;
                 case 'sync_pusher_template':
@@ -2835,6 +2836,10 @@ class DeploymentService
             $env_origen  = $env_ssh->read_env_for($source_api);
             $env_destino = $env_ssh->read_env_for($this->target_api);
 
+            // La credencial y el host de Admin se obtienen del registro central. No se toman de
+            // otro frente, aunque no haya podido completarse el aprovisionamiento específico.
+            unset($env_origen[ClientAdminSyncClaveService::VARIABLE_SALIDA], $env_origen[ClientAdminSyncClaveService::VARIABLE_URL_ADMIN]);
+
             $claves_faltantes = self::claves_a_sincronizar($env_origen, $env_destino);
             $claves_apartadas = self::claves_apartadas($env_origen, $env_destino);
 
@@ -2896,6 +2901,40 @@ class DeploymentService
                 'La sesión SSH del sync de .env no cerró limpia: ' . $this->truncate_for_log($e->getMessage(), 300),
                 'info'
             );
+        }
+    }
+
+    /**
+     * Prepara la consulta de impresión antes de los caches y migraciones del destino elegido.
+     * También se usa en el lugar, donde no hay rotación ni un .env anterior que copiar.
+     * @return void
+     */
+    private function provision_print_agent_upgrade_front(): void
+    {
+        // Un upgrade huérfano no tiene un comercio del que se pueda tomar la credencial saliente.
+        $client = $this->upgrade->client;
+        if ($client === null) {
+            return;
+        }
+
+        // Abrir una sesión con el guard de paths existente, sin modificar la exigencia entrante.
+        $env_ssh = app(EnvSshService::class);
+        try {
+            $result = (new ClientAdminSyncClaveService($env_ssh))->provision_print_upgrade_front($client, $this->target_api);
+            if ($result['warning'] !== null) {
+                $this->log('sync_env_keys', 'Agente de impresión: ' . $result['warning'], 'warning');
+            } elseif ($result['written'] !== []) {
+                $this->log('sync_env_keys', 'Agente de impresión: se completó la conexión e identidad del frente.', 'success');
+            }
+        } catch (\Throwable $error) {
+            // No se muestra la excepción de SSH o DB porque podría contener material de credenciales.
+            $this->log('sync_env_keys', 'Agente de impresión: no se pudo preparar la conexión del frente; el deploy continúa.', 'warning');
+        } finally {
+            try {
+                $env_ssh->disconnect();
+            } catch (\Throwable $error) {
+                $this->log('sync_env_keys', 'Agente de impresión: la sesión de preparación no cerró limpia.', 'info');
+            }
         }
     }
 
