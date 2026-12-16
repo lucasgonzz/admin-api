@@ -2838,7 +2838,10 @@ class DeploymentService
 
             // La credencial y el host de Admin se obtienen del registro central. No se toman de
             // otro frente, aunque no haya podido completarse el aprovisionamiento específico.
-            unset($env_origen[ClientAdminSyncClaveService::VARIABLE_SALIDA], $env_origen[ClientAdminSyncClaveService::VARIABLE_URL_ADMIN]);
+            unset(
+                $env_origen[ClientAdminSyncClaveService::VARIABLE_CLAVE_IMPRESION],
+                $env_origen[ClientAdminSyncClaveService::VARIABLE_URL_IMPRESION]
+            );
 
             $claves_faltantes = self::claves_a_sincronizar($env_origen, $env_destino);
             $claves_apartadas = self::claves_apartadas($env_origen, $env_destino);

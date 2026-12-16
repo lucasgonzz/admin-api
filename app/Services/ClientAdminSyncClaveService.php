@@ -102,7 +102,10 @@ class ClientAdminSyncClaveService extends ClientInboundKeySyncService
     const VARIABLE_SALIDA = 'ADMIN_API_OUTBOUND_KEY';
 
     /** Base pública del Admin que usa el sistema del cliente. */
-    public const VARIABLE_URL_ADMIN = 'ADMIN_API_URL';
+    public const VARIABLE_URL_IMPRESION = 'ADMIN_PRINT_AGENT_ADMIN_URL';
+
+    /** Credencial saliente que sólo usa el canal de impresión. */
+    public const VARIABLE_CLAVE_IMPRESION = 'ADMIN_PRINT_AGENT_ADMIN_KEY';
 
     /** Identidad de la carpeta desplegada, que nunca se copia desde otro frente. */
     public const VARIABLE_FRENTE_IMPRESION = 'ADMIN_API_CLIENT_FRONT_ID';
@@ -709,7 +712,8 @@ class ClientAdminSyncClaveService extends ClientInboundKeySyncService
         }
 
         // Si el .env declara el dueño, debe ser el mismo que el Admin asignó a este cliente.
-        $environment = $this->env_ssh_service->read_env_for($front);
+        $original = $this->env_ssh_service->read_env_raw_for($front);
+        $environment = $this->env_ssh_service->parse_env_content($original);
         $env_owner = trim((string) ($environment[self::VARIABLE_DEL_DUENO] ?? ''));
         if ($env_owner !== '' && $env_owner !== trim((string) $client->user_id)) {
             return ['written' => [], 'warning' => 'El dueño del .env del destino no coincide con el de Admin.'];
@@ -721,36 +725,30 @@ class ClientAdminSyncClaveService extends ClientInboundKeySyncService
             return ['written' => [], 'warning' => 'Admin carece de una URL pública HTTPS válida para este canal.'];
         }
 
-        // Evitar asociar credenciales a un dominio distinto instalado manualmente.
-        $configured_url = trim((string) ($environment[self::VARIABLE_URL_ADMIN] ?? ''));
-        if ($configured_url !== '' && rtrim($configured_url, '/') !== $admin_url) {
-            return ['written' => [], 'warning' => 'El frente ya tiene una URL de Admin distinta. Se conservó sin agregar credenciales.'];
-        }
-
         // Se lee la clave vigente en la base antes de decidir si se puede completar el destino.
         $persisted_key = trim((string) Client::query()->whereKey($client->id)->value('inbound_api_key'));
-        $existing_key = trim((string) ($environment[self::VARIABLE_SALIDA] ?? ''));
+        $existing_key = trim((string) ($environment[self::VARIABLE_CLAVE_IMPRESION] ?? ''));
         if ($existing_key !== '' && !hash_equals($persisted_key, $existing_key)) {
-            return ['written' => [], 'warning' => 'La clave saliente del frente difiere de la registrada. Se conservó la configuración existente.'];
+            return ['written' => [], 'warning' => 'La clave de impresión del frente difiere de la registrada. Se conservó la configuración existente.'];
         }
 
-        // Sólo la marca que identifica a la propia carpeta se corrige si ya traía un valor distinto.
+        // La URL dedicada y la identidad del frente se derivan exclusivamente del despliegue.
         $additions = [];
-        if ($configured_url === '') {
-            $additions[self::VARIABLE_URL_ADMIN] = $admin_url;
+        if (($environment[self::VARIABLE_URL_IMPRESION] ?? '') !== $admin_url) {
+            $additions[self::VARIABLE_URL_IMPRESION] = $admin_url;
         }
         if ($existing_key === '') {
-            $additions[self::VARIABLE_SALIDA] = $persisted_key !== ''
+            $additions[self::VARIABLE_CLAVE_IMPRESION] = $persisted_key !== ''
                 ? $persisted_key : $this->generar_y_guardar_la_clave_de_salida($client);
         }
         if ((string) ($environment[self::VARIABLE_FRENTE_IMPRESION] ?? '') !== (string) $front->id) {
             $additions[self::VARIABLE_FRENTE_IMPRESION] = (string) $front->id;
         }
 
-        if ($additions !== []) {
-            // EnvSshService comprueba que el respaldo exista y relee los valores guardados.
-            $this->env_ssh_service->backup_env_for($front, 'impresion-' . now()->format('Ymd-His-u'));
-            $this->env_ssh_service->write_env_vars_for($front, $additions);
+        if ($additions !== [] && !$this->env_ssh_service->write_env_vars_if_unchanged_for(
+            $front, hash('sha256', $original), $additions, 'impresion-' . now()->format('Ymd-His-u')
+        )) {
+            return ['written' => [], 'warning' => 'El .env cambió durante la preparación. Se conservó la edición concurrente.'];
         }
 
         return ['written' => array_keys($additions), 'warning' => null];

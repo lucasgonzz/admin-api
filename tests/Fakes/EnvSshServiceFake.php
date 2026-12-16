@@ -256,6 +256,19 @@ class EnvSshServiceFake extends EnvSshService
         }
     }
 
+    /** Simula la verificación y el respaldo de una escritura condicional sin abrir SSH. */
+    public function write_env_vars_if_unchanged_for(ClientApi $client_api, string $expected, array $vars, string $timestamp): bool
+    {
+        if (!hash_equals($expected, $this->env_hash_for($client_api))) {
+            return false;
+        }
+
+        $this->backup_env_for($client_api, $timestamp);
+        $this->write_env_vars_for($client_api, $vars);
+
+        return true;
+    }
+
     /**
      * Registra el borrado del config cacheado sin tocar nada.
      *
