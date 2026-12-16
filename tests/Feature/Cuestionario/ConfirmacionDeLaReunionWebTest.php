@@ -85,12 +85,16 @@ class ConfirmacionDeLaReunionWebTest extends BaseDelCuestionario
         $this->assertStringContainsString((string) $reserva->json('turno.texto'), $envio->burbujas[0]);
         $this->assertStringContainsString('Lucas te escribe por acá para confirmarte el horario.', $envio->burbujas[0]);
         $this->assertStringNotContainsString('meet.google.com', $envio->burbujas[0]);
-        $this->assertTrue($envio->programado_para->equalTo(Carbon::now()), 'La confirmación transaccional se programa al reservar, aun de noche.');
-        $this->assertTrue($envio->vence_at->equalTo(Carbon::now()->addHours(6)));
+        $apertura = Carbon::parse('2026-12-02 08:30:00', 'America/Argentina/Buenos_Aires');
+        $this->assertTrue($envio->programado_para->equalTo($apertura), 'De noche se programa a la próxima apertura del worker.');
+        $this->assertTrue($envio->vence_at->equalTo($apertura->copy()->addHours(6)));
         $this->assertSame([], $this->whatsapp->plantillas);
         $this->assertSame([], $this->whatsapp->textos);
         $this->assertFalse(LeadMessage::query()->where('lead_id', $enviado['lead']->id)->where('content', 'like', 'No salió el WhatsApp de confirmación%')->exists());
-        $reclamo = app(WhatsappWebColaService::class)->reclamar('worker-personal-de-prueba');
+        $cola = app(WhatsappWebColaService::class);
+        $this->assertNull($cola->reclamar('worker-personal-de-prueba'));
+        Carbon::setTestNow($apertura);
+        $reclamo = $cola->reclamar('worker-personal-de-prueba');
         $this->assertNotNull($reclamo);
         $this->assertSame((int) $envio->id, $reclamo['id']);
     }
