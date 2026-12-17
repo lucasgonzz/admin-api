@@ -542,19 +542,17 @@ class SugerenciasDelDiagnosticoTest extends BaseDeDiagnosticoWhatsapp
     }
 
     /**
-     * Esperado de API-4: el scheduler corre `diagnostico:sugerir-respuestas` cada minuto, en segundo plano y sin heredar el candado del cron.
+     * Esperado de la misión diagnosticos-conversacion-sugerencia (Lucas, 17/12/2026): la sugerencia se pide a mano, así que el scheduler ya no
+     * tiene ningún evento para `diagnostico:sugerir-respuestas` (el comando queda para uso manual).
      *
      * @return void
      */
-    public function test_el_scheduler_programa_las_sugerencias_cada_minuto(): void
+    public function test_el_scheduler_ya_no_programa_las_sugerencias(): void
     {
         $eventos = array_values(array_filter($this->app->make(Schedule::class)->events(), function ($evento) {
             return strpos((string) $evento->command, 'diagnostico:sugerir-respuestas') !== false;
         }));
 
-        $this->assertCount(1, $eventos, 'Un solo evento para diagnostico:sugerir-respuestas.');
-        $this->assertSame('* * * * *', $eventos[0]->expression);
-        $this->assertTrue($eventos[0]->runInBackground);
-        $this->assertStringStartsWith('exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-; ', $eventos[0]->command);
+        $this->assertCount(0, $eventos, 'Nada automático: ningún evento para diagnostico:sugerir-respuestas.');
     }
 }

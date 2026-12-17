@@ -491,7 +491,7 @@ class ConversacionDelDiagnosticoTest extends BaseDeDiagnosticoWhatsapp
         $primera = $this->sembrar_sugerencia([
             'lead_cuestionario_id' => $id,
             'estado'               => 'lista',
-            'origen'               => 'automatica',
+            'origen'               => 'manual',
             'burbujas'             => ['Buenísimo José, eso lo tenemos muy trabajado', 'Lo del cash flow lo vemos en la reunión'],
             'razonamiento'         => 'Pidió control de stock y cash flow.',
             'advertencias'         => [['codigo' => 'precio_fuera_de_lista', 'texto' => 'Menciona un precio que no es USD 400.']],
@@ -502,7 +502,7 @@ class ConversacionDelDiagnosticoTest extends BaseDeDiagnosticoWhatsapp
         $this->assertEqualsCanonicalizing(self::CLAVES_DE_SUGERENCIA, array_keys($sugerencia));
         $this->assertSame($primera, (int) $sugerencia['id'], 'Una descartada posterior no tapa a la lista.');
         $this->assertSame('lista', $sugerencia['estado']);
-        $this->assertSame('automatica', $sugerencia['origen']);
+        $this->assertSame('manual', $sugerencia['origen']);
         $this->assertSame(['Buenísimo José, eso lo tenemos muy trabajado', 'Lo del cash flow lo vemos en la reunión'], $sugerencia['burbujas']);
         $this->assertSame('Pidió control de stock y cash flow.', $sugerencia['razonamiento']);
         $this->assertSame([['codigo' => 'precio_fuera_de_lista', 'texto' => 'Menciona un precio que no es USD 400.']], $sugerencia['advertencias']);
