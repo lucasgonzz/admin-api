@@ -462,7 +462,8 @@ class CuestionarioConversacionService
         try {
             Storage::disk('local')->putFileAs($carpeta, $archivo, $nombre);
 
-            $resultado = $this->personal->enviar_audio($telefono, $ruta, AudioContainerSniffer::mime_for($contenedor), $op, (int) $admin->id);
+            /* Los envíos a leads de Diagnóstico omiten el tope horario del número personal. */
+            $resultado = $this->personal->enviar_audio($telefono, $ruta, AudioContainerSniffer::mime_for($contenedor), $op, (int) $admin->id, true);
         } finally {
             /* El audio no se queda en el servidor, salga bien o mal el envío. */
             Storage::disk('local')->delete($ruta);
@@ -658,7 +659,8 @@ class CuestionarioConversacionService
         $enviados = [];
 
         foreach ($burbujas as $indice => $texto) {
-            $n         = $indice + 1;
+            $n = $indice + 1;
+            /* Los envíos a leads de Diagnóstico omiten el tope horario del número personal. */
             $resultado = $this->personal->enviar([
                 'telefono'         => $telefono,
                 'texto'            => $texto,
@@ -667,7 +669,7 @@ class CuestionarioConversacionService
                 'op'               => $base . ':' . $n,
                 'admin_id'         => (int) $admin->id,
                 'lote'             => $base,
-            ]);
+            ], true);
 
             if ($resultado['status'] !== 200) {
                 return $this->traducir_el_error($resultado, count($enviados));

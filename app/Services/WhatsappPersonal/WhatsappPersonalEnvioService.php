@@ -20,7 +20,8 @@ use Illuminate\Support\Facades\Storage;
  * 🔴 Reglas que no se negocian:
  *   - **Sale siempre por la fila personal**: se fija `WhatsappSendService::para($personal)` y nunca
  *     `paraProposito()`, que ante un canal no listo cae al principal. Sin el personal listo es 409 y no sale NADA.
- *   - **No es masivo**: un solo destinatario por pedido, hasta 20 envíos por hora y 1 cada 10 segundos por teléfono.
+ *   - **No es masivo**: un solo destinatario por pedido y 1 cada 10 segundos por teléfono (salvo burbujas del mismo lote).
+ *     El tope de 20 envíos por hora se aplica fuera de la conversación de leads de Diagnóstico.
  *   - **Idempotente por `op`**: la fila se reserva ANTES de salir a la red (índice único en `op_id`). Si el envío
  *     falla de forma transitoria queda `incierto` y NO se reintenta solo: pudo haber salido.
  *   - **Sin avisos a los admins** por un fallo de este número (se silencia `SystemErrorWhatsappService` mientras dura
@@ -103,10 +104,11 @@ class WhatsappPersonalEnvioService
      *
      * @param array<string, mixed> $pedido Pedido ya validado en su forma: `telefono`, `texto` o `plantilla`
      *                                     (+ `variables`, `idioma`), `dry_run` (bool), `confirm_telefono`, `op`.
+     * @param bool $from_diagnostic_lead Indica que el llamado interno viene de la conversación de un lead de Diagnóstico.
      *
      * @return array{status: int, body: array<string, mixed>}
      */
-    public function enviar(array $pedido): array
+    public function enviar(array $pedido, bool $from_diagnostic_lead = false): array
     {
         $personal = WhatsappConfig::canalListo(WhatsappConfig::PROPOSITO_PERSONAL);
         if ($personal === null) {
@@ -153,7 +155,7 @@ class WhatsappPersonalEnvioService
             }
         }
 
-        $tope = $this->topes($destino, isset($pedido['lote']) ? (string) $pedido['lote'] : null);
+        $tope = $this->topes($destino, isset($pedido['lote']) ? (string) $pedido['lote'] : null, $from_diagnostic_lead);
         if ($tope !== null) {
             return $tope;
         }
@@ -181,10 +183,11 @@ class WhatsappPersonalEnvioService
      * @param string   $mime                Mime del archivo guardado.
      * @param string   $op                  Id de la operación (idempotencia).
      * @param int|null $admin_id            Admin humano que lo manda.
+     * @param bool     $from_diagnostic_lead Indica que el llamado interno viene de la conversación de un lead de Diagnóstico.
      *
      * @return array{status: int, body: array<string, mixed>}
      */
-    public function enviar_audio(string $telefono, string $ruta_relativa_local, string $mime, string $op, ?int $admin_id): array
+    public function enviar_audio(string $telefono, string $ruta_relativa_local, string $mime, string $op, ?int $admin_id, bool $from_diagnostic_lead = false): array
     {
         $personal = WhatsappConfig::canalListo(WhatsappConfig::PROPOSITO_PERSONAL);
         if ($personal === null) {
@@ -214,7 +217,7 @@ class WhatsappPersonalEnvioService
             }
         }
 
-        $tope = $this->topes($destino);
+        $tope = $this->topes($destino, null, $from_diagnostic_lead);
         if ($tope !== null) {
             return $tope;
         }
@@ -345,10 +348,11 @@ class WhatsappPersonalEnvioService
      * @param string      $destino Teléfono de destino (E.164).
      * @param string|null $lote    `op` del envío de varias burbujas al que pertenece este pedido: sus propias burbujas anteriores no cuentan para
      *                             la separación de 10 segundos (sí para el tope por hora).
+     * @param bool $from_diagnostic_lead Exime del tope horario al envío de la conversación de Diagnóstico.
      *
      * @return array{status: int, body: array<string, mixed>}|null Null si puede seguir.
      */
-    private function topes(string $destino, ?string $lote = null): ?array
+    private function topes(string $destino, ?string $lote, bool $from_diagnostic_lead): ?array
     {
         $salidas = DB::table('whatsapp_personal_messages')
             ->where('direccion', 'out')
@@ -356,7 +360,8 @@ class WhatsappPersonalEnvioService
             ->whereNotNull('op_id')
             ->where('estado', '!=', 'fallido');
 
-        if ((clone $salidas)->where('created_at', '>=', Carbon::now()->subHour()->toDateTimeString())->count() >= self::TOPE_POR_HORA) {
+        if (! $from_diagnostic_lead
+            && (clone $salidas)->where('created_at', '>=', Carbon::now()->subHour()->toDateTimeString())->count() >= self::TOPE_POR_HORA) {
             return $this->error(429, 'tope_de_envios', 'Se llegó al tope de ' . self::TOPE_POR_HORA . ' envíos por hora desde este número.');
         }
 
