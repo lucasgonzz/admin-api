@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 /**
  * Una vez que alguien completó el cuestionario de comerciocity.com/diagnostico (misión formulario-calificacion-leads, 9/12/2026).
@@ -10,9 +11,18 @@ use Illuminate\Database\Eloquent\Model;
  * Guarda las seis respuestas (con los slugs del contrato con la landing), lo que calculó el servidor (`resultado` y `motivo`), el contacto,
  * la atribución del anuncio y, si el calificado reservó, la videollamada con Lucas. `lead_id` es nulo en un descalificado sin lead previo.
  * La lógica está en `App\Services\Cuestionario\*`; esto es sólo el modelo.
+ *
+ * Borrado lógico (misión diagnosticos-conversacion-sugerencia, 17/12/2026): eliminar un diagnóstico llena `eliminado_at` y el global scope de SoftDeletes lo
+ * oculta de todas las consultas Eloquent; `withTrashed()` y `restore()` lo recuperan. Ojo: un `DB::table('lead_cuestionarios')` NO pasa por el scope y tiene que
+ * filtrar `whereNull('eliminado_at')` a mano.
  */
 class LeadCuestionario extends Model
 {
+    use SoftDeletes;
+
+    /** Columna del borrado lógico (por defecto SoftDeletes usa `deleted_at`). */
+    const DELETED_AT = 'eliminado_at';
+
     /** El lead cumple los tres criterios: pasa al pipeline de Lucas y reserva la videollamada. */
     const RESULTADO_CALIFICADO = 'calificado';
 
@@ -39,6 +49,7 @@ class LeadCuestionario extends Model
         'respuestas'           => 'array',
         'atribucion'           => 'array',
         'ensayo'               => 'boolean',
+        'eliminado_at'         => 'datetime',
         'reunion_inicio'       => 'datetime',
         'reunion_reservada_at' => 'datetime',
     ];

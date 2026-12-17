@@ -372,7 +372,7 @@ class SeguimientoDelDiagnosticoPorClaudeTest extends BaseDeDiagnosticoWhatsapp
     // ---------------------------------------------------------------------------------------------
 
     /**
-     * Esperado de CA12: el POST deja una sugerencia `seguimiento` `lista` (reemplazando la automática), arma el razonamiento exacto, avisa por push y
+     * Esperado de CA12: el POST deja una sugerencia `seguimiento` `lista` (reemplazando la automática), arma el razonamiento exacto, NO avisa por push (ronda 2) y
      * no manda nada; la conversación del admin la devuelve con origen `seguimiento`.
      *
      * @return void
@@ -381,7 +381,7 @@ class SeguimientoDelDiagnosticoPorClaudeTest extends BaseDeDiagnosticoWhatsapp
     {
         $caso         = $this->diagnostico_con_entrante();
         $a            = $caso['cuestionario'];
-        $automatica   = $this->sembrar_sugerencia(['lead_cuestionario_id' => $a->id, 'chat_telefono' => $a->telefono, 'estado' => 'lista']);
+        $automatica   = $this->sembrar_sugerencia(['lead_cuestionario_id' => $a->id, 'chat_telefono' => $a->telefono, 'origen' => 'automatica', 'estado' => 'lista']);
         $envios_antes = DB::table('whatsapp_web_envios')->count();
 
         $respuesta = $this->pedir_a_claude('POST', $this->ruta_sugerencia((int) $a->id), [
@@ -402,17 +402,38 @@ class SeguimientoDelDiagnosticoPorClaudeTest extends BaseDeDiagnosticoWhatsapp
         $this->assertSame('Seguimiento: recordar reunión de mañana. Mandalo el martes 15/12 a las 18:00. Pidió el miércoles y no confirmó.', $fila->razonamiento);
         $this->assertSame($caso['entrante'], (int) $fila->responde_a_mensaje_id);
         $this->assertSame('reemplazada', DB::table('diagnostico_sugerencias')->where('id', $automatica)->value('estado'));
-        $this->assertNotNull($fila->push_enviado_at);
-
-        $this->assertCount(1, $this->push_enviados);
-        $this->assertSame('Seguimiento de José: recordar reunión de mañana', $this->push_enviados[0]['body']);
+        /* Ronda 2 (R2-2): el seguimiento NO avisa por push: la sugerencia se ve recién cuando Lucas la pide. */
+        $this->assertNull($fila->push_enviado_at);
+        $this->assertCount(0, $this->push_enviados);
 
         $this->assertCount(0, $this->pedidos_a_kapso(), 'Nunca envía nada.');
         $this->assertSame($envios_antes, DB::table('whatsapp_web_envios')->count(), 'Ni siquiera encola un envío web.');
 
         $conversacion = $this->pedir_como_admin($this->lucas, 'GET', $this->ruta_conversacion((int) $a->id));
         $conversacion->assertStatus(200);
-        $this->assertSame('seguimiento', $conversacion->json('sugerencia.origen'));
+        $this->assertNull($conversacion->json('sugerencia'), 'Ronda 2 (R2-2): el seguimiento no es la sugerencia vigente de la conversación.');
+    }
+
+    /**
+     * Ronda 3: una sugerencia `manual` `lista` (la que Lucas pidió con el botón) sigue vigente cuando Claude registra un seguimiento: sólo la usa,
+     * la descarta o pide otra. La `automatica` sí pasa a `reemplazada`.
+     *
+     * @return void
+     */
+    public function test_el_seguimiento_no_reemplaza_la_manual_que_pidio_lucas(): void
+    {
+        $caso   = $this->diagnostico_con_entrante();
+        $a      = $caso['cuestionario'];
+        $manual = $this->sembrar_sugerencia(['lead_cuestionario_id' => $a->id, 'chat_telefono' => $a->telefono, 'origen' => 'manual', 'estado' => 'lista']);
+
+        $this->pedir_a_claude('POST', $this->ruta_sugerencia((int) $a->id), ['burbujas' => ['Hola, te recuerdo la reunión'], 'motivo' => 'recordar reunión'])->assertStatus(201);
+
+        $this->assertSame('lista', DB::table('diagnostico_sugerencias')->where('id', $manual)->value('estado'), 'El seguimiento no puede reemplazar la manual de Lucas.');
+
+        $conversacion = $this->pedir_como_admin($this->lucas, 'GET', $this->ruta_conversacion((int) $a->id));
+        $conversacion->assertStatus(200);
+        $this->assertSame($manual, (int) $conversacion->json('sugerencia.id'), 'La conversación sigue mostrando la manual.');
+        $this->assertSame('lista', $conversacion->json('sugerencia.estado'));
     }
 
     /**
@@ -433,7 +454,7 @@ class SeguimientoDelDiagnosticoPorClaudeTest extends BaseDeDiagnosticoWhatsapp
         $this->assertTrue($segundo->json('ya_existia'));
         $this->assertSame($primero->json('sugerencia.id'), $segundo->json('sugerencia.id'));
         $this->assertCount(1, $this->filas_de_seguimiento((int) $a->id));
-        $this->assertCount(1, $this->push_enviados);
+        $this->assertCount(0, $this->push_enviados, 'Ronda 2 (R2-2): el seguimiento no manda push.');
 
         $otras = $this->pedir_a_claude('POST', $this->ruta_sugerencia((int) $a->id), ['burbujas' => ['Otra cosa distinta'], 'motivo' => 'pedir confirmación']);
         $otras->assertStatus(201);

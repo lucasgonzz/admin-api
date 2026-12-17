@@ -94,19 +94,22 @@ class DiagnosticoSugerenciaService
             $turnos   = $this->prompt->turnos($mensajes['mensajes']);
 
             $respaldo = new RespaldoDeepSeek('diagnostico_sugerencia');
-            $texto    = $this->preguntarle_a_la_ia($this->prompt->sistema(), $this->prompt->contenido($cuestionario, $turnos, $ahora), $respaldo);
+            $texto    = $this->preguntarle_a_la_ia($this->prompt->sistema(), $this->prompt->contenido($cuestionario, $turnos, $ahora, $mensajes['mensajes']), $respaldo);
             $leido    = $this->prompt->parsear($texto);
 
             $advertencias = $this->prompt->advertencias($leido['burbujas']);
             $burbujas     = array_slice($leido['burbujas'], 0, DiagnosticoSugerenciaPrompt::MAXIMO_DE_BURBUJAS);
 
             DB::transaction(function () use ($sugerencia, $cuestionario, $burbujas, $leido, $advertencias, $respaldo) {
-                /* La anterior que seguía `lista` ya no vale: manda la nueva. */
-                DiagnosticoSugerencia::query()
+                /* La anterior que seguía `lista` ya no vale: manda la nueva. Una `manual` (la pidió Lucas) sólo la reemplaza otra `manual`. */
+                $anteriores = DiagnosticoSugerencia::query()
                     ->where('lead_cuestionario_id', $cuestionario->id)
                     ->where('id', '!=', $sugerencia->id)
-                    ->where('estado', DiagnosticoSugerencia::ESTADO_LISTA)
-                    ->update(['estado' => DiagnosticoSugerencia::ESTADO_REEMPLAZADA, 'updated_at' => Carbon::now()->toDateTimeString()]);
+                    ->where('estado', DiagnosticoSugerencia::ESTADO_LISTA);
+                if ($sugerencia->origen !== DiagnosticoSugerencia::ORIGEN_MANUAL) {
+                    $anteriores->where('origen', '!=', DiagnosticoSugerencia::ORIGEN_MANUAL);
+                }
+                $anteriores->update(['estado' => DiagnosticoSugerencia::ESTADO_REEMPLAZADA, 'updated_at' => Carbon::now()->toDateTimeString()]);
 
                 $sugerencia->update([
                     'estado'       => DiagnosticoSugerencia::ESTADO_LISTA,
@@ -193,6 +196,7 @@ class DiagnosticoSugerenciaService
         /* Un solo pedido con los diagnósticos recientes que no son de ensayo; para cada teléfono vale el más nuevo. */
         $diagnosticos = [];
         $filas        = DB::table('lead_cuestionarios')
+            ->whereNull('eliminado_at') // El DB::table no pasa por el SoftDeletes del modelo: se filtra a mano (un diagnóstico eliminado no se procesa).
             ->where('ensayo', false)
             ->where('created_at', '>=', $ahora->copy()->subDays($dias)->toDateTimeString())
             ->orderBy('id')

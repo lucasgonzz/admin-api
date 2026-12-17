@@ -177,6 +177,9 @@ class CuestionarioConversacionService
      * se sigue mostrando aunque haya una fila posterior que no sea lista: mientras se genera la nueva, la lista anterior sigue vigente (pasa a
      * `reemplazada` recién cuando la nueva termina).
      *
+     * Sólo valen las de origen `manual` (las que Lucas pide con el botón). Las `automatica` (comando viejo) y las `seguimiento` (las que deja Claude sola)
+     * no se muestran ni cuentan como «una más nueva»: la sugerencia aparece recién cuando Lucas la pide.
+     *
      * @param LeadCuestionario $cuestionario El diagnóstico.
      *
      * @return DiagnosticoSugerencia|null
@@ -185,6 +188,7 @@ class CuestionarioConversacionService
     {
         $candidata = DiagnosticoSugerencia::query()
             ->where('lead_cuestionario_id', $cuestionario->id)
+            ->where('origen', DiagnosticoSugerencia::ORIGEN_MANUAL)
             ->whereIn('estado', [DiagnosticoSugerencia::ESTADO_LISTA, DiagnosticoSugerencia::ESTADO_FALLIDA])
             ->orderByDesc('id')
             ->first();
@@ -196,6 +200,7 @@ class CuestionarioConversacionService
         /* Fallida: sólo vale si es la fila más nueva del diagnóstico. */
         $hay_mas_nueva = DiagnosticoSugerencia::query()
             ->where('lead_cuestionario_id', $cuestionario->id)
+            ->where('origen', DiagnosticoSugerencia::ORIGEN_MANUAL)
             ->where('id', '>', $candidata->id)
             ->exists();
 
@@ -327,6 +332,7 @@ class CuestionarioConversacionService
         /* 4. Diagnósticos con una sugerencia lista. */
         $con_sugerencia = array_flip(array_map('intval', DB::table('diagnostico_sugerencias')
             ->whereIn('lead_cuestionario_id', $ids)
+            ->where('origen', DiagnosticoSugerencia::ORIGEN_MANUAL)
             ->where('estado', DiagnosticoSugerencia::ESTADO_LISTA)
             ->distinct()
             ->pluck('lead_cuestionario_id')

@@ -649,6 +649,8 @@ class DiagnosticoSeguimientoService
             DiagnosticoSugerencia::query()
                 ->where('lead_cuestionario_id', $cuestionario->id)
                 ->where('estado', DiagnosticoSugerencia::ESTADO_LISTA)
+                /* La `manual` la pidió Lucas con el botón: sigue vigente hasta que la use, la descarte o pida otra. */
+                ->where('origen', '!=', DiagnosticoSugerencia::ORIGEN_MANUAL)
                 ->update(['estado' => DiagnosticoSugerencia::ESTADO_REEMPLAZADA, 'updated_at' => $ahora]);
 
             $sugerencia = DiagnosticoSugerencia::query()->create([
@@ -665,9 +667,8 @@ class DiagnosticoSeguimientoService
             ]);
         });
 
-        /* Aviso a Lucas (un fallo del push sólo se anota). */
+        /* Sin push: la sugerencia de seguimiento no se avisa; Lucas la pide con el botón de la conversación (ronda 2). */
         $sugerencia = $sugerencia->fresh();
-        $this->sugerencias->avisar($sugerencia, 'Seguimiento de ' . $this->sugerencias->como_se_llama($cuestionario) . ': ' . $datos['motivo']);
 
         return ['status' => 201, 'sugerencia' => $this->presentador->presentar_sugerencia($sugerencia->fresh()), 'ya_existia' => false];
     }

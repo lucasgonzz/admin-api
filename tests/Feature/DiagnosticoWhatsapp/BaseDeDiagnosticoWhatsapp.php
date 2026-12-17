@@ -295,7 +295,7 @@ abstract class BaseDeDiagnosticoWhatsapp extends BaseDelNumeroPersonal
             'lead_cuestionario_id' => null,
             'chat_telefono'        => self::TEL_CLIENTE,
             'responde_a_mensaje_id' => null,
-            'origen'               => 'automatica',
+            'origen'               => 'manual',
             'estado'               => 'lista',
             'burbujas'             => ['Buenísimo José, eso lo tenemos muy trabajado'],
             'razonamiento'         => 'Pidió control de stock.',
