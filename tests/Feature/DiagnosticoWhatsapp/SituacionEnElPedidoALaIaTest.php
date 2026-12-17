@@ -233,6 +233,80 @@ class SituacionEnElPedidoALaIaTest extends BaseDeDiagnosticoWhatsapp
     }
 
     /**
+     * Ronda 2 (R2-1): el cliente escribió último hace 2 días y la reunión es mañana: RECORDAR LA REUNIÓN (no RESPONDER, que es para cuando escribió hace poco).
+     *
+     * @return void
+     */
+    public function test_cliente_ultimo_hace_dos_dias_con_reunion_manana_recuerda(): void
+    {
+        $this->mensaje('out', '2026-12-10 05:00');
+        $this->mensaje('in', '2026-12-10 06:00');
+
+        $texto = $this->pedir_y_leer($this->agendada('2026-12-13 10:00', 'Domingo 13/12 10:00'));
+
+        $this->afirmar_lineas($texto, [
+            '- Último mensaje: del cliente, hace 2 días (52 h) (jueves 10/12 06:00).',
+            '- Qué corresponde: RECORDAR LA REUNIÓN: la videollamada es mañana a las 10:00',
+        ]);
+        $this->assertStringNotContainsString('- Qué corresponde: RESPONDER', $texto);
+    }
+
+    /**
+     * Ronda 2 (R2-1): el cliente escribió último hace 2 días y no hay reunión: SEGUIMIENTO (con el texto que no dice que Martín escribió último).
+     *
+     * @return void
+     */
+    public function test_cliente_ultimo_hace_dos_dias_sin_reunion_seguimiento(): void
+    {
+        $this->mensaje('out', '2026-12-10 05:00');
+        $this->mensaje('in', '2026-12-10 06:00');
+
+        $texto = $this->pedir_y_leer();
+
+        $this->afirmar_lineas($texto, [
+            '- Último mensaje: del cliente, hace 2 días (52 h) (jueves 10/12 06:00).',
+            '- Qué corresponde: SEGUIMIENTO:',
+        ]);
+        $this->assertStringNotContainsString('- Qué corresponde: RESPONDER', $texto);
+        $this->assertStringNotContainsString('SEGUIMIENTO: Martín escribió último', $texto);
+    }
+
+    /**
+     * Ronda 2 (R2-1): el cliente escribió último hace 1 hora y la reunión es mañana: sigue mandando RESPONDER.
+     *
+     * @return void
+     */
+    public function test_cliente_ultimo_hace_una_hora_con_reunion_manana_responde(): void
+    {
+        $this->mensaje('out', '2026-12-11 18:00');
+        $this->mensaje('in', '2026-12-12 09:00');
+
+        $texto = $this->pedir_y_leer($this->agendada('2026-12-13 10:00', 'Domingo 13/12 10:00'));
+
+        $this->afirmar_lineas($texto, ['- Qué corresponde: RESPONDER: el cliente escribió último']);
+        $this->assertStringNotContainsString('- Qué corresponde: RECORDAR LA REUNIÓN', $texto);
+    }
+
+    /**
+     * Ronda 2 (R2-1): el cliente escribió último hace 2 días y la reunión ya pasó: REPROGRAMAR, con la aclaración de no reprogramar si por la charla ya se hizo.
+     *
+     * @return void
+     */
+    public function test_cliente_ultimo_hace_dos_dias_con_reunion_pasada_reprograma(): void
+    {
+        $this->mensaje('out', '2026-12-09 12:00');
+        $this->mensaje('in', '2026-12-10 06:00');
+
+        $texto = $this->pedir_y_leer($this->agendada('2026-12-10 10:00', 'Jueves 10/12 10:00'));
+
+        $this->afirmar_lineas($texto, [
+            '- Qué corresponde: REPROGRAMAR: la fecha acordada ya pasó',
+            'si por la charla ya se hizo, no la reprogramés: seguí el hilo',
+        ]);
+        $this->assertStringNotContainsString('- Qué corresponde: RESPONDER', $texto);
+    }
+
+    /**
      * Esperado de CA5: el pedido cierra con la instrucción nueva, las reglas hablan de recordatorio y de reprogramar, trae el «Ejemplo 4» y sigue trayendo lo de
      * antes (el prefijo «Escribí la próxima respuesta de Martín» y las reglas viejas).
      *

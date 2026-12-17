@@ -114,22 +114,26 @@ class SugerenciaSoloAPedidoTest extends BaseDeDiagnosticoWhatsapp
     }
 
     /**
-     * Esperado de CA2: una `lista` de origen `manual` o `seguimiento` sí es la vigente y marca el listado.
+     * Esperado de CA2: una `lista` de origen `manual` sí es la vigente y marca el listado. Ronda 2 (R2-2): una de origen `seguimiento` (la que deja Claude
+     * sola) NO es vigente ni marca «Sugerencia lista»: la sugerencia aparece recién cuando Lucas aprieta el botón.
      *
      * @return void
      */
-    public function test_manual_y_seguimiento_si_son_vigentes(): void
+    public function test_manual_si_es_vigente_y_seguimiento_no(): void
     {
-        foreach (['manual', 'seguimiento'] as $origen) {
-            DB::table('diagnostico_sugerencias')->where('lead_cuestionario_id', $this->cuestionario->id)->delete();
-            $id = $this->sembrar_sugerencia(['lead_cuestionario_id' => $this->cuestionario->id, 'origen' => $origen, 'estado' => 'lista']);
+        $id = $this->sembrar_sugerencia(['lead_cuestionario_id' => $this->cuestionario->id, 'origen' => 'manual', 'estado' => 'lista']);
+        $respuesta = $this->leer_conversacion();
+        $respuesta->assertStatus(200);
+        $this->assertSame($id, (int) $respuesta->json('sugerencia.id'));
+        $this->assertSame('manual', $respuesta->json('sugerencia.origen'));
+        $this->assertTrue($this->marca_del_listado());
 
-            $respuesta = $this->leer_conversacion();
-            $respuesta->assertStatus(200);
-            $this->assertSame($id, (int) $respuesta->json('sugerencia.id'), 'Origen ' . $origen);
-            $this->assertSame($origen, $respuesta->json('sugerencia.origen'));
-            $this->assertTrue($this->marca_del_listado(), 'Origen ' . $origen);
-        }
+        DB::table('diagnostico_sugerencias')->where('lead_cuestionario_id', $this->cuestionario->id)->delete();
+        $this->sembrar_sugerencia(['lead_cuestionario_id' => $this->cuestionario->id, 'origen' => 'seguimiento', 'estado' => 'lista']);
+        $respuesta = $this->leer_conversacion();
+        $respuesta->assertStatus(200);
+        $this->assertNull($respuesta->json('sugerencia'));
+        $this->assertFalse($this->marca_del_listado());
     }
 
     /**

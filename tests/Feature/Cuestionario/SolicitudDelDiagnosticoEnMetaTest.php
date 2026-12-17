@@ -115,6 +115,29 @@ class SolicitudDelDiagnosticoEnMetaTest extends BaseDelCuestionario
     }
 
     /**
+     * Ronda 2 (R2-3): si el diagnóstico se eliminó (borrado lógico) antes de que salga el `SubmitApplication`, el evento igual lleva el `resultado`.
+     *
+     * @return void
+     */
+    public function test_submit_application_con_diagnostico_eliminado_conserva_el_resultado(): void
+    {
+        $enviado = $this->enviar_y_obtener('calificado');
+        $lead    = $enviado['lead'];
+        $antes   = count($this->solicitudes_enviadas());
+
+        $fila = $this->filas_de_solicitud((int) $lead->id)->first();
+        $this->assertNotNull($fila);
+        \App\Models\LeadCuestionario::query()->where('uuid', $enviado['uuid'])->delete();
+        $fila->forceFill(['estado' => LeadEventoMeta::ESTADO_PENDIENTE])->save();
+
+        app(MetaConversionesService::class)->enviar($fila->fresh());
+
+        $enviadas = $this->solicitudes_enviadas();
+        $this->assertCount($antes + 1, $enviadas, 'Precondición: el evento salió de nuevo.');
+        $this->assertSame(['content_name' => 'diagnostico', 'resultado' => 'calificado'], end($enviadas)['custom_data']);
+    }
+
+    /**
      * CA2. Un tibio (no ensayo) queda en `nuevo`, deja una única fila `SubmitApplication` enviada con `resultado: tibio`, ninguna fila
      * `Lead` ni `Schedule`, y `meta_eventos` vacío.
      *
