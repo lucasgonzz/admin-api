@@ -665,9 +665,8 @@ class DiagnosticoSeguimientoService
             ]);
         });
 
-        /* Aviso a Lucas (un fallo del push sólo se anota). */
+        /* Sin push: la sugerencia de seguimiento no se avisa; Lucas la pide con el botón de la conversación (ronda 2). */
         $sugerencia = $sugerencia->fresh();
-        $this->sugerencias->avisar($sugerencia, 'Seguimiento de ' . $this->sugerencias->como_se_llama($cuestionario) . ': ' . $datos['motivo']);
 
         return ['status' => 201, 'sugerencia' => $this->presentador->presentar_sugerencia($sugerencia->fresh()), 'ya_existia' => false];
     }

@@ -212,7 +212,9 @@ class DiagnosticoSugerenciaPrompt
         $lineas[] = '- Reunión: ' . $linea_de_reunion . '.';
 
         /* Qué corresponde, por orden de prioridad. */
-        if ($ultimo !== null && ! $ultimo['de_martin']) {
+        /* Si el cliente escribió último hace poco (< 20 h) se le responde; si hace más, mandan la reunión o el seguimiento. */
+        $cliente_reciente = $ultimo !== null && ! $ultimo['de_martin'] && $this->minutos_desde($ultimo['momento'], $ahora_ar) < self::HORAS_PARA_SEGUIMIENTO * 60;
+        if ($cliente_reciente) {
             $caso  = self::CASO_RESPONDER;
             $texto = 'RESPONDER: el cliente escribió último; contestale a lo que dijo y llevá la charla a dejar la videollamada con Lucas agendada (o confirmada).';
         } elseif ($inicio !== null && $inicio->gt($ahora_ar) && $inicio->lte($ahora_ar->copy()->addHours(self::HORAS_DE_REUNION_PROXIMA))) {
@@ -221,13 +223,15 @@ class DiagnosticoSugerenciaPrompt
                 . '; mandá un recordatorio breve con el día y la hora para que la confirme (y que se sumen los que deciden).';
         } elseif ($inicio !== null && $inicio->lte($ahora_ar)) {
             $caso  = self::CASO_REPROGRAMAR;
-            $texto = 'REPROGRAMAR: la fecha acordada ya pasó; si la reunión no se hizo, proponé con buena onda dos opciones concretas de día y hora para reprogramarla.';
+            $texto = 'REPROGRAMAR: la fecha acordada ya pasó; si la reunión no se hizo, proponé con buena onda dos opciones concretas de día y hora para reprogramarla (si por la charla ya se hizo, no la reprogramés: seguí el hilo).';
         } elseif ($ultimo === null) {
             $caso  = self::CASO_PRIMER_CONTACTO;
             $texto = 'PRIMER CONTACTO: todavía no hay mensajes; presentate como Martín, mencioná el diagnóstico que completó y hacé una pregunta concreta (como en los ejemplos).';
         } elseif ($this->minutos_desde($ultimo['momento'], $ahora_ar) >= self::HORAS_PARA_SEGUIMIENTO * 60) {
             $caso  = self::CASO_SEGUIMIENTO;
-            $texto = 'SEGUIMIENTO: Martín escribió último y el cliente no contesta desde ' . $this->hace($ultimo['momento'], $ahora_ar)
+            $quien = $ultimo['de_martin'] ? 'Martín escribió último y el cliente no contesta desde ' : 'el cliente escribió hace ';
+            $texto = 'SEGUIMIENTO: ' . $quien . $this->hace($ultimo['momento'], $ahora_ar)
+                . ($ultimo['de_martin'] ? '' : ' y no se le contestó')
                 . '; mandá un mensaje corto que retome lo último que se habló (sin repetirlo) y lo acerque a fijar día y hora. Si en la charla quedaron en una fecha, recordásela.';
         } else {
             $caso  = self::CASO_ESPERAR;

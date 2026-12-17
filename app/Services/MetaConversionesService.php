@@ -952,7 +952,8 @@ class MetaConversionesService
         $prefijo = LeadEventoMeta::PREFIJO_EVENT_ID_DIAGNOSTICO;
         $uuid    = strpos($event_id, $prefijo) === 0 ? substr($event_id, strlen($prefijo)) : '';
         if ($uuid !== '') {
-            $resultado = LeadCuestionario::query()->where('uuid', $uuid)->value('resultado');
+            /* withTrashed: un diagnóstico eliminado (borrado lógico) antes de que salga el evento igual conserva su resultado. */
+            $resultado = LeadCuestionario::withTrashed()->where('uuid', $uuid)->value('resultado');
             if ($resultado !== null && (string) $resultado !== '') {
                 $custom_data['resultado'] = (string) $resultado;
             }
