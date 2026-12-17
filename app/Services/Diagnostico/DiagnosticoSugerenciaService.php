@@ -101,12 +101,15 @@ class DiagnosticoSugerenciaService
             $burbujas     = array_slice($leido['burbujas'], 0, DiagnosticoSugerenciaPrompt::MAXIMO_DE_BURBUJAS);
 
             DB::transaction(function () use ($sugerencia, $cuestionario, $burbujas, $leido, $advertencias, $respaldo) {
-                /* La anterior que seguía `lista` ya no vale: manda la nueva. */
-                DiagnosticoSugerencia::query()
+                /* La anterior que seguía `lista` ya no vale: manda la nueva. Una `manual` (la pidió Lucas) sólo la reemplaza otra `manual`. */
+                $anteriores = DiagnosticoSugerencia::query()
                     ->where('lead_cuestionario_id', $cuestionario->id)
                     ->where('id', '!=', $sugerencia->id)
-                    ->where('estado', DiagnosticoSugerencia::ESTADO_LISTA)
-                    ->update(['estado' => DiagnosticoSugerencia::ESTADO_REEMPLAZADA, 'updated_at' => Carbon::now()->toDateTimeString()]);
+                    ->where('estado', DiagnosticoSugerencia::ESTADO_LISTA);
+                if ($sugerencia->origen !== DiagnosticoSugerencia::ORIGEN_MANUAL) {
+                    $anteriores->where('origen', '!=', DiagnosticoSugerencia::ORIGEN_MANUAL);
+                }
+                $anteriores->update(['estado' => DiagnosticoSugerencia::ESTADO_REEMPLAZADA, 'updated_at' => Carbon::now()->toDateTimeString()]);
 
                 $sugerencia->update([
                     'estado'       => DiagnosticoSugerencia::ESTADO_LISTA,

@@ -649,6 +649,8 @@ class DiagnosticoSeguimientoService
             DiagnosticoSugerencia::query()
                 ->where('lead_cuestionario_id', $cuestionario->id)
                 ->where('estado', DiagnosticoSugerencia::ESTADO_LISTA)
+                /* La `manual` la pidió Lucas con el botón: sigue vigente hasta que la use, la descarte o pida otra. */
+                ->where('origen', '!=', DiagnosticoSugerencia::ORIGEN_MANUAL)
                 ->update(['estado' => DiagnosticoSugerencia::ESTADO_REEMPLAZADA, 'updated_at' => $ahora]);
 
             $sugerencia = DiagnosticoSugerencia::query()->create([
