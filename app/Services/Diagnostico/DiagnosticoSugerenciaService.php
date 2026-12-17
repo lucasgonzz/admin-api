@@ -94,7 +94,7 @@ class DiagnosticoSugerenciaService
             $turnos   = $this->prompt->turnos($mensajes['mensajes']);
 
             $respaldo = new RespaldoDeepSeek('diagnostico_sugerencia');
-            $texto    = $this->preguntarle_a_la_ia($this->prompt->sistema(), $this->prompt->contenido($cuestionario, $turnos, $ahora), $respaldo);
+            $texto    = $this->preguntarle_a_la_ia($this->prompt->sistema(), $this->prompt->contenido($cuestionario, $turnos, $ahora, $mensajes['mensajes']), $respaldo);
             $leido    = $this->prompt->parsear($texto);
 
             $advertencias = $this->prompt->advertencias($leido['burbujas']);
