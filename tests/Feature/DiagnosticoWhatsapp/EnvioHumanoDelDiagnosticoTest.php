@@ -259,7 +259,9 @@ class EnvioHumanoDelDiagnosticoTest extends BaseDeDiagnosticoWhatsapp
 
         $respuesta = $this->enviar_texto(['burbujas' => ['Una más'], 'op' => 'op-humano-0004']);
 
-        $respuesta->assertStatus(429)->assertJsonPath('code', 'demasiado_rapido');
+        $respuesta->assertStatus(429)
+            ->assertJsonPath('code', 'tope_de_envios')
+            ->assertJsonPath('message', 'Ya se le escribió a ese teléfono hace menos de 10 segundos.');
         $this->assertCount(0, $this->pedidos_del_personal('/messages'));
     }
 
