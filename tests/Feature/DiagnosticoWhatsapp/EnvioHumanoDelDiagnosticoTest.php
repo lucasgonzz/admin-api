@@ -221,11 +221,54 @@ class EnvioHumanoDelDiagnosticoTest extends BaseDeDiagnosticoWhatsapp
     }
 
     /**
-     * Esperado de C1: con 20 envíos por la API en la última hora el tope por hora es 429 `tope_de_envios` y no sale nada.
+     * Con 20 salientes recientes, el texto de Diagnóstico sale igual por Cloud API.
      *
      * @return void
      */
-    public function test_tope_de_envios_por_hora(): void
+    public function test_texto_con_cupo_horario_completo(): void
+    {
+        $this->completar_cupo_horario();
+
+        $respuesta = $this->enviar_texto(['burbujas' => ['Una más'], 'op' => 'op-humano-0003']);
+
+        $respuesta->assertOk()->assertJsonPath('canal', 'cloud_api');
+        $this->assertCount(1, $this->pedidos_del_personal('/messages'));
+        $this->assertDatabaseHas('whatsapp_personal_messages', [
+            'chat_telefono' => self::TEL_CLIENTE,
+            'origen'        => 'cloud_api',
+            'op_id'         => 'op-humano-0003:1',
+        ]);
+    }
+
+    /**
+     * Con el cupo horario completo, un envío reciente al mismo lead sigue imponiendo la pausa por destinatario.
+     *
+     * @return void
+     */
+    public function test_pausa_por_destinatario_con_cupo_horario_completo(): void
+    {
+        $this->completar_cupo_horario();
+        $this->sembrar_mensaje([
+            'chat_telefono' => self::TEL_CLIENTE,
+            'direccion'     => 'out',
+            'origen'        => 'cloud_api',
+            'estado'        => 'enviado',
+            'op_id'         => 'reciente-mismo-lead',
+            'created_at'    => Carbon::now()->toDateTimeString(),
+        ]);
+
+        $respuesta = $this->enviar_texto(['burbujas' => ['Una más'], 'op' => 'op-humano-0004']);
+
+        $respuesta->assertStatus(429)->assertJsonPath('code', 'demasiado_rapido');
+        $this->assertCount(0, $this->pedidos_del_personal('/messages'));
+    }
+
+    /**
+     * Completa el cupo horario del número personal con salientes a otros destinatarios.
+     *
+     * @return void
+     */
+    private function completar_cupo_horario(): void
     {
         for ($i = 1; $i <= 20; $i++) {
             $this->sembrar_mensaje([
@@ -239,12 +282,6 @@ class EnvioHumanoDelDiagnosticoTest extends BaseDeDiagnosticoWhatsapp
                 'created_at'    => Carbon::now()->subMinutes(10)->toDateTimeString(),
             ]);
         }
-
-        $respuesta = $this->enviar_texto(['burbujas' => ['Una más'], 'op' => 'op-humano-0003']);
-
-        $respuesta->assertStatus(429);
-        $this->assertSame('tope_de_envios', $respuesta->json('code'));
-        $this->assertCount(0, $this->pedidos_del_personal('/messages'));
     }
 
     /**
@@ -344,12 +381,13 @@ class EnvioHumanoDelDiagnosticoTest extends BaseDeDiagnosticoWhatsapp
 
     /**
      * Esperado de CA20 (audio): con la ventana abierta un audio ogg hace UNA subida y UN envío; deja una fila `audio` con el `media_id` subido y quién lo
-     * mandó, no deja el archivo en el servidor y, con la transcripción habilitada, encola `TranscribePersonalAudioJob` en la conexión `database`.
+     * mandó, borra el archivo y encola la transcripción en `database` si está habilitada. El envío funciona con el cupo horario personal completo.
      *
      * @return void
      */
-    public function test_audio(): void
+    public function test_audio_con_cupo_horario_completo(): void
     {
+        $this->completar_cupo_horario();
         Storage::fake('local');
         config(['services.openai_transcription.enabled' => true, 'services.openai_transcription.api_key' => 'clave-de-prueba']);
         $this->fakear_http($this->stub_de_audio());
