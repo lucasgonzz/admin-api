@@ -381,7 +381,7 @@ class SeguimientoDelDiagnosticoPorClaudeTest extends BaseDeDiagnosticoWhatsapp
     {
         $caso         = $this->diagnostico_con_entrante();
         $a            = $caso['cuestionario'];
-        $automatica   = $this->sembrar_sugerencia(['lead_cuestionario_id' => $a->id, 'chat_telefono' => $a->telefono, 'estado' => 'lista']);
+        $automatica   = $this->sembrar_sugerencia(['lead_cuestionario_id' => $a->id, 'chat_telefono' => $a->telefono, 'origen' => 'automatica', 'estado' => 'lista']);
         $envios_antes = DB::table('whatsapp_web_envios')->count();
 
         $respuesta = $this->pedir_a_claude('POST', $this->ruta_sugerencia((int) $a->id), [
