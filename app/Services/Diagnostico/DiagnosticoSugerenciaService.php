@@ -193,6 +193,7 @@ class DiagnosticoSugerenciaService
         /* Un solo pedido con los diagnósticos recientes que no son de ensayo; para cada teléfono vale el más nuevo. */
         $diagnosticos = [];
         $filas        = DB::table('lead_cuestionarios')
+            ->whereNull('eliminado_at') // El DB::table no pasa por el SoftDeletes del modelo: se filtra a mano (un diagnóstico eliminado no se procesa).
             ->where('ensayo', false)
             ->where('created_at', '>=', $ahora->copy()->subDays($dias)->toDateTimeString())
             ->orderBy('id')

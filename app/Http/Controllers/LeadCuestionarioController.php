@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Lead;
 use App\Models\LeadCuestionario;
 use App\Services\Cuestionario\CuestionarioCatalogo;
+use App\Services\Cuestionario\CuestionarioEliminacionService;
 use App\Services\Cuestionario\CuestionarioListadoService;
 use App\Services\Cuestionario\CuestionarioPresenter;
 use App\Services\Diagnostico\DiagnosticoWhatsappSettings;
@@ -74,5 +75,21 @@ class LeadCuestionarioController extends Controller
         $respuesta['conversacion_habilitada'] = $con_whatsapp;
 
         return response()->json($respuesta);
+    }
+
+    /**
+     * Elimina un diagnóstico (borrado lógico, misión diagnosticos-conversacion-sugerencia): deja de aparecer en el listado y en todo proceso automático, y se
+     * cancelan sus envíos pendientes por WhatsApp Web. Sólo delega en {@see CuestionarioEliminacionService}: la lógica no vive acá.
+     *
+     * @param Request $request Pedido autenticado (el admin sale de `$request->user()`).
+     * @param int|string $id   Id del diagnóstico.
+     *
+     * @return JsonResponse 200 con `{eliminado, id, eliminado_at, envios_cancelados}`; 404 `cuestionario_inexistente` si no existe o ya estaba eliminado.
+     */
+    public function eliminar(Request $request, $id): JsonResponse
+    {
+        $resultado = (new CuestionarioEliminacionService())->eliminar((int) $id, $request->user());
+
+        return response()->json($resultado['body'], $resultado['status']);
     }
 }

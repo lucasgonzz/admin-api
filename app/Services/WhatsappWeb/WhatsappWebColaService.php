@@ -3,6 +3,7 @@
 namespace App\Services\WhatsappWeb;
 
 use App\Models\Admin;
+use App\Models\LeadCuestionario;
 use App\Models\AdminSetting;
 use App\Models\WhatsappWebEnvio;
 use App\Services\Diagnostico\DiagnosticoWhatsappSettings;
@@ -99,6 +100,17 @@ class WhatsappWebColaService
                 $envio = $consulta->lockForUpdate()->first();
                 if ($envio === null) {
                     return null;
+                }
+
+                /* Un diagnóstico eliminado no recibe nada más: si este envío (p. ej. uno `reclamado` que volvió a `programado` por un reintento) es de uno
+                   eliminado, se cancela y se prueba el siguiente. */
+                if ($envio->lead_cuestionario_id !== null
+                    && LeadCuestionario::onlyTrashed()->whereKey((int) $envio->lead_cuestionario_id)->exists()) {
+                    $envio->estado       = WhatsappWebEnvio::ESTADO_CANCELADO;
+                    $envio->cancelado_at = $ahora;
+                    $envio->save();
+                    Log::info('WhatsApp Web: envío cancelado al reclamar porque el diagnóstico fue eliminado.', ['envio_id' => $envio->id]);
+                    continue;
                 }
 
                 if ($envio->origen === WhatsappWebEnvio::ORIGEN_PRIMER_CONTACTO) {
