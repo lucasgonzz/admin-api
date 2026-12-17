@@ -415,6 +415,28 @@ class SeguimientoDelDiagnosticoPorClaudeTest extends BaseDeDiagnosticoWhatsapp
     }
 
     /**
+     * Ronda 3: una sugerencia `manual` `lista` (la que Lucas pidió con el botón) sigue vigente cuando Claude registra un seguimiento: sólo la usa,
+     * la descarta o pide otra. La `automatica` sí pasa a `reemplazada`.
+     *
+     * @return void
+     */
+    public function test_el_seguimiento_no_reemplaza_la_manual_que_pidio_lucas(): void
+    {
+        $caso   = $this->diagnostico_con_entrante();
+        $a      = $caso['cuestionario'];
+        $manual = $this->sembrar_sugerencia(['lead_cuestionario_id' => $a->id, 'chat_telefono' => $a->telefono, 'origen' => 'manual', 'estado' => 'lista']);
+
+        $this->pedir_a_claude('POST', $this->ruta_sugerencia((int) $a->id), ['burbujas' => ['Hola, te recuerdo la reunión'], 'motivo' => 'recordar reunión'])->assertStatus(201);
+
+        $this->assertSame('lista', DB::table('diagnostico_sugerencias')->where('id', $manual)->value('estado'), 'El seguimiento no puede reemplazar la manual de Lucas.');
+
+        $conversacion = $this->pedir_como_admin($this->lucas, 'GET', $this->ruta_conversacion((int) $a->id));
+        $conversacion->assertStatus(200);
+        $this->assertSame($manual, (int) $conversacion->json('sugerencia.id'), 'La conversación sigue mostrando la manual.');
+        $this->assertSame('lista', $conversacion->json('sugerencia.estado'));
+    }
+
+    /**
      * Esperado de CA13: repetir el mismo POST el mismo día es idempotente (200, `ya_existia`, una fila y un push); otras burbujas reemplazan.
      *
      * @return void
