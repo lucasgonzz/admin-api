@@ -1694,6 +1694,10 @@ Route::prefix('admin')->group(function () {
             Route::post('cuestionarios/{id}/conversacion/sugerencia/{sid}/descartar', [$conversacion, 'descartar'])->whereNumber('id')->whereNumber('sid');
             Route::post('cuestionarios/{id}/envios-web/{eid}/cancelar', [$conversacion, 'cancelar'])->whereNumber('id')->whereNumber('eid');
             Route::post('cuestionarios/{id}/envios-web/{eid}/reprogramar', [$conversacion, 'reprogramar'])->whereNumber('id')->whereNumber('eid');
+            /* Recursos para nutrir al lead (misión diagnostico-embudo-propio, U5): catálogo de links que Lucas pega en el compositor. 🔴 `cuestionarios/recursos` no choca con
+               `cuestionarios/{id}` porque todas las rutas con {id} son whereNumber; igual va antes de las de {id}. */
+            Route::get('cuestionarios/recursos', [\App\Http\Controllers\DiagnosticoRecursosController::class, 'mostrar']);
+            Route::put('cuestionarios/recursos', [\App\Http\Controllers\DiagnosticoRecursosController::class, 'guardar']);
             /* Grabación de la videollamada del diagnóstico con el bot de Recall (misión diagnostico-embudo-propio, U4): mandar el bot y ver sus grabaciones. */
             Route::post('cuestionarios/{id}/grabaciones', [\App\Http\Controllers\DiagnosticoGrabacionController::class, 'enviar'])->whereNumber('id');
             Route::get('cuestionarios/{id}/grabaciones', [\App\Http\Controllers\DiagnosticoGrabacionController::class, 'listar'])->whereNumber('id');
