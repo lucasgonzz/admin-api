@@ -9,6 +9,7 @@ use App\Services\Diagnostico\CuestionarioConversacionService;
 use Carbon\Carbon;
 use Database\Seeders\PipelineLeadSeeder;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -303,7 +304,7 @@ class CuestionarioListadoService
      *
      * @param array<int, int> $ids Ids de lead de la página.
      *
-     * @return array<int, array{id: int, estado: string, estado_label: string, etapa: string|null}> Indexado por id de lead; un lead que ya no existe no figura.
+     * @return array<int, array{id: int, estado: string, estado_label: string, etapa: string|null, mensajes_sin_leer_principal: int}> Indexado por id de lead; un lead que ya no existe no figura.
      */
     private function datos_de_leads(array $ids): array
     {
@@ -345,6 +346,23 @@ class CuestionarioListadoService
             }
         }
 
+        /* 5. Mensajes entrantes sin leer del lead en el número principal (misión diagnostico-embudo-propio, U2): el lead del diagnóstico ya no aparece en Leads,
+           así que la lista de Diagnósticos avisa si escribió ahí. Una consulta para toda la página; «sin leer» es para el admin que pide. */
+        $admin_id = (int) (Auth::id() ?? 0);
+        $sin_leer = DB::table('lead_messages')
+            ->where('sender', 'lead')
+            ->whereIn('lead_id', array_keys($estados))
+            ->whereNotExists(function ($leido) use ($admin_id) {
+                $leido->selectRaw('1')
+                    ->from('lead_message_reads')
+                    ->whereColumn('lead_message_reads.lead_message_id', 'lead_messages.id')
+                    ->where('lead_message_reads.admin_id', $admin_id);
+            })
+            ->groupBy('lead_id')
+            ->selectRaw('lead_id, COUNT(*) as cantidad')
+            ->pluck('cantidad', 'lead_id')
+            ->all();
+
         $datos = [];
         foreach ($estados as $id => $estado) {
             $slug = $estado !== null ? (string) $estado : '';
@@ -358,6 +376,7 @@ class CuestionarioListadoService
                 'estado'       => $slug,
                 'estado_label' => $etiqueta,
                 'etapa'        => isset($etapas[(int) $id]) ? $etapas[(int) $id] : null,
+                'mensajes_sin_leer_principal' => isset($sin_leer[(int) $id]) ? (int) $sin_leer[(int) $id] : 0,
             ];
         }
 

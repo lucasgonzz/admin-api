@@ -136,6 +136,7 @@ class EnvioDelCuestionarioTest extends BaseDelCuestionario
      */
     public function test_calificado_lead_nuevo_modo_apagado(): void
     {
+        $this->apagar_embudo_propio();
         $this->prender_modo_prueba_y_reunion(false);
 
         $enviado = $this->enviar_y_obtener('calificado');
@@ -151,6 +152,7 @@ class EnvioDelCuestionarioTest extends BaseDelCuestionario
      */
     public function test_calificado_lead_nuevo_modo_prendido(): void
     {
+        $this->apagar_embudo_propio();
         $this->prender_modo_prueba_y_reunion(true);
 
         $enviado = $this->enviar_y_obtener('calificado');
@@ -165,6 +167,7 @@ class EnvioDelCuestionarioTest extends BaseDelCuestionario
      */
     public function test_dueno_por_setting_de_reunion(): void
     {
+        $this->apagar_embudo_propio();
         $lucas = $this->crear_a_lucas_para_la_reunion(false);
         $this->assertNotSame(1, (int) $lucas->id, 'Precondición: Lucas de este test no es el admin 1.');
 

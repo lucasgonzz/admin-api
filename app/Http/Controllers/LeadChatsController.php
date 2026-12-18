@@ -7,6 +7,7 @@ use App\Models\FollowupTemplate;
 use App\Models\Lead;
 use App\Models\LeadMessage;
 use App\Models\LeadPipelineStatus;
+use App\Services\Diagnostico\DiagnosticoWhatsappSettings;
 use Illuminate\Http\Request;
 
 /**
@@ -64,6 +65,7 @@ class LeadChatsController extends Controller
      * por comas; acepta también los valores agrupados de las tarjetas, `demo` y `otros`),
      * `solo_atencion` (bool: solo filas con `atencion` rojo o amarillo), `sin_responder` (bool: solo
      * los leads que cuenta el «N sin responder» de las tarjetas, ver {@see self::aplicar_sin_responder()}),
+     * `incluir_diagnosticos` (bool: trae también a los leads del embudo propio del diagnóstico web, que por defecto no se listan),
      * `page` (default 1), `per_page` (default 50, máx 200).
      *
      * Orden fijo, como WhatsApp (decisión de Lucas, 22/10/2026): fijados primero (el más reciente
@@ -91,6 +93,10 @@ class LeadChatsController extends Controller
         }
 
         $query = $this->query_de_la_lista();
+
+        /* Embudo propio del diagnóstico (misión diagnostico-embudo-propio, U2): los leads del diagnóstico web no se listan salvo que Lucas tilde «Incluir
+           diagnósticos web» (`incluir_diagnosticos=1`). Sólo en la lista: `show_json` (una fila por id) sigue abriendo cualquier lead. */
+        $query->visibleEnElModuloLeads($request->boolean('incluir_diagnosticos'));
 
         $this->aplicar_busqueda($query, (string) $request->input('q', ''));
         $this->aplicar_filtro_de_estado($query, (string) $request->input('status', ''));
@@ -481,10 +487,14 @@ class LeadChatsController extends Controller
                     return (int) $id;
                 })->flip()->all();
 
+        /* Interruptor del embudo propio: se lee UNA vez por armado de filas (AdminSetting::get() va a la base en cada llamada, así que leerlo por
+           fila eran hasta 200 consultas por página). No se usa un memo estático: los workers de la cola viven mucho y quedaría viejo. */
+        $embudo_activo = DiagnosticoWhatsappSettings::embudo_propio_activo();
+
         $filas = [];
         foreach ($leads as $lead) {
             $ultimo = $lead->ultimo_mensaje_id ? ($ultimos->get((int) $lead->ultimo_mensaje_id) ?: null) : null;
-            $filas[] = $this->fila($lead, $ultimo, $catalogo, isset($ids_sin_responder[(int) $lead->id]));
+            $filas[] = $this->fila($lead, $ultimo, $catalogo, isset($ids_sin_responder[(int) $lead->id]), $embudo_activo);
         }
 
         return $filas;
@@ -497,15 +507,17 @@ class LeadChatsController extends Controller
      * @param LeadMessage|null                      $ultimo   Último mensaje visible del hilo, con adjuntos.
      * @param array<string, array<string, mixed>>   $catalogo Catálogo de estados indexado por slug.
      * @param bool                                  $sin_responder true si el lead entra en el «N sin responder» de las tarjetas.
+     * @param bool|null                             $embudo_activo Interruptor del embudo propio ya leído por quien arma las filas; null = leerlo acá
+     *                                                             (sólo para un llamador suelto, nunca dentro de un bucle).
      *
      * @return array<string, mixed>
      */
-    private function fila(Lead $lead, ?LeadMessage $ultimo, array $catalogo, bool $sin_responder = false): array
+    private function fila(Lead $lead, ?LeadMessage $ultimo, array $catalogo, bool $sin_responder = false, ?bool $embudo_activo = null): array
     {
         $atencion = $this->atencion($lead);
         $estado   = $this->estado_del_catalogo((string) $lead->status, $catalogo);
 
-        return [
+        $fila = [
             'id'                        => (int) $lead->id,
             'uuid'                      => $lead->uuid,
             'contact_name'              => $lead->contact_name,
@@ -553,6 +565,22 @@ class LeadChatsController extends Controller
                 'demo_setup_status' => $lead->demo_setup_status,
             ] : null,
         ];
+
+        /* Aditiva (18/12/2026, misión diagnostico-embudo-propio, U2 ronda 2): `es_del_embudo_diagnostico`, sólo cuando es true. Sirve para que el SPA no
+           meta en la bandeja de Leads la fila de un lead del diagnóstico web que llega por Pusher con la casilla «Incluir diagnósticos web» apagada.
+           Con el interruptor `diagnostico:embudo-propio` apagado no se marca (el módulo Leads se ve como antes). Cuando no es true NO se agrega la
+           clave (el SPA la lee como falso): así las claves de la fila de un lead común no cambian. */
+        if ($lead->es_del_embudo_diagnostico()) {
+            if ($embudo_activo === null) {
+                $embudo_activo = DiagnosticoWhatsappSettings::embudo_propio_activo();
+            }
+
+            if ($embudo_activo) {
+                $fila['es_del_embudo_diagnostico'] = true;
+            }
+        }
+
+        return $fila;
     }
 
     /**

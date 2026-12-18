@@ -48,7 +48,9 @@ class InicioController extends Controller
                no los lista, y una tarjeta que los contara diría un número que el deep link no puede mostrar. */
             'tickets_sin_responder' => (int) SupportTicket::query()->sinResponder()->sinPrueba()->sinEnsayo()->count(),
             'tickets_abiertos_hoy'  => (int) SupportTicket::query()->abiertoHoy()->sinPrueba()->sinEnsayo()->count(),
-            'leads_sin_responder'   => (int) Lead::query()->requiereRevision(true)->count(),
+            /* Sin los leads del embudo propio del diagnóstico web (misión diagnostico-embudo-propio, U2): el módulo Leads ya no los lista, y el número tiene
+               que coincidir con las filas del deep link. */
+            'leads_sin_responder'   => (int) Lead::query()->visibleEnElModuloLeads()->requiereRevision(true)->count(),
             /* Momento del cálculo, para el "actualizado hace…" de la vista. Sale de AppTime y no de
                now() para respetar el reloj virtual de local, igual que el resto del sistema. */
             'calculado_en'          => AppTime::now()->toIso8601String(),

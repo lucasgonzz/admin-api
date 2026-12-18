@@ -7,6 +7,7 @@ use App\Models\Pipeline;
 use App\Models\PipelineOpportunity;
 use App\Models\PipelineStage;
 use App\Services\AdminTaskAssignmentResolver;
+use App\Services\Cuestionario\CuestionarioEmbudoPropioService;
 use App\Services\LeadPruebaYReunionService;
 use App\Services\LeadTareaVendedorService;
 use Database\Seeders\PipelineLeadSeeder;
@@ -106,7 +107,8 @@ class TableroDeJuanService
 
             switch ((string) $lead->status) {
                 case 'calificado':
-                    if ($con_el_modo) {
+                    /* Un lead del embudo propio del diagnóstico (misión diagnostico-embudo-propio, U2) no entra al tablero: su embudo es Diagnósticos. */
+                    if ($con_el_modo && ! app(CuestionarioEmbudoPropioService::class)->debe_quedar_sin_tarjeta($lead)) {
                         $this->entrar_en_calificados($lead, 'Pasó a calificado.');
                     }
                     break;

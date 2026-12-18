@@ -298,6 +298,14 @@ class CuestionarioCalificacionService
             'origen_calculado_at' => AppTime::now(),
             'status'              => 'nuevo',
         ];
+
+        /* Embudo propio (misión diagnostico-embudo-propio, U2): el lead que NACE con el diagnóstico queda marcado `diagnostico_web` desde el alta, así ningún
+           observer del cambio de estado (`calificado`) lo ve sin la marca. Sólo acá: a un lead que ya existía nunca se lo marca (el endpoint es público).
+           Con el interruptor apagado no se marca y todo sigue como antes. */
+        $motivo_del_embudo_propio = app(CuestionarioEmbudoPropioService::class)->motivo_para_un_lead_nuevo();
+        if ($motivo_del_embudo_propio !== null) {
+            $campos['fuera_del_embudo_motivo'] = $motivo_del_embudo_propio;
+        }
         if ($email !== '') {
             $campos['email'] = $email;
         }
@@ -393,8 +401,9 @@ class CuestionarioCalificacionService
             $this->registrar_la_solicitud_en_meta($lead, $fila, $contexto_web);
         }
 
-        /* d. La tarjeta en «Calificados» con dueño Lucas (sólo el calificado). */
-        if ($calificado) {
+        /* d. La tarjeta en «Calificados» con dueño Lucas (sólo el calificado). Con el embudo propio prendido y un lead del diagnóstico NO se crea: su
+           embudo es el módulo Diagnósticos (el estado `calificado` y los eventos de Meta siguen igual). */
+        if ($calificado && ! app(CuestionarioEmbudoPropioService::class)->debe_quedar_sin_tarjeta($lead)) {
             $this->entrar_al_tablero_de_lucas($lead, $respuestas, (string) $datos['negocio']);
         }
 

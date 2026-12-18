@@ -168,6 +168,12 @@ class LeadWhatsappOnboardingService
      */
     public function should_run_onboarding(Lead $lead): bool
     {
+        /* Embudo propio del diagnóstico (misión diagnostico-embudo-propio, U2): a quien completó el diagnóstico web no se le manda la bienvenida del flujo
+           de Martín; lo contacta Lucas desde Diagnósticos. */
+        if ($lead->es_del_embudo_diagnostico()) {
+            return false;
+        }
+
         if ((string) $lead->status !== 'nuevo') {
             return false;
         }

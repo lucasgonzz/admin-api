@@ -35,10 +35,12 @@ class LeadStatusCardsService
      * (aunque den cero): el SPA no inventa ni ordena nada.
      *
      * @param array<int, string> $slugs Slugs de estado a contar, en el orden de salida.
+     * @param bool               $incluir_diagnosticos true = también cuenta a los leads del embudo propio del diagnóstico web (misión diagnostico-embudo-propio, U2);
+     *                           por defecto no se cuentan.
      *
      * @return array<int, array<string, mixed>> Tarjetas {value, text, color, group, total, sin_responder}.
      */
-    public static function cards_for_statuses(array $slugs): array
+    public static function cards_for_statuses(array $slugs, bool $incluir_diagnosticos = false): array
     {
         if (empty($slugs)) {
             return [];
@@ -46,6 +48,7 @@ class LeadStatusCardsService
 
         // Total de leads por estado.
         $totales = Lead::query()
+            ->visibleEnElModuloLeads($incluir_diagnosticos)
             ->whereIn('status', $slugs)
             ->groupBy('status')
             ->selectRaw('status, COUNT(*) as cantidad')
@@ -58,6 +61,7 @@ class LeadStatusCardsService
         // tarjeta mostraba 0 arriba de una fila que la grilla pinta de rojo por ese mismo envío.
         // Ver el PHPDoc de Lead::scopeRequiereRevision() para el detalle de los dos criterios.
         $pendientes = Lead::query()
+            ->visibleEnElModuloLeads($incluir_diagnosticos)
             ->whereIn('status', $slugs)
             ->requiereRevision(true)
             ->groupBy('status')
@@ -115,13 +119,14 @@ class LeadStatusCardsService
      * @param string $color
      * @param string|null $group
      * @param array<int, string> $slugs Slugs de estado que suman al total de esta tarjeta.
+     * @param bool               $incluir_diagnosticos true = también cuenta a los leads del embudo propio del diagnóstico web (por defecto no).
      *
      * @return array<string, mixed> {value, text, color, group, slugs, total, sin_responder}.
      */
-    public static function card_for_group(string $value, string $text, string $color, $group, array $slugs): array
+    public static function card_for_group(string $value, string $text, string $color, $group, array $slugs, bool $incluir_diagnosticos = false): array
     {
-        $total = (int) Lead::query()->whereIn('status', $slugs)->count();
-        $sin_responder = (int) Lead::query()->whereIn('status', $slugs)->requiereRevision(true)->count();
+        $total = (int) Lead::query()->visibleEnElModuloLeads($incluir_diagnosticos)->whereIn('status', $slugs)->count();
+        $sin_responder = (int) Lead::query()->visibleEnElModuloLeads($incluir_diagnosticos)->whereIn('status', $slugs)->requiereRevision(true)->count();
 
         return [
             'value'         => $value,

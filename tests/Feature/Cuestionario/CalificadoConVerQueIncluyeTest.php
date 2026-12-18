@@ -22,6 +22,7 @@ class CalificadoConVerQueIncluyeTest extends BaseDelCuestionario
      */
     public function test_ver_que_incluye_con_perfil_fuerte_entra_como_calificado(): void
     {
+        $this->apagar_embudo_propio();
         $this->crear_a_lucas_para_la_reunion(false);
 
         $enviado = $this->enviar_y_obtener('calificado', [
