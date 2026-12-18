@@ -1008,7 +1008,9 @@ class Lead extends Model
 
     /**
      * ¿Este lead es del embudo propio del diagnóstico web? Es la definición mecánica de U2: `fuera_del_embudo_motivo = diagnostico_web` Y sin `ctwa_clid`.
-     * Con click id de WhatsApp es un lead de anuncio y vuelve al módulo Leads (y a sus automatizaciones) solo.
+     * Con click id de WhatsApp es un lead de anuncio: esta función da false y vuelve solo a las listas y contadores del módulo Leads y a la bienvenida
+     * y al cron de seguimiento (los dos frenos que usan esta función). Ojo: los pasos programados del seguimiento siguen frenados mientras
+     * `fuera_del_embudo_motivo` no esté vacío, porque ese freno mira el motivo y no esta función.
      *
      * No mira el interruptor `diagnostico:embudo-propio`: eso lo decide quien llama (el scope {@see scopeVisibleEnElModuloLeads()} y el alta de la tarjeta).
      *

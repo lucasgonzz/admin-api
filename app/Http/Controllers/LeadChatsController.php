@@ -7,6 +7,7 @@ use App\Models\FollowupTemplate;
 use App\Models\Lead;
 use App\Models\LeadMessage;
 use App\Models\LeadPipelineStatus;
+use App\Services\Diagnostico\DiagnosticoWhatsappSettings;
 use Illuminate\Http\Request;
 
 /**
@@ -510,7 +511,7 @@ class LeadChatsController extends Controller
         $atencion = $this->atencion($lead);
         $estado   = $this->estado_del_catalogo((string) $lead->status, $catalogo);
 
-        return [
+        $fila = [
             'id'                        => (int) $lead->id,
             'uuid'                      => $lead->uuid,
             'contact_name'              => $lead->contact_name,
@@ -558,6 +559,16 @@ class LeadChatsController extends Controller
                 'demo_setup_status' => $lead->demo_setup_status,
             ] : null,
         ];
+
+        /* Aditiva (18/12/2026, misión diagnostico-embudo-propio, U2 ronda 2): `es_del_embudo_diagnostico`, sólo cuando es true. Sirve para que el SPA no
+           meta en la bandeja de Leads la fila de un lead del diagnóstico web que llega por Pusher con la casilla «Incluir diagnósticos web» apagada.
+           Con el interruptor `diagnostico:embudo-propio` apagado no se marca (el módulo Leads se ve como antes). Cuando no es true NO se agrega la
+           clave (el SPA la lee como falso): así las claves de la fila de un lead común no cambian. */
+        if (DiagnosticoWhatsappSettings::embudo_propio_activo() && $lead->es_del_embudo_diagnostico()) {
+            $fila['es_del_embudo_diagnostico'] = true;
+        }
+
+        return $fila;
     }
 
     /**
