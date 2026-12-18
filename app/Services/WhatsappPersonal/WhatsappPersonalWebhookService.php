@@ -143,7 +143,7 @@ class WhatsappPersonalWebhookService
         ]);
 
         if ($creadas > 0) {
-            $this->encolar_transcripcion_si_falta($wamid, $tipo, $origen, $media['id'], $this->cuerpo_de($mensaje, $tipo));
+            $this->encolar_transcripcion_si_falta($wamid, $tipo, $origen, $media['id'], $this->cuerpo_de($mensaje, $tipo), $telefono);
             $this->actualizar_chat($telefono, $nombre, $sent_at, $direccion === 'in' && $origen !== 'history_sync');
             Log::channel('daily')->info('WhatsappPersonal: mensaje guardado.', [
                 'message_id' => $wamid,
@@ -167,17 +167,19 @@ class WhatsappPersonalWebhookService
      * @param string      $origen   Origen guardado (`history_sync`, `business_app`…).
      * @param string|null $media_id Id del adjunto en Meta.
      * @param string|null $cuerpo   Texto guardado (la transcripción de Kapso, si vino).
+     * @param string      $chat_telefono Teléfono del chat: con el interruptor general apagado sólo se transcribe si es de un diagnóstico (misión
+     *                                   diagnostico-embudo-propio, U6).
      *
      * @return void
      */
-    private function encolar_transcripcion_si_falta(string $wamid, string $tipo, string $origen, $media_id, $cuerpo): void
+    private function encolar_transcripcion_si_falta(string $wamid, string $tipo, string $origen, $media_id, $cuerpo, string $chat_telefono): void
     {
         if ($tipo !== 'audio' || trim((string) $cuerpo) !== '' || $media_id === null || $media_id === '' || $origen === 'history_sync') {
             return;
         }
 
         try {
-            if (! (new \App\Services\WhatsappOutboundAudioTranscriptionService())->is_enabled()) {
+            if (! (new \App\Services\Diagnostico\DiagnosticoAudiosService())->debe_transcribir($chat_telefono)) {
                 return;
             }
 

@@ -1275,6 +1275,7 @@ Route::middleware('claude.task.key')
            GET = los diagnósticos que no son ganados ni perdidos, con todo su historial de WhatsApp con fechas en hora de Argentina (sólo lectura).
            POST = deja la sugerencia de seguimiento para Lucas (origen `seguimiento`). NUNCA envía nada: ni Kapso, ni el número personal, ni la cola web. */
         Route::get('diagnosticos/seguimiento', 'Api\\ClaudeDiagnosticoSeguimientoController@index_json');
+        Route::get('diagnosticos/conversaciones', 'Api\\ClaudeDiagnosticoConversacionesController@index_json');
         Route::post('diagnosticos/{id}/sugerencia', 'Api\\ClaudeDiagnosticoSeguimientoController@sugerencia_json')->whereNumber('id');
     });
 

@@ -3149,6 +3149,21 @@ return [
                 ['nombre' => 'por_pagina', 'obligatorio' => false, 'validacion' => 'entero 1..25 (default 10)', 'que_es' => 'Diagnósticos por página: cada uno trae su historial, con 25 la respuesta puede pesar 1 o 2 MB.'],
             ],
         ],
+        /* Lectura de las conversaciones de los diagnósticos (misión diagnostico-embudo-propio, U6, 18/12/2026). Lógica en
+           App\Services\Diagnostico\DiagnosticoConversacionesService; sólo lectura y sin teléfono ni mail. */
+        'GET api/claude/diagnosticos/conversaciones' => [
+            'para_que'     => 'Las CONVERSACIONES de los diagnósticos web para revisar cómo viene yendo el embudo (misión diagnostico-embudo-propio, U6, 18/12/2026): todos los diagnósticos reales (no ensayos ni eliminados; los descalificados sólo con incluir_descalificados=1) de los últimos `dias` días, del más nuevo al más viejo. Cada uno trae `id`, `created_at`, `resultado`, `motivo`, `marca`, `respuestas` legibles, `negocio`, el primer nombre (`nombre`), `reunion` {estado, inicio, texto}, `lead_id`, `mensajes` (el historial completo del WhatsApp, hasta 300: id, fecha, dia, direccion, autor `lead|lucas|programa`, tipo, texto, `es_transcripcion` si el audio ya tiene texto y `audio_sin_transcribir` si todavía no), `sugerencias` (origen, estado, `burbujas` que propuso la IA, `burbujas_enviadas` lo que de verdad salió, razonamiento, creada_at, decidida_at; sirve para comparar), `grabaciones` (la videollamada; vacío hasta que exista el bot) y `totales` {mensajes, audios, audios_sin_transcribir}. NO devuelve teléfono ni correo. A diferencia de GET api/claude/diagnosticos/seguimiento (sólo los abiertos, para decidir qué mandar hoy), esto es para leer y auditar charlas.',
+            'escribe'      => false,
+            'peligrosidad' => 'lectura',
+            'frenos'       => [],
+            'parametros'   => [
+                ['nombre' => 'id', 'obligatorio' => false, 'validacion' => 'integer|min:1 (query)', 'que_es' => 'Sólo ese diagnóstico. Un ensayo, uno eliminado o un id inexistente devuelve diagnosticos vacío, no 404.'],
+                ['nombre' => 'dias', 'obligatorio' => false, 'validacion' => 'integer 1..365 (default 60)', 'que_es' => 'Cuántos días hacia atrás se miran los diagnósticos. Fuera de rango, 422.'],
+                ['nombre' => 'pagina', 'obligatorio' => false, 'validacion' => 'integer >= 1 (default 1)', 'que_es' => 'Página del listado.'],
+                ['nombre' => 'por_pagina', 'obligatorio' => false, 'validacion' => 'integer 1..25 (default 10)', 'que_es' => 'Diagnósticos por página: cada uno trae su historial. Con 0 o más de 25, 422.'],
+                ['nombre' => 'incluir_descalificados', 'obligatorio' => false, 'validacion' => 'boolean (default 0)', 'que_es' => 'Con 1 entran también los diagnósticos descalificados.'],
+            ],
+        ],
         'POST api/claude/diagnosticos/{id}/sugerencia' => [
             'para_que'     => 'Deja la sugerencia de SEGUIMIENTO de Claude para un diagnóstico web (origen `seguimiento`): Lucas la ve en la tarjeta de la conversación, la edita y la manda él. NUNCA envía nada (ni Kapso, ni el número personal, ni la cola de WhatsApp Web). Reemplaza la sugerencia `lista` anterior y avisa por push con «Seguimiento de <nombre>: <motivo>». El motivo y la fecha sugerida de envío viajan dentro del razonamiento que muestra la tarjeta.',
             'escribe'      => true,

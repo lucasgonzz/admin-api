@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Services\Diagnostico\DiagnosticoAudiosService;
 use App\Services\WhatsappOutboundAudioTranscriptionService;
 use App\Services\WhatsappPersonal\WhatsappPersonalLecturaService;
 use Illuminate\Bus\Queueable;
@@ -18,8 +19,8 @@ use Illuminate\Support\Facades\Log;
  * Cuando no viene, el webhook encola este job (sin salir a la red) para que el audio quede transcripto en el admin: baja el binario
  * con la clave del número PERSONAL, lo transcribe con OpenAI y escribe el texto en `cuerpo`.
  *
- * Es idempotente y no pisa nada: si el mensaje no existe, no es un audio, ya tiene texto o la transcripción está deshabilitada, no
- * hace nada ni llama a ninguna red. Nunca lanza (un fallo de cortesía no tiene que terminar como `failed_job` ni reintentar).
+ * Es idempotente y no pisa nada: si el mensaje no existe, no es un audio, ya tiene texto o no corresponde transcribirlo (interruptor general apagado y
+ * el chat no es de un diagnóstico), no hace nada ni llama a ninguna red. Nunca lanza (un fallo de cortesía no tiene que terminar como `failed_job` ni reintentar).
  * El audio sólo existe en un temporal bajo `storage/app/tmp/` mientras se transcribe y se borra siempre.
  */
 class TranscribePersonalAudioJob implements ShouldQueue
@@ -56,14 +57,15 @@ class TranscribePersonalAudioJob implements ShouldQueue
         $temporal = null;
 
         try {
-            /* Se vuelve a mirar el interruptor: pasó tiempo desde que se encoló y alguien pudo apagarlo. */
-            if (! $transcripcion->is_enabled()) {
-                return;
-            }
-
             $mensaje = DB::table('whatsapp_personal_messages')->where('id', $this->message_id)->first();
             if ($mensaje === null || (string) $mensaje->tipo !== 'audio' || trim((string) $mensaje->cuerpo) !== ''
                 || $mensaje->media_id === null || $mensaje->media_id === '') {
+                return;
+            }
+
+            /* Se vuelve a mirar si corresponde transcribirlo: pasó tiempo desde que se encoló y alguien pudo apagar el interruptor. Corresponde si el interruptor
+               general está prendido o si el chat es de un diagnóstico (misión diagnostico-embudo-propio, U6); el audio de cualquier otro chat no sale a la red. */
+            if (! (new DiagnosticoAudiosService())->debe_transcribir((string) $mensaje->chat_telefono)) {
                 return;
             }
 
@@ -91,7 +93,8 @@ class TranscribePersonalAudioJob implements ShouldQueue
                 return;
             }
 
-            $texto = $transcripcion->transcribe($temporal, 'audio.' . $extension);
+            /* `true`: el gate de arriba ya decidió; el interruptor general no tiene que volver a vetar un audio de un diagnóstico (sí exige la clave). */
+            $texto = $transcripcion->transcribe($temporal, 'audio.' . $extension, true);
             if ($texto === null || trim($texto) === '') {
                 return;
             }
