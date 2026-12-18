@@ -115,12 +115,36 @@ class ClientUpgradeMarkService
      */
     public function from_mission(SupportCodexMission $mission, SupportCodexMissionFixEvidence $evidence): array
     {
+        $commits = is_array($evidence->payload['commits'] ?? null) ? $evidence->payload['commits'] : [];
+        $owner_notice = is_array($evidence->payload['owner_notice'] ?? null) ? $evidence->payload['owner_notice'] : [];
+
+        return $this->from_mission_commits($mission, $commits, $owner_notice, true);
+    }
+
+    /**
+     * Alta de las marcas de una misión a partir de sus commits y del texto para el dueño (por destino).
+     *
+     * Es el cuerpo de {@see self::from_mission()} y también lo usa `SupportMissionMergeService` cuando la misión se
+     * marca como mergeada sin pasar por la evidencia. Con `$replace_text` (la llama la evidencia), si la marca ya
+     * existía —creada antes por el merge con el texto por defecto—, sigue abierta y todavía no entró en ningún
+     * aviso, su texto se reemplaza por el de la evidencia, que es más preciso.
+     *
+     * 🔴 Nunca lanza: un error se registra y se devuelve lo que haya.
+     *
+     * @param SupportCodexMission                    $mission
+     * @param array<string, string>                  $commits      Repo => sha de 40.
+     * @param array<string, array<string, string>>   $owner_notice Destino (`sistema`/`tienda`) => title, body.
+     * @param bool                                   $replace_text Si reemplaza el texto de una marca abierta y sin aviso.
+     *
+     * @return ClientUpgradeMark[] Las marcas creadas o ya existentes.
+     */
+    public function from_mission_commits(SupportCodexMission $mission, array $commits, array $owner_notice, bool $replace_text): array
+    {
         try {
             $ticket = SupportTicket::find($mission->support_ticket_id);
             if ($ticket === null || ! $ticket->client_id) {
                 return [];
             }
-            $commits = is_array($evidence->payload['commits'] ?? null) ? $evidence->payload['commits'] : [];
             $marks = [];
             foreach (ClientUpgradeMark::REPOS_POR_TARGET as $target => $repos) {
                 $own = array_intersect_key($commits, array_flip($repos));
@@ -128,9 +152,11 @@ class ClientUpgradeMarkService
                     continue;
                 }
                 ksort($own);
+                $notice_title = $owner_notice[$target]['title'] ?? null;
+                $notice_body = $owner_notice[$target]['body'] ?? null;
                 // La de sistema conserva la clave del contrato; la de tienda sólo existe si la misión tocó las dos.
                 $key = 'mission:' . $mission->id . ($target === 'tienda' && $marks !== [] ? ':tienda' : '');
-                list($mark) = $this->create_or_get([
+                list($mark, $created) = $this->create_or_get([
                     'client_id' => (int) $ticket->client_id,
                     'kind' => $mission->mission_type === 'funcionalidad' ? 'funcionalidad' : 'bug',
                     'target' => $target,
@@ -141,9 +167,14 @@ class ClientUpgradeMarkService
                     'merged_at' => $mission->completed_at ?: now(),
                     'support_ticket_id' => (int) $ticket->id,
                     'support_codex_mission_id' => (int) $mission->id,
-                    'owner_notice_title' => $evidence->payload['owner_notice'][$target]['title'] ?? null,
-                    'owner_notice_body' => $evidence->payload['owner_notice'][$target]['body'] ?? null,
+                    'owner_notice_title' => $notice_title,
+                    'owner_notice_body' => $notice_body,
                 ]);
+                // La evidencia mejora el texto genérico de una marca que todavía no salió en ningún aviso.
+                if (! $created && $replace_text && $notice_title !== null && $notice_body !== null
+                    && $mark->is_open() && $mark->owner_notice_id === null) {
+                    $mark->update(['owner_notice_title' => $notice_title, 'owner_notice_body' => $notice_body]);
+                }
                 $marks[] = $mark;
             }
 
@@ -664,7 +695,7 @@ class ClientUpgradeMarkService
      *
      * @return string
      */
-    private function title_for(SupportTicket $ticket, SupportCodexMission $mission): string
+    public function title_for(SupportTicket $ticket, SupportCodexMission $mission): string
     {
         $title = trim((string) $ticket->name);
         if ($title === '') {
