@@ -38,6 +38,15 @@ class LeadCuestionario extends Model
     /** Estado de la reunión sin calendario: Lucas coordina el horario. */
     const REUNION_A_COORDINAR = 'a_coordinar';
 
+    /** Marca manual: Lucas lo considera un lead bueno (le avisa a Meta con el evento `LeadBueno`). */
+    const MARCA_BUENO = 'bueno';
+
+    /** Marca manual: Lucas lo descarta («No sirve»); sale del seguimiento y no se informa a Meta. */
+    const MARCA_NO_SIRVE = 'no_sirve';
+
+    /** Las dos marcas válidas (sin marca = «Nuevo», columna nula). */
+    const MARCAS = [self::MARCA_BUENO, self::MARCA_NO_SIRVE];
+
     /** @var string */
     protected $table = 'lead_cuestionarios';
 
@@ -52,6 +61,8 @@ class LeadCuestionario extends Model
         'eliminado_at'         => 'datetime',
         'reunion_inicio'       => 'datetime',
         'reunion_reservada_at' => 'datetime',
+        'marca_at'             => 'datetime',
+        'reunion_realizada_at' => 'datetime',
     ];
 
     /**

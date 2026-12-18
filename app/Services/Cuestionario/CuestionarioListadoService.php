@@ -27,6 +27,9 @@ class CuestionarioListadoService
     /** Tope de registros por página. */
     const POR_PAGINA_MAXIMO = 100;
 
+    /** Pestañas del módulo (misión diagnostico-embudo-propio): Nuevos = sin marca, Buenos y No sirven = marcados a mano por Lucas. */
+    const PESTANAS = ['nuevos', 'buenos', 'no_sirven'];
+
     /** Largo máximo del texto de búsqueda. */
     const LARGO_MAXIMO_DE_Q = 80;
 
@@ -36,7 +39,7 @@ class CuestionarioListadoService
     /**
      * Valida y normaliza el query string.
      *
-     * @param array<string, mixed> $query Parámetros del pedido (`resultado`, `desde`, `hasta`, `q`, `con_reunion`, `incluir_ensayos`, `page`, `per_page`).
+     * @param array<string, mixed> $query Parámetros del pedido (`resultado`, `pestana`, `desde`, `hasta`, `q`, `con_reunion`, `incluir_ensayos`, `page`, `per_page`).
      *
      * @return array{errores: array<string, array<int, string>>, filtros: array<string, mixed>} Con errores el filtro no se debe usar.
      */
@@ -50,6 +53,14 @@ class CuestionarioListadoService
             $errores['resultado'] = ['El resultado no es válido.'];
         } elseif ($resultado !== '' && ! in_array($resultado, CuestionarioCatalogo::RESULTADOS, true)) {
             $errores['resultado'] = ['El resultado tiene que ser calificado, tibio o descalificado.'];
+        }
+
+        /* Pestaña: nuevos, buenos o no_sirven; sin el parámetro no se filtra (compatible con el SPA viejo) y una que no existe es un error, no «todo». */
+        $pestana = isset($query['pestana']) && is_scalar($query['pestana']) ? trim((string) $query['pestana']) : '';
+        if (isset($query['pestana']) && ! is_scalar($query['pestana'])) {
+            $errores['pestana'] = ['La pestaña no es válida.'];
+        } elseif ($pestana !== '' && ! in_array($pestana, self::PESTANAS, true)) {
+            $errores['pestana'] = ['La pestaña tiene que ser nuevos, buenos o no_sirven.'];
         }
 
         /* Fechas: AAAA-MM-DD reales. */
@@ -86,6 +97,7 @@ class CuestionarioListadoService
             'errores' => $errores,
             'filtros' => [
                 'resultado'       => $resultado,
+                'pestana'         => $pestana,
                 'desde'           => $desde,
                 'hasta'           => $hasta,
                 'q'               => $q,
@@ -98,7 +110,7 @@ class CuestionarioListadoService
     }
 
     /**
-     * La consulta base con los filtros del pedido.
+     * La consulta con los filtros del pedido.
      *
      * @param array<string, mixed> $filtros       Filtros ya validados por {@see validar()}.
      * @param bool                 $con_resultado Si se aplica el filtro de `resultado` (el resumen lo ignora para que las tarjetas muestren siempre los tres números).
@@ -106,6 +118,33 @@ class CuestionarioListadoService
      * @return Builder
      */
     public function consulta_filtrada(array $filtros, bool $con_resultado): Builder
+    {
+        $consulta = $this->consulta_base($filtros);
+
+        if (! empty($filtros['con_reunion'])) {
+            $consulta->whereNotNull('reunion_estado');
+        }
+
+        if ($con_resultado && $filtros['resultado'] !== '') {
+            $consulta->where('resultado', $filtros['resultado']);
+        }
+
+        /* La pestaña pedida (sin ella no se filtra). */
+        if (! empty($filtros['pestana'])) {
+            $this->aplicar_pestana($consulta, (string) $filtros['pestana']);
+        }
+
+        return $consulta;
+    }
+
+    /**
+     * La consulta con SÓLO lo que comparten todas las cifras: ensayos, rango de fechas y búsqueda. No mira resultado, reunión ni pestaña.
+     *
+     * @param array<string, mixed> $filtros Filtros ya validados.
+     *
+     * @return Builder
+     */
+    private function consulta_base(array $filtros): Builder
     {
         $consulta = LeadCuestionario::query();
 
@@ -126,15 +165,51 @@ class CuestionarioListadoService
             $this->aplicar_busqueda($consulta, $filtros['q']);
         }
 
-        if (! empty($filtros['con_reunion'])) {
-            $consulta->whereNotNull('reunion_estado');
-        }
-
-        if ($con_resultado && $filtros['resultado'] !== '') {
-            $consulta->where('resultado', $filtros['resultado']);
-        }
-
         return $consulta;
+    }
+
+    /**
+     * Restringe la consulta a una pestaña: `nuevos` = sin marca, `buenos` = marca bueno, `no_sirven` = marca no_sirve.
+     *
+     * @param Builder $consulta Consulta a la que se agrega el `where`.
+     * @param string  $pestana  Una de {@see PESTANAS}.
+     *
+     * @return void
+     */
+    private function aplicar_pestana(Builder $consulta, string $pestana): void
+    {
+        if ($pestana === 'buenos') {
+            $consulta->where('marca', LeadCuestionario::MARCA_BUENO);
+        } elseif ($pestana === 'no_sirven') {
+            $consulta->where('marca', LeadCuestionario::MARCA_NO_SIRVE);
+        } else {
+            $consulta->whereNull('marca');
+        }
+    }
+
+    /**
+     * Los contadores de las tres pestañas, en UNA consulta agregada. Respetan ensayos, fechas y búsqueda, e ignoran resultado, reunión y pestaña.
+     *
+     * @param array<string, mixed> $filtros Filtros ya validados.
+     *
+     * @return array{nuevos: int, buenos: int, no_sirven: int}
+     */
+    public function pestanas(array $filtros): array
+    {
+        $fila = $this->consulta_base($filtros)
+            ->toBase()
+            ->selectRaw(
+                'SUM(CASE WHEN marca IS NULL THEN 1 ELSE 0 END) AS nuevos, '
+                . "SUM(CASE WHEN marca = 'bueno' THEN 1 ELSE 0 END) AS buenos, "
+                . "SUM(CASE WHEN marca = 'no_sirve' THEN 1 ELSE 0 END) AS no_sirven"
+            )
+            ->first();
+
+        return [
+            'nuevos'    => (int) ($fila->nuevos ?? 0),
+            'buenos'    => (int) ($fila->buenos ?? 0),
+            'no_sirven' => (int) ($fila->no_sirven ?? 0),
+        ];
     }
 
     /**
@@ -199,12 +274,18 @@ class CuestionarioListadoService
         /* Las marcas de WhatsApp de toda la página, con una cantidad fija de consultas (sólo para el admin habilitado). */
         $marcas = $con_whatsapp ? app(CuestionarioConversacionService::class)->marcas_para_el_listado($filas) : [];
 
+        /* Qué pasó con el aviso de lead bueno a Meta de cada lead de la página (una consulta). */
+        $estados_de_lead_bueno = app(CuestionarioMarcaService::class)->estados_de_lead_bueno(array_values(array_unique($ids_de_leads)));
+
         $cuestionarios = [];
         foreach ($filas as $fila) {
             $item             = CuestionarioPresenter::presentar($fila);
             $item['lead_id']  = $fila->lead_id !== null ? (int) $fila->lead_id : null;
             $item['lead']     = $fila->lead_id !== null && isset($datos_de_leads[(int) $fila->lead_id]) ? $datos_de_leads[(int) $fila->lead_id] : null;
             $item['whatsapp'] = isset($marcas[(int) $fila->id]) ? $marcas[(int) $fila->id] : null;
+            if ($fila->lead_id !== null && isset($estados_de_lead_bueno[(int) $fila->lead_id])) {
+                $item['meta_lead_bueno'] = $estados_de_lead_bueno[(int) $fila->lead_id];
+            }
             $cuestionarios[]  = $item;
         }
 

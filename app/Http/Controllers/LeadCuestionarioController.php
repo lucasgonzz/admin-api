@@ -7,6 +7,7 @@ use App\Models\LeadCuestionario;
 use App\Services\Cuestionario\CuestionarioCatalogo;
 use App\Services\Cuestionario\CuestionarioEliminacionService;
 use App\Services\Cuestionario\CuestionarioListadoService;
+use App\Services\Cuestionario\CuestionarioMarcaService;
 use App\Services\Cuestionario\CuestionarioPresenter;
 use App\Services\Diagnostico\DiagnosticoWhatsappSettings;
 use Illuminate\Http\JsonResponse;
@@ -54,9 +55,9 @@ class LeadCuestionarioController extends Controller
      * El listado general de los cuestionarios (módulo «Diagnósticos»): todos los que completaron el formulario, sean o no calificados, con
      * sus respuestas, filtros, paginado y el resumen por resultado. Sólo delega en {@see CuestionarioListadoService}: la lógica no vive acá.
      *
-     * @param Request $request Query string opcional: `resultado`, `desde`, `hasta`, `q`, `con_reunion`, `incluir_ensayos`, `page`, `per_page`.
+     * @param Request $request Query string opcional: `resultado`, `pestana`, `desde`, `hasta`, `q`, `con_reunion`, `incluir_ensayos`, `page`, `per_page`.
      *
-     * @return JsonResponse 200 con `{cuestionarios, pagina, ultima_pagina, por_pagina, total, resumen}`; 422 con `{errores: {campo: [mensaje]}}` si un parámetro es inválido.
+     * @return JsonResponse 200 con `{cuestionarios, pagina, ultima_pagina, por_pagina, total, resumen, pestanas}`; 422 con `{errores: {campo: [mensaje]}}` si un parámetro es inválido.
      */
     public function listado(Request $request): JsonResponse
     {
@@ -72,6 +73,8 @@ class LeadCuestionarioController extends Controller
 
         $respuesta                            = $servicio->listar($validado['filtros'], $con_whatsapp);
         $respuesta['resumen']                 = $servicio->resumen($validado['filtros']);
+        /* Contadores de las tres pestañas (Nuevos, Buenos, No sirven): no dependen de la pestaña ni del resultado pedidos. */
+        $respuesta['pestanas']                = $servicio->pestanas($validado['filtros']);
         $respuesta['conversacion_habilitada'] = $con_whatsapp;
 
         return response()->json($respuesta);
@@ -89,6 +92,38 @@ class LeadCuestionarioController extends Controller
     public function eliminar(Request $request, $id): JsonResponse
     {
         $resultado = (new CuestionarioEliminacionService())->eliminar((int) $id, $request->user());
+
+        return response()->json($resultado['body'], $resultado['status']);
+    }
+
+    /**
+     * Pone, cambia o quita la marca «Bueno» / «No sirve» de un diagnóstico (misión diagnostico-embudo-propio). Sólo delega en
+     * {@see CuestionarioMarcaService}: la lógica no vive acá.
+     *
+     * @param Request    $request Cuerpo `{marca: "bueno"|"no_sirve"|null}`; el admin sale de `$request->user()`.
+     * @param int|string $id      Id del diagnóstico.
+     *
+     * @return JsonResponse 200 con `{cuestionario, meta: {estado, mensaje}}`; 404 `cuestionario_inexistente`; 422 con `{errores: {marca: [...]}}`.
+     */
+    public function marcar(Request $request, $id): JsonResponse
+    {
+        $resultado = (new CuestionarioMarcaService())->marcar((int) $id, $request->all(), $request->user());
+
+        return response()->json($resultado['body'], $resultado['status']);
+    }
+
+    /**
+     * Da por realizada (o no) la reunión de un diagnóstico, «Tuvo reunión» (misión diagnostico-embudo-propio). Sólo delega en
+     * {@see CuestionarioMarcaService}.
+     *
+     * @param Request    $request Cuerpo `{realizada: true|false}`; el admin sale de `$request->user()`.
+     * @param int|string $id      Id del diagnóstico.
+     *
+     * @return JsonResponse 200 con `{cuestionario, meta: {estado, mensaje}}`; 404 `cuestionario_inexistente`; 422 con `{errores: {realizada: [...]}}`.
+     */
+    public function reunion_realizada(Request $request, $id): JsonResponse
+    {
+        $resultado = (new CuestionarioMarcaService())->marcar_reunion_realizada((int) $id, $request->all(), $request->user());
 
         return response()->json($resultado['body'], $resultado['status']);
     }

@@ -10,6 +10,7 @@ use App\Models\WhatsappWebEnvio;
 use App\Services\Conversations\ConversationCursor;
 use App\Services\Conversations\SubjectConversationsService;
 use App\Services\Cuestionario\CuestionarioCatalogo;
+use App\Services\Cuestionario\CuestionarioPresenter;
 use Database\Seeders\PipelineLeadSeeder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -162,21 +163,34 @@ class DiagnosticoSeguimientoService
     {
         $desde = Carbon::now()->subDays($dias)->toDateTimeString();
 
+        /* Primero se arma la persona (el diagnóstico más nuevo) y recién después se descarta el «No sirve»: filtrarlo antes en SQL dejaría que un
+           diagnóstico anterior sin marca reabriera a una persona que Lucas ya descartó (misión diagnostico-embudo-propio, ronda 2). */
         $consulta = LeadCuestionario::query()
             ->where('ensayo', false)
             ->whereIn('resultado', ['calificado', 'tibio'])
             ->where('created_at', '>=', $desde)
             ->orderByDesc('id');
-        if ($id !== null) {
-            $consulta->where('id', $id);
-        }
 
-        /* Uno por teléfono: como vienen del id más alto al más bajo, gana el primero que aparece de cada número. */
+        /* Uno por persona: como vienen del id más alto al más bajo, gana el primero que aparece de cada teléfono; si tiene lead, ese lead tampoco se
+           repite (dos diagnósticos del mismo lead con teléfonos escritos distinto son la misma persona). */
         $por_telefono = [];
+        $leads_vistos = [];
         foreach ($consulta->get() as $cuestionario) {
             $clave = $this->sugerencias->ultimos_diez_digitos((string) $cuestionario->telefono);
-            if (! isset($por_telefono[$clave])) {
-                $por_telefono[$clave] = $cuestionario;
+            $lead  = $cuestionario->lead_id !== null ? (int) $cuestionario->lead_id : null;
+            if (isset($por_telefono[$clave]) || ($lead !== null && isset($leads_vistos[$lead]))) {
+                continue;
+            }
+            $por_telefono[$clave] = $cuestionario;
+            if ($lead !== null) {
+                $leads_vistos[$lead] = true;
+            }
+        }
+
+        /* Fuera la persona cuyo diagnóstico más nuevo es «No sirve», y, si se pidió uno solo, todo lo que no sea ese. */
+        foreach ($por_telefono as $clave => $cuestionario) {
+            if ((string) $cuestionario->marca === LeadCuestionario::MARCA_NO_SIRVE || ($id !== null && (int) $cuestionario->id !== $id)) {
+                unset($por_telefono[$clave]);
             }
         }
         $candidatos = array_values($por_telefono);
@@ -356,6 +370,8 @@ class DiagnosticoSeguimientoService
 
         return [
             'id'              => (int) $cuestionario->id,
+            /* Marca manual de Lucas: `{valor, label, at, por_admin_id}` o null si está en «Nuevos» (aditivo). */
+            'marca'           => CuestionarioPresenter::marca_de($cuestionario),
             'nombre'          => (string) $cuestionario->nombre,
             'negocio'         => (string) $cuestionario->negocio,
             'telefono'        => $telefono,
