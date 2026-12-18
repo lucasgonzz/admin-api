@@ -4,6 +4,7 @@ namespace App\Services\Diagnostico;
 
 use App\Models\DiagnosticoSugerencia;
 use App\Models\LeadCuestionario;
+use App\Models\WhatsappWebEnvio;
 use App\Services\Cuestionario\CuestionarioCatalogo;
 use App\Services\Cuestionario\CuestionarioPresenter;
 use Illuminate\Support\Carbon;
@@ -134,6 +135,8 @@ class DiagnosticoConversacionesService
         $reunion_inicio = $cuestionario->reunion_inicio !== null ? Carbon::parse($cuestionario->reunion_inicio)->setTimezone(PrimerContactoCatalogo::ZONA) : null;
 
         $historial = $this->seguimiento->historial($cuestionario, (string) $cuestionario->telefono);
+        /* Origen de cada texto que salió por la cola de WhatsApp Web, con una sola consulta por diagnóstico. */
+        $origen_por_texto = $this->origen_por_texto($cuestionario);
         $mensajes  = [];
         $audios    = 0;
         $sin_texto = 0;
@@ -143,8 +146,18 @@ class DiagnosticoConversacionesService
             $audios      += $es_audio ? 1 : 0;
             $sin_texto   += $sin_transcribir ? 1 : 0;
 
-            /* `lead` escribe él; `programa` es lo que salió por la cola de WhatsApp Web (primer contacto, seguimiento); `lucas` lo demás que sale. */
-            $autor = $mensaje['direccion'] === 'in' ? 'lead' : ($mensaje['por_whatsapp_web'] ? 'programa' : 'lucas');
+            /*
+             * `lead` escribe él. Lo que salió por la cola de WhatsApp Web es `programa` salvo que el envío lo haya creado Lucas desde el panel
+             * (`origen = admin`), que es `lucas`. Lo que no pasó por la cola salió del teléfono: `lucas`.
+             */
+            $autor = 'lucas';
+            if ($mensaje['direccion'] === 'in') {
+                $autor = 'lead';
+            } elseif ($mensaje['por_whatsapp_web']) {
+                $clave_texto = trim((string) preg_replace('/\s+/u', ' ', (string) $mensaje['texto']));
+                /* Si no se puede determinar el origen se asume automático: la cola sólo la usan el programa y el panel, y el panel queda registrado como admin. */
+                $autor = ($origen_por_texto[$clave_texto] ?? null) === WhatsappWebEnvio::ORIGEN_ADMIN ? 'lucas' : 'programa';
+            }
 
             $mensajes[] = [
                 'id'                    => (int) $mensaje['id'],
@@ -182,6 +195,31 @@ class DiagnosticoConversacionesService
             'totales'         => ['mensajes' => count($mensajes), 'audios' => $audios, 'audios_sin_transcribir' => $sin_texto],
             'historial_truncado' => (bool) $historial['truncado'],
         ];
+    }
+
+    /**
+     * El origen de cada burbuja enviada por la cola de WhatsApp Web de un diagnóstico, con una sola consulta (no una por mensaje).
+     * Los textos se normalizan igual que en {@see DiagnosticoSeguimientoService::historial()}; si un mismo texto salió en más de un envío gana el más nuevo.
+     *
+     * @param LeadCuestionario $cuestionario El diagnóstico.
+     *
+     * @return array<string, string> Texto normalizado de la burbuja => origen del envío.
+     */
+    private function origen_por_texto(LeadCuestionario $cuestionario): array
+    {
+        $mapa   = [];
+        $envios = WhatsappWebEnvio::query()
+            ->where('lead_cuestionario_id', $cuestionario->id)
+            ->where('estado', WhatsappWebEnvio::ESTADO_ENVIADO)
+            ->orderBy('id')
+            ->get(['id', 'origen', 'burbujas']);
+        foreach ($envios as $envio) {
+            foreach ((array) $envio->burbujas as $burbuja) {
+                $mapa[trim((string) preg_replace('/\s+/u', ' ', (string) $burbuja))] = (string) $envio->origen;
+            }
+        }
+
+        return $mapa;
     }
 
     /**
