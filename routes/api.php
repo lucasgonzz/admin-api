@@ -1672,6 +1672,9 @@ Route::prefix('admin')->group(function () {
         Route::get('cuestionarios', [\App\Http\Controllers\LeadCuestionarioController::class, 'listado']);
         // Eliminar un diagnóstico (misión diagnosticos-conversacion-sugerencia): borrado lógico; un agente con token queda frenado como `borrado`.
         Route::delete('cuestionarios/{id}', [\App\Http\Controllers\LeadCuestionarioController::class, 'eliminar'])->whereNumber('id');
+        /* Marca manual «Bueno» / «No sirve» y «Tuvo reunión» del diagnóstico (misión diagnostico-embudo-propio). Fuera de `conversacion_personal`: marcar no necesita ver el chat. */
+        Route::put('cuestionarios/{id}/marca', [\App\Http\Controllers\LeadCuestionarioController::class, 'marcar'])->whereNumber('id');
+        Route::put('cuestionarios/{id}/reunion-realizada', [\App\Http\Controllers\LeadCuestionarioController::class, 'reunion_realizada'])->whereNumber('id');
         /* Conversación de WhatsApp de un diagnóstico (misión diagnostico-whatsapp-auto, 13/12/2026): el chat PRIVADO del número personal de Lucas. Sólo los admins
            humanos de `cuestionario.conversacion_admin_ids` (`admin.conversacion_personal`, DESPUÉS de `admin.solo_leads`); cualquier otro recibe 404. La URI no
            lleva `whatsapp-personal` (esas son las siete rutas de los agentes). */

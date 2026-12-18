@@ -80,6 +80,24 @@ class LeadEventoMeta extends Model
      */
     const EVENTO_WEB_SUBMIT_APPLICATION = 'SubmitApplication';
 
+    /**
+     * Canal `web`: Lucas marcó el diagnóstico como «Bueno» (evento personalizado `LeadBueno`; misión diagnostico-embudo-propio, 18/12/2026). Le avisa a
+     * Meta que ese lead fue de calidad, para que traiga más gente como él.
+     *
+     * 🔴 Va APARTE de `EVENTOS_WEB`, como `StartTrial` y `SubmitApplication`: no es una etapa del embudo y ese array se lee por posición. Tampoco decide
+     * el canal del lead ({@see \App\Services\MetaConversionesService::canal_del_lead()} lo ignora).
+     */
+    const EVENTO_WEB_LEAD_BUENO = 'LeadBueno';
+
+    /**
+     * Cuántos días después del diagnóstico se le puede avisar a Meta que el lead fue bueno: la atribución al anuncio es de 7 días desde el clic, pasado
+     * ese plazo la señal no le enseña nada a la campaña.
+     */
+    const DIAS_PARA_LEAD_BUENO = 7;
+
+    /** Motivo del `omitido` de un `LeadBueno` marcado cuando el diagnóstico ya tenía más de {@see DIAS_PARA_LEAD_BUENO} días. */
+    const MOTIVO_LEAD_BUENO_FUERA_DE_VENTANA = 'El diagnóstico tiene más de 7 días: Meta ya no puede atribuir el lead bueno al anuncio, no se manda.';
+
     /** Prefijo del `event_id` de la solicitud del diagnóstico: `diag-` más el uuid del cuestionario (lo arma la landing igual). */
     const PREFIJO_EVENT_ID_DIAGNOSTICO = 'diag-';
 

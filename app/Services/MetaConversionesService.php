@@ -251,11 +251,11 @@ class MetaConversionesService
             return $natural;
         }
 
-        /* La solicitud del diagnóstico (`SubmitApplication`) no es una etapa del embudo: no decide el canal. Si lo hiciera, un lead de anuncio de
-           WhatsApp que completa el diagnóstico quedaría pegado a la web y sus etapas de WhatsApp saldrían `omitido`. */
+        /* La solicitud del diagnóstico (`SubmitApplication`) y el aviso de lead bueno (`LeadBueno`) no son etapas del embudo: no deciden el canal. Si lo
+           hicieran, un lead de anuncio de WhatsApp que completa el diagnóstico quedaría pegado a la web y sus etapas de WhatsApp saldrían `omitido`. */
         $registrado = (string) LeadEventoMeta::query()
             ->where('lead_id', (int) $lead->id)
-            ->where('evento', '!=', LeadEventoMeta::EVENTO_WEB_SUBMIT_APPLICATION)
+            ->whereNotIn('evento', [LeadEventoMeta::EVENTO_WEB_SUBMIT_APPLICATION, LeadEventoMeta::EVENTO_WEB_LEAD_BUENO])
             ->orderBy('id')
             ->value('canal');
 
@@ -314,7 +314,10 @@ class MetaConversionesService
         /* En el canal web, reservar la videollamada con Lucas desde el diagnóstico de la landing también alcanza el `Schedule` (misión
            formulario-calificacion-leads): ese lead no pasa por «demo agendada». El canal WhatsApp no cambia. */
         $reservo_reunion_web = $canal === LeadEventoMeta::CANAL_WEB && $lead->reunion_web_agendada_at !== null;
-        if ($promovido || $reservo_reunion_web || in_array($status, self::ESTADOS_QUALIFIED_LEAD, true)) {
+        /* Dar por realizada la reunión del diagnóstico (botón «Tuvo reunión» o grabación terminada) alcanza esta misma etapa en CUALQUIER canal: el
+           evento sale por el canal del lead (`Schedule` en la web, `QualifiedLead` en WhatsApp), así no se reporta en dos canales. */
+        $tuvo_reunion = $this->tiene_reunion_realizada($lead);
+        if ($promovido || $reservo_reunion_web || $tuvo_reunion || in_array($status, self::ESTADOS_QUALIFIED_LEAD, true)) {
             $eventos[] = $nombres[1];
         }
         if ($promovido) {
@@ -963,6 +966,148 @@ class MetaConversionesService
     }
 
     /**
+     * Registra el `LeadBueno`: el aviso a Meta de que Lucas marcó «Bueno» a un diagnóstico (misión diagnostico-embudo-propio, U1, 18/12/2026).
+     *
+     * Reglas, en orden (la primera que corresponde decide):
+     *  1. Sin lead (descalificado que nunca escribió) -> estado `sin_lead`, no crea fila.
+     *  2. Diagnóstico de ensayo -> estado `ensayo`, no crea fila.
+     *  3. El lead ya tiene su `LeadBueno` -> estado `ya_registrado` (con el estado de esa fila), no crea otra: se avisa UNA vez por lead y marcar de nuevo
+     *     o pasar por «No sirve» no retracta nada (Meta no tiene evento negativo).
+     *  4. Lead de ensayo (correo de prueba o cliente `es_ensayo`) -> la fila nace `omitido` con el motivo de ensayo ({@see crear_fila()}), estado `ensayo`.
+     *  5. El diagnóstico tiene más de {@see LeadEventoMeta::DIAS_PARA_LEAD_BUENO} días -> la fila nace `omitido` con
+     *     {@see LeadEventoMeta::MOTIVO_LEAD_BUENO_FUERA_DE_VENTANA} (queda el registro, no sale), estado `omitido`.
+     *  6. Si no: fila canal `web`, `event_id` `cc-lead-<id>-web-leadbueno`, `event_time` = ahora, con el contexto del navegador de la
+     *     `SubmitApplication` del lead (para que Meta lo cruce con el clic) o, sin él, sólo la URL del diagnóstico. Estado `pendiente` (y se encola) o
+     *     `sin_configurar` si falta el token o el conjunto de datos de la web.
+     *
+     * @param LeadCuestionario $cuestionario El diagnóstico que Lucas marcó Bueno.
+     *
+     * @return array{estado: string, fila_estado: string|null} `estado`: `pendiente`, `sin_configurar`, `omitido`, `ensayo`, `sin_lead` o `ya_registrado`;
+     *                                                        `fila_estado`: el estado de la fila `LeadBueno` del lead (null si no hay).
+     */
+    public function registrar_lead_bueno(LeadCuestionario $cuestionario): array
+    {
+        $lead = $cuestionario->lead_id !== null ? Lead::query()->find((int) $cuestionario->lead_id) : null;
+        if ($lead === null) {
+            return ['estado' => 'sin_lead', 'fila_estado' => null];
+        }
+
+        if ((bool) $cuestionario->ensayo) {
+            return ['estado' => 'ensayo', 'fila_estado' => null];
+        }
+
+        /* Ya registrado: el único (lead, canal, evento) de la tabla lo frenaría igual, pero así no se depende del error de la base. */
+        $existente = LeadEventoMeta::query()
+            ->where('lead_id', (int) $lead->id)
+            ->where('canal', LeadEventoMeta::CANAL_WEB)
+            ->where('evento', LeadEventoMeta::EVENTO_WEB_LEAD_BUENO)
+            ->first();
+        if ($existente !== null) {
+            return ['estado' => 'ya_registrado', 'fila_estado' => (string) $existente->estado];
+        }
+
+        $ahora = AppTime::now();
+
+        /* Lead de ensayo: crear_fila() la deja `omitido` con el motivo de ensayo sin que salga nada. */
+        if (self::es_de_ensayo($lead)) {
+            $fila = $this->crear_fila($lead, LeadEventoMeta::CANAL_WEB, LeadEventoMeta::EVENTO_WEB_LEAD_BUENO, LeadEventoMeta::ESTADO_OMITIDO, $ahora, LeadEventoMeta::MOTIVO_ENSAYO);
+
+            return ['estado' => 'ensayo', 'fila_estado' => $fila !== null ? (string) $fila->estado : null];
+        }
+
+        /* Fuera de la ventana de atribución: se deja el registro de que se intentó, pero no sale. */
+        $limite = $ahora->copy()->subDays(LeadEventoMeta::DIAS_PARA_LEAD_BUENO);
+        if ($cuestionario->created_at !== null && $cuestionario->created_at->lt($limite)) {
+            $fila = $this->crear_fila(
+                $lead,
+                LeadEventoMeta::CANAL_WEB,
+                LeadEventoMeta::EVENTO_WEB_LEAD_BUENO,
+                LeadEventoMeta::ESTADO_OMITIDO,
+                $ahora,
+                LeadEventoMeta::MOTIVO_LEAD_BUENO_FUERA_DE_VENTANA
+            );
+
+            return ['estado' => 'omitido', 'fila_estado' => $fila !== null ? (string) $fila->estado : LeadEventoMeta::ESTADO_OMITIDO];
+        }
+
+        /* El contexto del navegador de la solicitud del diagnóstico (si todavía lo guarda: una fila ya enviada lo borra) o, sin él, la URL de la página. */
+        $solicitud = LeadEventoMeta::query()
+            ->where('lead_id', (int) $lead->id)
+            ->where('canal', LeadEventoMeta::CANAL_WEB)
+            ->where('evento', LeadEventoMeta::EVENTO_WEB_SUBMIT_APPLICATION)
+            ->first();
+        /* `contexto_web` sale ya decodificado por el cast del modelo. */
+        $contexto = $solicitud !== null && is_array($solicitud->contexto_web) ? (self::contexto_web_limpio($solicitud->contexto_web) ?: []) : [];
+        if (! isset($contexto['event_source_url'])) {
+            $contexto['event_source_url'] = self::URL_DEL_DIAGNOSTICO;
+        }
+
+        $configurado = self::config_completa(LeadEventoMeta::CANAL_WEB);
+        $fila        = $this->crear_fila(
+            $lead,
+            LeadEventoMeta::CANAL_WEB,
+            LeadEventoMeta::EVENTO_WEB_LEAD_BUENO,
+            $configurado ? LeadEventoMeta::ESTADO_PENDIENTE : LeadEventoMeta::ESTADO_SIN_CONFIGURAR,
+            $ahora,
+            null,
+            $contexto
+        );
+        if ($fila === null) {
+            /* Otro pedido la registró en el medio (el único de la tabla): para quien llama, ya estaba. */
+            return ['estado' => 'ya_registrado', 'fila_estado' => null];
+        }
+
+        if ($fila->estado === LeadEventoMeta::ESTADO_PENDIENTE) {
+            $this->despachar($fila);
+        }
+
+        return ['estado' => (string) $fila->estado, 'fila_estado' => (string) $fila->estado];
+    }
+
+    /**
+     * El `custom_data` del `LeadBueno`: `content_name` = `diagnostico` y la pre-calificación (`resultado`) del diagnóstico que Lucas marcó Bueno, el más
+     * nuevo del lead. Con `withTrashed()`: un diagnóstico eliminado después de marcarlo conserva el dato. Sin ninguno marcado, sólo `content_name`.
+     *
+     * @param int $lead_id Lead al que pertenece la fila.
+     *
+     * @return array<string, string>
+     */
+    private function custom_data_del_lead_bueno(int $lead_id): array
+    {
+        $custom_data = ['content_name' => 'diagnostico'];
+
+        $resultado = LeadCuestionario::withTrashed()
+            ->where('lead_id', $lead_id)
+            ->where('marca', LeadCuestionario::MARCA_BUENO)
+            ->orderByDesc('id')
+            ->value('resultado');
+        if ($resultado !== null && (string) $resultado !== '') {
+            $custom_data['resultado'] = (string) $resultado;
+        }
+
+        return $custom_data;
+    }
+
+    /**
+     * Si el lead tiene algún diagnóstico vigente (no eliminado) que se dio por realizada la reunión (`reunion_realizada_at`).
+     *
+     * @param Lead $lead
+     *
+     * @return bool
+     */
+    private function tiene_reunion_realizada(Lead $lead): bool
+    {
+        if (! $lead->id) {
+            return false;
+        }
+
+        return LeadCuestionario::query()
+            ->where('lead_id', (int) $lead->id)
+            ->whereNotNull('reunion_realizada_at')
+            ->exists();
+    }
+
+    /**
      * Manda UN evento a Meta y deja el resultado en la fila.
      *
      * 🔴 Reclama la fila con un UPDATE condicional antes de salir a la red: si dos workers agarran el
@@ -1042,9 +1187,9 @@ class MetaConversionesService
         $canal_del_lead = (string) $evento->evento === LeadEventoMeta::EVENTO_PURCHASE
             ? self::canal_de_la_compra($lead)
             : self::canal_del_lead($lead);
-        /* La solicitud del diagnóstico se saltea esta comprobación: siempre sale por el píxel, sea cual sea el canal del lead, porque es la copia de
+        /* La solicitud del diagnóstico y el aviso de lead bueno (misión diagnostico-embudo-propio) se saltean esta comprobación: siempre salen por el píxel, sea cual sea el canal del lead, porque es la copia de
            servidor de un evento que el navegador ya mandó a ese mismo píxel (no es reportar una etapa en dos canales). */
-        $es_solicitud_del_diagnostico = (string) $evento->evento === LeadEventoMeta::EVENTO_WEB_SUBMIT_APPLICATION;
+        $es_solicitud_del_diagnostico = in_array((string) $evento->evento, [LeadEventoMeta::EVENTO_WEB_SUBMIT_APPLICATION, LeadEventoMeta::EVENTO_WEB_LEAD_BUENO], true);
         if (! $es_solicitud_del_diagnostico && $canal_del_lead !== $canal) {
             $this->marcar_omitido(
                 $evento,
@@ -1092,14 +1237,29 @@ class MetaConversionesService
         $resumen = $this->resumen_de_respuesta(is_array($json) ? $json : []);
 
         if ($respuesta->successful()) {
-            LeadEventoMeta::query()->whereKey((int) $evento->id)->update([
+            $columnas = [
                 'estado'       => LeadEventoMeta::ESTADO_ENVIADO,
                 'enviado_at'   => AppTime::now(),
                 'ultimo_error' => null,
                 'respuesta'    => json_encode($resumen),
                 /* Enviado: la IP y el user agent ya no hacen falta en esta fila. */
                 'contexto_web' => null,
-            ]);
+            ];
+            /* Excepción: la solicitud del diagnóstico (`SubmitApplication`) conserva su contexto del navegador, porque el `LeadBueno` que Lucas puede marcar
+               hasta 7 días después lo hereda para que Meta lo cruce con el clic del anuncio (misión diagnostico-embudo-propio). Se borra cuando sale el
+               `LeadBueno` (ver más abajo). */
+            if ((string) $evento->evento === LeadEventoMeta::EVENTO_WEB_SUBMIT_APPLICATION) {
+                unset($columnas['contexto_web']);
+            }
+            LeadEventoMeta::query()->whereKey((int) $evento->id)->update($columnas);
+
+            /* Salió el `LeadBueno`: la solicitud del diagnóstico ya no tiene para qué guardar la IP ni el user agent. */
+            if ((string) $evento->evento === LeadEventoMeta::EVENTO_WEB_LEAD_BUENO) {
+                LeadEventoMeta::query()
+                    ->where('lead_id', (int) $evento->lead_id)
+                    ->where('evento', LeadEventoMeta::EVENTO_WEB_SUBMIT_APPLICATION)
+                    ->update(['contexto_web' => null]);
+            }
 
             return LeadEventoMeta::ESTADO_ENVIADO;
         }
@@ -1165,6 +1325,11 @@ class MetaConversionesService
         /* La solicitud del diagnóstico lleva las mismas claves que manda la página con el píxel. */
         if ((string) $evento->evento === LeadEventoMeta::EVENTO_WEB_SUBMIT_APPLICATION) {
             $dato['custom_data'] = $this->custom_data_de_la_solicitud((string) $evento->event_id);
+        }
+
+        /* El aviso de lead bueno lleva `content_name` y la pre-calificación del diagnóstico que Lucas marcó. */
+        if ((string) $evento->evento === LeadEventoMeta::EVENTO_WEB_LEAD_BUENO) {
+            $dato['custom_data'] = $this->custom_data_del_lead_bueno((int) $evento->lead_id);
         }
 
         $payload = ['data' => [$dato]];

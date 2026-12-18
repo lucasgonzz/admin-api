@@ -10,6 +10,7 @@ use App\Models\WhatsappWebEnvio;
 use App\Services\Conversations\ConversationCursor;
 use App\Services\Conversations\SubjectConversationsService;
 use App\Services\Cuestionario\CuestionarioCatalogo;
+use App\Services\Cuestionario\CuestionarioPresenter;
 use Database\Seeders\PipelineLeadSeeder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -165,6 +166,10 @@ class DiagnosticoSeguimientoService
         $consulta = LeadCuestionario::query()
             ->where('ensayo', false)
             ->whereIn('resultado', ['calificado', 'tibio'])
+            /* Lo que Lucas marcó «No sirve» deja de seguirse (misión diagnostico-embudo-propio); sin marca y «Bueno» siguen abiertos. */
+            ->where(function ($sin_descartar) {
+                $sin_descartar->whereNull('marca')->orWhere('marca', '!=', LeadCuestionario::MARCA_NO_SIRVE);
+            })
             ->where('created_at', '>=', $desde)
             ->orderByDesc('id');
         if ($id !== null) {
@@ -356,6 +361,8 @@ class DiagnosticoSeguimientoService
 
         return [
             'id'              => (int) $cuestionario->id,
+            /* Marca manual de Lucas: `{valor, label, at, por_admin_id}` o null si está en «Nuevos» (aditivo). */
+            'marca'           => CuestionarioPresenter::marca_de($cuestionario),
             'nombre'          => (string) $cuestionario->nombre,
             'negocio'         => (string) $cuestionario->negocio,
             'telefono'        => $telefono,
