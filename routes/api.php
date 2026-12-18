@@ -1697,6 +1697,7 @@ Route::prefix('admin')->group(function () {
             /* Grabación de la videollamada del diagnóstico con el bot de Recall (misión diagnostico-embudo-propio, U4): mandar el bot y ver sus grabaciones. */
             Route::post('cuestionarios/{id}/grabaciones', [\App\Http\Controllers\DiagnosticoGrabacionController::class, 'enviar'])->whereNumber('id');
             Route::get('cuestionarios/{id}/grabaciones', [\App\Http\Controllers\DiagnosticoGrabacionController::class, 'listar'])->whereNumber('id');
+            Route::delete('cuestionarios/{id}/grabaciones/{grabacion_id}', [\App\Http\Controllers\DiagnosticoGrabacionController::class, 'cancelar'])->whereNumber('id')->whereNumber('grabacion_id');
         });
         Route::get('lead', [LeadController::class, 'index_json']);
         Route::get('lead/unread-badges', [LeadController::class, 'unread_badges_json']);

@@ -25,8 +25,14 @@ class DiagnosticoGrabacion extends Model
     /** El bot no entró, se cayó o Recall no devolvió transcripción. */
     const ESTADO_ERROR = 'error';
 
+    /** Lucas sacó al bot (o lo reemplazó por otro): no se procesa ni bloquea una grabación nueva. */
+    const ESTADO_CANCELADO = 'cancelado';
+
     /** Estados en los que la grabación sigue en curso (no admite otra del mismo diagnóstico y el conciliador la mira). */
     const ESTADOS_EN_CURSO = [self::ESTADO_PROGRAMADO, self::ESTADO_EN_LA_LLAMADA, self::ESTADO_PROCESANDO];
+
+    /** Estados desde los que se puede cancelar al bot (todavía no terminó la llamada). */
+    const ESTADOS_CANCELABLES = [self::ESTADO_PROGRAMADO, self::ESTADO_EN_LA_LLAMADA];
 
     /** @var string */
     protected $table = 'diagnostico_grabaciones';
@@ -38,6 +44,8 @@ class DiagnosticoGrabacion extends Model
     protected $casts = [
         'resumen'      => 'array',
         'join_at'      => 'datetime',
+        'encolado_at'  => 'datetime',
+        'tomada_at'    => 'datetime',
         'terminada_at' => 'datetime',
     ];
 

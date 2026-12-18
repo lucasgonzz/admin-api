@@ -23,6 +23,7 @@ use Illuminate\Support\Facades\Log;
  *    (programado con `join_at` si la reunión es futura);
  *  - {@see al_recibir_evento()}: el webhook de Recall mueve el estado y con `bot.done` encola {@see ProcesarGrabacionDelDiagnosticoJob};
  *  - {@see procesar()}: baja la transcripción, la resume y la deja `lista`; da la reunión por realizada (camino de U1 hacia Meta);
+ *  - {@see cancelar()}: Lucas saca al bot (programado o en la llamada) o lo reemplaza con «mandar ahora»;
  *  - {@see conciliar()}: el comando de cada 5 minutos cubre lo que el webhook no avisó.
  *
  * 🔴 NO usa `LeadCall` ni `CallSummaryService::process_transcript_for_call()`: esos crean socios sugeridos, avisan al equipo por WhatsApp, pasan el lead a
@@ -42,6 +43,33 @@ class DiagnosticoGrabacionService
     /** Horas hacia atrás que mira el conciliador (una grabación más vieja que esto queda como está). */
     const HORAS_DEL_CONCILIADOR = 24;
 
+    /** Minutos que tienen que pasar desde el último encolado para que el conciliador vuelva a encolar el procesado (y para dar por muerta una toma de un job). */
+    const MINUTOS_ENTRE_ENCOLADOS = 10;
+
+    /** Intentos de procesado con falla momentánea de Recall antes de pasar a `error`. */
+    const INTENTOS_MAXIMOS = 6;
+
+    /** Horas desde la hora de entrada (o desde que se mandó el bot) después de las cuales una falla momentánea ya no se reintenta. */
+    const HORAS_MAXIMAS_DE_REINTENTO = 24;
+
+    /** Texto que le dice a Lucas que el bot programado se canceló porque cambió la fecha de la reunión. */
+    const AVISO_BOT_CANCELADO_POR_LA_FECHA = 'Se canceló el bot programado: mandalo de nuevo para la fecha nueva.';
+
+    /** Lo que se le dice a Lucas cuando Recall no pudo cancelar el bot y la grabación igual quedó cancelada. */
+    const AVISO_RECALL_NO_CANCELO = 'La grabación quedó cancelada acá, pero Recall no pudo cancelar el bot: si ya entró a la videollamada, sacalo a mano.';
+
+    /** Motivos que da Recall (`sub_code`) traducidos a algo que se entiende. */
+    const MOTIVOS_DE_RECALL = [
+        'timeout_exceeded_waiting_room' => 'nadie admitió al bot desde la sala de espera',
+        'bot_kicked_from_waiting_room'  => 'lo rechazaron en la sala de espera',
+        'bot_kicked_from_call'          => 'lo sacaron de la videollamada',
+        'meeting_not_found'             => 'la reunión no existe o el link no sirve',
+        'meeting_not_started'           => 'la reunión todavía no había empezado',
+        'timeout_exceeded_noone_joined' => 'no entró nadie a la videollamada',
+        'timeout_exceeded_everyone_left' => 'todos se fueron de la videollamada',
+        'timeout_exceeded_only_bots_detected_using_participant_events' => 'sólo había bots en la videollamada',
+    ];
+
     /** Estados de Recall en los que el bot está en la videollamada (en la sala de espera o grabando). */
     const CODIGOS_EN_LA_LLAMADA = ['joining_call', 'in_waiting_room', 'in_call_not_recording', 'recording_permission_allowed', 'recording_permission_denied', 'in_call_recording'];
 
@@ -49,12 +77,13 @@ class DiagnosticoGrabacionService
      * Manda el bot a la videollamada del diagnóstico y deja la fila `programado`.
      *
      * @param int                  $cuestionario_id Id del diagnóstico.
-     * @param array<string, mixed> $datos           Cuerpo del pedido: `meet_url` opcional (si falta se usa `reunion_meet_url`).
+     * @param array<string, mixed> $datos           Cuerpo del pedido: `meet_url` opcional (si falta se usa `reunion_meet_url`) y `ahora` opcional.
      * @param Admin                $admin           Admin que lo manda.
      *
      * @return array{status: int, body: array<string, mixed>} 201 `{grabacion}`; 404 `cuestionario_inexistente`; 422 `{errores}` (sin link, link que no es de
-     *                                                       una videollamada o Recall sin configurar); 409 si ya hay una en curso; 502 si Recall falla (la
-     *                                                       fila queda `error` con el motivo).
+     *                                                       una videollamada o Recall sin configurar); 409 si ya hay una en la llamada, procesando o
+     *                                                       entrando ya; 502 si Recall falla (la fila queda `error` con el motivo). `ahora: true` entra
+     *                                                       ya y reemplaza a un bot programado para más adelante.
      */
     public function enviar(int $cuestionario_id, array $datos, Admin $admin): array
     {
@@ -78,19 +107,33 @@ class DiagnosticoGrabacionService
             return $this->rechazo(422, 'recall', 'Recall no está configurado: cargá la clave en la configuración antes de mandar el bot.');
         }
 
-        /* Hora de entrada: sólo se programa una reunión futura con más de 10 minutos de margen. */
-        $inicio  = $cuestionario->reunion_inicio !== null ? Carbon::parse($cuestionario->reunion_inicio) : null;
-        $join_at = $inicio !== null && $inicio->greaterThan(Carbon::now()->addMinutes(self::MINUTOS_PARA_PROGRAMAR)) ? $inicio : null;
+        /* «Mandar ahora»: entra ya aunque la reunión sea futura. */
+        $ahora = isset($datos['ahora']) && filter_var($datos['ahora'], FILTER_VALIDATE_BOOLEAN);
 
-        /* La fila se crea bajo el candado del diagnóstico: dos pedidos a la vez no dejan dos bots en curso. */
-        $grabacion = DB::transaction(function () use ($cuestionario, $link, $join_at, $admin) {
+        /* Hora de entrada: sólo se programa si NO es «ahora», la reunión es futura con más de 10 minutos de margen y el link es el de la reunión (si Lucas
+           pegó otro link, no se sabe cuándo entra: va ahora). */
+        $inicio        = $cuestionario->reunion_inicio !== null ? Carbon::parse($cuestionario->reunion_inicio) : null;
+        $es_el_link    = $pegado === '' || $pegado === trim((string) $cuestionario->reunion_meet_url);
+        $join_at       = ! $ahora && $es_el_link && $inicio !== null && $inicio->greaterThan(Carbon::now()->addMinutes(self::MINUTOS_PARA_PROGRAMAR)) ? $inicio : null;
+
+        /* La fila se crea bajo el candado del diagnóstico: dos pedidos a la vez no dejan dos bots en curso. Un bot programado para más adelante (con `join_at`,
+           todavía sin entrar) no bloquea: se lo reemplaza y se lo cancela en Recall después. */
+        $reemplazadas = [];
+        $grabacion    = DB::transaction(function () use ($cuestionario, $link, $join_at, $admin, &$reemplazadas) {
             LeadCuestionario::query()->whereKey($cuestionario->id)->lockForUpdate()->first();
             $en_curso = DiagnosticoGrabacion::query()
                 ->where('lead_cuestionario_id', (int) $cuestionario->id)
                 ->whereIn('estado', DiagnosticoGrabacion::ESTADOS_EN_CURSO)
-                ->exists();
-            if ($en_curso) {
-                return null;
+                ->get();
+            foreach ($en_curso as $fila) {
+                $es_programada_a_futuro = (string) $fila->estado === DiagnosticoGrabacion::ESTADO_PROGRAMADO && $fila->join_at !== null;
+                if (! $es_programada_a_futuro) {
+                    return null;
+                }
+            }
+            foreach ($en_curso as $fila) {
+                $fila->update(['estado' => DiagnosticoGrabacion::ESTADO_CANCELADO]);
+                $reemplazadas[] = $fila;
             }
 
             return DiagnosticoGrabacion::create([
@@ -106,6 +149,11 @@ class DiagnosticoGrabacionService
             return ['status' => 409, 'body' => ['message' => 'Ya hay una grabación en curso para este diagnóstico.', 'code' => 'grabacion_en_curso']];
         }
 
+        /* Los bots programados que se reemplazaron se cancelan en Recall (llamada de red, fuera de la transacción). */
+        foreach ($reemplazadas as $vieja) {
+            $this->cancelar_en_recall($vieja);
+        }
+
         /* El alta del bot en Recall (fuera de la transacción: es una llamada de red). */
         $recall = app(RecallService::class);
         $bot_id = $recall->enviar_bot_a_la_videollamada($link, $join_at);
@@ -117,6 +165,11 @@ class DiagnosticoGrabacionService
         }
 
         $grabacion->update(['recall_bot_id' => (string) $bot_id]);
+
+        /* Si mientras se daba de alta la cancelaron (otro pedido la reemplazó), el bot recién creado no puede quedar suelto en Recall. */
+        if ((string) $grabacion->fresh()->estado === DiagnosticoGrabacion::ESTADO_CANCELADO) {
+            $this->cancelar_en_recall($grabacion->fresh());
+        }
 
         return ['status' => 201, 'body' => ['grabacion' => $this->presentar($grabacion->fresh())]];
     }
@@ -145,23 +198,148 @@ class DiagnosticoGrabacionService
     /**
      * La grabación como la ven el panel, la ficha y el agente: estado, motivo, cuándo, resumen y transcripción.
      *
-     * @param DiagnosticoGrabacion $grabacion La fila.
+     * @param DiagnosticoGrabacion $grabacion         La fila.
+     * @param bool                 $con_transcripcion Si va la transcripción completa. El listado general no la manda (sólo `tiene_transcripcion`): el detalle
+     *                                                la pide con `GET cuestionarios/{id}/grabaciones` cuando se abre.
      *
      * @return array<string, mixed>
      */
-    public function presentar(DiagnosticoGrabacion $grabacion): array
+    public function presentar(DiagnosticoGrabacion $grabacion, bool $con_transcripcion = true): array
     {
-        return [
-            'id'            => (int) $grabacion->id,
-            'estado'        => (string) $grabacion->estado,
-            'error'         => $grabacion->error !== null && (string) $grabacion->error !== '' ? (string) $grabacion->error : null,
-            'meet_url'      => (string) $grabacion->meet_url,
-            'join_at'       => $grabacion->join_at !== null ? $grabacion->join_at->toIso8601String() : null,
-            'created_at'    => $grabacion->created_at !== null ? $grabacion->created_at->toIso8601String() : null,
-            'terminada_at'  => $grabacion->terminada_at !== null ? $grabacion->terminada_at->toIso8601String() : null,
-            'resumen'       => is_array($grabacion->resumen) ? $grabacion->resumen : null,
-            'transcripcion' => $grabacion->transcripcion !== null && (string) $grabacion->transcripcion !== '' ? (string) $grabacion->transcripcion : null,
+        $tiene_transcripcion = $grabacion->transcripcion !== null && (string) $grabacion->transcripcion !== '';
+        $presentada          = [
+            'id'                  => (int) $grabacion->id,
+            'estado'              => (string) $grabacion->estado,
+            'error'               => $grabacion->error !== null && (string) $grabacion->error !== '' ? (string) $grabacion->error : null,
+            'meet_url'            => (string) $grabacion->meet_url,
+            'join_at'             => $grabacion->join_at !== null ? $grabacion->join_at->toIso8601String() : null,
+            'created_at'          => $grabacion->created_at !== null ? $grabacion->created_at->toIso8601String() : null,
+            'terminada_at'        => $grabacion->terminada_at !== null ? $grabacion->terminada_at->toIso8601String() : null,
+            'resumen'             => is_array($grabacion->resumen) ? $grabacion->resumen : null,
+            'tiene_transcripcion' => $tiene_transcripcion,
         ];
+        if ($con_transcripcion) {
+            $presentada['transcripcion'] = $tiene_transcripcion ? (string) $grabacion->transcripcion : null;
+        }
+
+        return $presentada;
+    }
+
+    /**
+     * Cancela una grabación en la llamada o programada (`DELETE cuestionarios/{id}/grabaciones/{grabacion_id}`): saca al bot en Recall (lo borra si todavía
+     * no entró, lo hace salir si ya está) y deja la fila `cancelado`. Si Recall falla igual queda `cancelado` (para no bloquear a Lucas) con el error anotado
+     * y la respuesta lo dice.
+     *
+     * @param int $cuestionario_id Id del diagnóstico.
+     * @param int $grabacion_id    Id de la grabación.
+     *
+     * @return array{status: int, body: array<string, mixed>} 200 `{grabacion, recall_cancelado, aviso}`; 404 si el diagnóstico o la grabación no existen (o la
+     *                                                       grabación es de otro diagnóstico); 409 si ya no se puede cancelar (procesando, lista, error…).
+     */
+    public function cancelar(int $cuestionario_id, int $grabacion_id): array
+    {
+        $grabacion = DiagnosticoGrabacion::query()->whereKey($grabacion_id)->where('lead_cuestionario_id', $cuestionario_id)->first();
+        if ($grabacion === null || ! LeadCuestionario::query()->whereKey($cuestionario_id)->exists()) {
+            return ['status' => 404, 'body' => ['message' => 'No hay una grabación con ese id en este diagnóstico.', 'code' => 'grabacion_inexistente']];
+        }
+
+        /* La transición es de una sola vez: si el webhook o el conciliador la movieron mientras tanto, no se cancela. */
+        $cambiadas = DiagnosticoGrabacion::query()
+            ->whereKey($grabacion->id)
+            ->whereIn('estado', DiagnosticoGrabacion::ESTADOS_CANCELABLES)
+            ->update(['estado' => DiagnosticoGrabacion::ESTADO_CANCELADO, 'updated_at' => Carbon::now()]);
+        if ($cambiadas === 0) {
+            return ['status' => 409, 'body' => ['message' => 'Esa grabación ya no se puede cancelar (el bot ya terminó o se cayó).', 'code' => 'grabacion_no_cancelable']];
+        }
+
+        $grabacion        = $grabacion->fresh();
+        $recall_cancelado = $this->cancelar_en_recall($grabacion);
+
+        return ['status' => 200, 'body' => [
+            'grabacion'        => $this->presentar($grabacion->fresh()),
+            'recall_cancelado' => $recall_cancelado,
+            'aviso'            => $recall_cancelado ? null : self::AVISO_RECALL_NO_CANCELO,
+        ]];
+    }
+
+    /**
+     * Saca al bot de una grabación ya marcada `cancelado` en Recall. Si Recall falla anota el motivo en la fila (`error`) y sigue: la grabación queda cancelada
+     * igual.
+     *
+     * @param DiagnosticoGrabacion $grabacion La grabación cancelada.
+     *
+     * @return bool true si Recall canceló el bot (o no había bot); false si falló.
+     */
+    private function cancelar_en_recall(DiagnosticoGrabacion $grabacion): bool
+    {
+        if ((string) $grabacion->recall_bot_id === '') {
+            return true;
+        }
+
+        $recall = app(RecallService::class);
+        if ($recall->cancelar_bot((string) $grabacion->recall_bot_id)) {
+            return true;
+        }
+
+        $motivo = $recall->ultimo_error() !== null ? $recall->ultimo_error() : 'Recall no pudo cancelar el bot';
+        $grabacion->update(['error' => mb_substr($motivo, 0, 255)]);
+
+        return false;
+    }
+
+    /**
+     * Al editar la fecha de la reunión: si hay un bot programado para la fecha vieja (`programado` con `join_at`) lo cancela en Recall, porque ya no entraría a
+     * la hora de la reunión. Lo llama {@see \App\Services\Cuestionario\CuestionarioReunionService}.
+     *
+     * @param int $cuestionario_id Id del diagnóstico.
+     *
+     * @return string|null El aviso para Lucas (`aviso_grabacion`) si se canceló un bot; null si no había ninguno.
+     */
+    public function cancelar_programadas_por_cambio_de_fecha(int $cuestionario_id): ?string
+    {
+        $programadas = DiagnosticoGrabacion::query()
+            ->where('lead_cuestionario_id', $cuestionario_id)
+            ->where('estado', DiagnosticoGrabacion::ESTADO_PROGRAMADO)
+            ->whereNotNull('join_at')
+            ->get();
+        if ($programadas->isEmpty()) {
+            return null;
+        }
+
+        $cancelo = false;
+        foreach ($programadas as $fila) {
+            $cambiadas = DiagnosticoGrabacion::query()
+                ->whereKey($fila->id)
+                ->where('estado', DiagnosticoGrabacion::ESTADO_PROGRAMADO)
+                ->update(['estado' => DiagnosticoGrabacion::ESTADO_CANCELADO, 'updated_at' => Carbon::now()]);
+            if ($cambiadas > 0) {
+                $this->cancelar_en_recall($fila->fresh());
+                $cancelo = true;
+            }
+        }
+
+        return $cancelo ? self::AVISO_BOT_CANCELADO_POR_LA_FECHA : null;
+    }
+
+    /**
+     * Traduce el motivo (`sub_code`) que dio Recall a algo que se entiende, dejando siempre el código entre paréntesis.
+     *
+     * @param string|null $sub_code Código de Recall.
+     *
+     * @return string|null «la reunión no existe o el link no sirve (meeting_not_found)»; para un código que no se conoce, el código solo; null si no hay.
+     */
+    public function motivo_legible(?string $sub_code): ?string
+    {
+        if ($sub_code === null || trim($sub_code) === '') {
+            return null;
+        }
+
+        $sub_code = trim($sub_code);
+        if (isset(self::MOTIVOS_DE_RECALL[$sub_code])) {
+            return self::MOTIVOS_DE_RECALL[$sub_code] . ' (' . $sub_code . ')';
+        }
+
+        return $sub_code;
     }
 
     /**
@@ -187,12 +365,12 @@ class DiagnosticoGrabacionService
     }
 
     /**
-     * Aplica un cambio de estado de Recall a la grabación. Sólo avanza: una grabación `lista` o en `error` no se toca, y una que ya está procesando no vuelve
-     * a «en la llamada».
+     * Aplica un cambio de estado de Recall a la grabación. Sólo avanza: una grabación `lista`, en `error` o `cancelado` no se toca, y una que ya está
+     * procesando no vuelve a «en la llamada».
      *
      * @param DiagnosticoGrabacion $grabacion La grabación.
      * @param string               $codigo    Código de Recall sin el prefijo `bot.` (`in_call_recording`, `call_ended`, `done`, `fatal`…).
-     * @param string|null          $sub_code  Detalle del `fatal`.
+     * @param string|null          $sub_code  Detalle del `call_ended` o del `fatal`.
      *
      * @return void
      */
@@ -204,20 +382,26 @@ class DiagnosticoGrabacionService
         }
 
         if ($codigo === 'done' || $codigo === 'analysis_done') {
-            $grabacion->update(['estado' => DiagnosticoGrabacion::ESTADO_PROCESANDO]);
-            ProcesarGrabacionDelDiagnosticoJob::dispatch((int) $grabacion->id);
+            /* Se encola una sola vez: un `bot.done` repetido o un `analysis_done` no vuelven a encolar. */
+            $this->encolar_procesado($grabacion, false);
 
             return;
         }
 
         if ($codigo === 'call_ended') {
-            $grabacion->update(['estado' => DiagnosticoGrabacion::ESTADO_PROCESANDO]);
+            /* Se guarda el motivo del fin de la llamada: si después no hay transcripción, es lo que se le dice a Lucas. */
+            $cambios = ['estado' => DiagnosticoGrabacion::ESTADO_PROCESANDO];
+            if ($sub_code !== null && trim($sub_code) !== '') {
+                $cambios['sub_code'] = mb_substr(trim($sub_code), 0, 80);
+            }
+            $grabacion->update($cambios);
 
             return;
         }
 
         if ($codigo === 'fatal') {
-            $motivo = 'El bot de Recall falló' . ($sub_code !== null && $sub_code !== '' ? ' (' . $sub_code . ')' : '');
+            $legible = $this->motivo_legible($sub_code);
+            $motivo  = 'El bot de Recall falló' . ($legible !== null ? ': ' . $legible : '');
             $grabacion->update(['estado' => DiagnosticoGrabacion::ESTADO_ERROR, 'error' => mb_substr($motivo, 0, 255)]);
 
             return;
@@ -229,8 +413,48 @@ class DiagnosticoGrabacionService
     }
 
     /**
-     * Baja la transcripción del bot, la resume y deja la grabación `lista`. Es idempotente: una grabación ya final no se vuelve a procesar. Sin
-     * transcripción queda `error` («Recall no devolvió transcripción»); si el resumen falla, igual se guarda la transcripción.
+     * Pasa la grabación a `procesando` y encola su procesado, una sola vez: el update es condicional y sólo el pedido que lo gana encola. El webhook sólo
+     * encola si nunca se encoló; el conciliador además vuelve a encolar si pasó un tiempo prudente (10 minutos) desde el último encolado (el job murió o
+     * Recall tuvo una falla momentánea).
+     *
+     * @param DiagnosticoGrabacion $grabacion    La grabación.
+     * @param bool                 $es_conciliador true si lo pide el conciliador (puede re-encolar pasados 10 minutos).
+     *
+     * @return bool true si encoló el job; false si ya estaba encolado.
+     */
+    private function encolar_procesado(DiagnosticoGrabacion $grabacion, bool $es_conciliador): bool
+    {
+        $ahora = Carbon::now();
+
+        $consulta = DiagnosticoGrabacion::query()
+            ->whereKey($grabacion->id)
+            ->whereIn('estado', DiagnosticoGrabacion::ESTADOS_EN_CURSO);
+        if ($es_conciliador) {
+            $limite = $ahora->copy()->subMinutes(self::MINUTOS_ENTRE_ENCOLADOS);
+            $consulta->where(function ($donde) use ($limite) {
+                $donde->whereNull('encolado_at')->orWhere('encolado_at', '<', $limite);
+            });
+        } else {
+            $consulta->whereNull('encolado_at');
+        }
+
+        $cambiadas = $consulta->update(['estado' => DiagnosticoGrabacion::ESTADO_PROCESANDO, 'encolado_at' => $ahora, 'updated_at' => $ahora]);
+        if ($cambiadas === 0) {
+            return false;
+        }
+
+        ProcesarGrabacionDelDiagnosticoJob::dispatch((int) $grabacion->id);
+
+        return true;
+    }
+
+    /**
+     * Baja la transcripción del bot, la resume y deja la grabación `lista`. Es idempotente y seguro con dos jobs a la vez: toma la grabación con candado
+     * (`lockForUpdate` + `tomada_at`) y sale si ya está en un estado final o si otro job la tomó hace menos de 10 minutos.
+     *
+     * Si Recall falla de forma momentánea (5xx, red, descarga) la grabación sigue `procesando`, se cuenta el intento y el conciliador la vuelve a tomar; a los 6
+     * intentos, o pasadas 24 horas, pasa a `error`. Sin transcripción confirmada (Recall contestó y no hay) queda `error` con el motivo real si Recall lo dio
+     * (`sub_code` del fin de la llamada) y, si no, «Recall no devolvió transcripción». Si el resumen falla, igual se guarda la transcripción.
      *
      * Al quedar lista da la reunión por realizada (si no lo estaba) y registra la etapa en Meta, el mismo camino que «Tuvo reunión» (U1).
      *
@@ -240,8 +464,20 @@ class DiagnosticoGrabacionService
      */
     public function procesar(int $grabacion_id): void
     {
-        $grabacion = DiagnosticoGrabacion::query()->whereKey($grabacion_id)->first();
-        if ($grabacion === null || ! in_array((string) $grabacion->estado, DiagnosticoGrabacion::ESTADOS_EN_CURSO, true) || (string) $grabacion->recall_bot_id === '') {
+        /* Se toma la grabación bajo candado: la lectura y la marca de «tomada» son una sola operación, así dos jobs no la procesan a la vez. */
+        $grabacion = DB::transaction(function () use ($grabacion_id) {
+            $fila = DiagnosticoGrabacion::query()->whereKey($grabacion_id)->lockForUpdate()->first();
+            if ($fila === null || ! in_array((string) $fila->estado, DiagnosticoGrabacion::ESTADOS_EN_CURSO, true) || (string) $fila->recall_bot_id === '') {
+                return null;
+            }
+            if ($fila->tomada_at !== null && Carbon::parse($fila->tomada_at)->greaterThan(Carbon::now()->subMinutes(self::MINUTOS_ENTRE_ENCOLADOS))) {
+                return null;
+            }
+            $fila->update(['tomada_at' => Carbon::now()]);
+
+            return $fila;
+        });
+        if ($grabacion === null) {
             return;
         }
 
@@ -249,7 +485,15 @@ class DiagnosticoGrabacionService
         $utterances = $recall->get_transcript((string) $grabacion->recall_bot_id);
         $texto      = empty($utterances) ? '' : trim($recall->format_transcript($utterances));
         if ($texto === '') {
-            $grabacion->update(['estado' => DiagnosticoGrabacion::ESTADO_ERROR, 'error' => 'Recall no devolvió transcripción']);
+            if ($recall->estado_de_la_transcripcion() === 'falla_momentanea') {
+                $this->reintentar_mas_tarde($grabacion, (string) $recall->motivo_de_la_transcripcion());
+
+                return;
+            }
+
+            $legible = $this->motivo_legible($grabacion->sub_code);
+            $motivo  = $legible !== null ? 'No se grabó: ' . $legible : 'Recall no devolvió transcripción';
+            $grabacion->update(['estado' => DiagnosticoGrabacion::ESTADO_ERROR, 'error' => mb_substr($motivo, 0, 255), 'tomada_at' => null]);
 
             return;
         }
@@ -264,11 +508,44 @@ class DiagnosticoGrabacionService
             'transcripcion' => $texto,
             'resumen'       => $resumen,
             'terminada_at'  => Carbon::now(),
+            'tomada_at'     => null,
         ]);
 
         if ($cuestionario !== null) {
             $this->dar_por_realizada_la_reunion($cuestionario, $grabacion);
         }
+    }
+
+    /**
+     * Una falla momentánea de Recall al bajar la transcripción: cuenta el intento y deja la grabación `procesando` y libre para que el conciliador la vuelva a
+     * tomar. A los 6 intentos, o si pasaron 24 horas desde la hora de entrada del bot (o desde que se lo mandó), pasa a `error` con el motivo.
+     *
+     * @param DiagnosticoGrabacion $grabacion La grabación que tomó el job.
+     * @param string               $motivo    Qué falló (viene de {@see RecallService::motivo_de_la_transcripcion()}).
+     *
+     * @return void
+     */
+    private function reintentar_mas_tarde(DiagnosticoGrabacion $grabacion, string $motivo): void
+    {
+        $intentos   = (int) $grabacion->intentos + 1;
+        $referencia = $grabacion->join_at !== null ? $grabacion->join_at : $grabacion->created_at;
+
+        if ($intentos >= self::INTENTOS_MAXIMOS) {
+            $texto = 'Recall no respondió después de ' . self::INTENTOS_MAXIMOS . ' intentos' . ($motivo !== '' ? ' (' . $motivo . ')' : '');
+            $grabacion->update(['estado' => DiagnosticoGrabacion::ESTADO_ERROR, 'error' => mb_substr($texto, 0, 255), 'intentos' => $intentos, 'tomada_at' => null]);
+
+            return;
+        }
+
+        if ($referencia !== null && Carbon::parse($referencia)->addHours(self::HORAS_MAXIMAS_DE_REINTENTO)->lessThan(Carbon::now())) {
+            $texto = 'Recall no respondió en ' . self::HORAS_MAXIMAS_DE_REINTENTO . ' horas: se dejó de reintentar' . ($motivo !== '' ? ' (' . $motivo . ')' : '');
+            $grabacion->update(['estado' => DiagnosticoGrabacion::ESTADO_ERROR, 'error' => mb_substr($texto, 0, 255), 'intentos' => $intentos, 'tomada_at' => null]);
+
+            return;
+        }
+
+        /* Sigue procesando: sin tomada_at para que el próximo job (el conciliador la re-encola pasados 10 minutos) la pueda tomar. */
+        $grabacion->update(['estado' => DiagnosticoGrabacion::ESTADO_PROCESANDO, 'intentos' => $intentos, 'tomada_at' => null]);
     }
 
     /**
@@ -333,8 +610,10 @@ class DiagnosticoGrabacionService
     }
 
     /**
-     * Concilia con Recall las grabaciones en curso de las últimas 24 horas (cada 5 minutos): procesa un bot que terminó sin que llegara el webhook, marca
-     * `error` al que se cayó o al programado que nunca entró (3 horas después de su hora de entrada) y refleja si ya está en la videollamada.
+     * Concilia con Recall las grabaciones en curso cuya hora de entrada (o, si entra ya, la de alta) cae dentro de las últimas 24 horas o en el futuro
+     * (cada 5 minutos): procesa un bot que terminó sin que llegara el webhook (o que quedó reintentando una falla momentánea: lo re-encola pasados 10
+     * minutos), marca `error` al que se cayó o al programado que nunca entró (3 horas después de su hora de entrada) y refleja si ya está en la videollamada.
+     * La ventana se mide sobre `COALESCE(join_at, created_at)`: un bot programado con días de anticipación no queda `programado` para siempre.
      *
      * @return array{revisadas: int, procesadas: int, con_error: int, actualizadas: int}
      */
@@ -346,7 +625,7 @@ class DiagnosticoGrabacionService
         $grabaciones = DiagnosticoGrabacion::query()
             ->whereIn('estado', DiagnosticoGrabacion::ESTADOS_EN_CURSO)
             ->whereNotNull('recall_bot_id')
-            ->where('created_at', '>=', Carbon::now()->subHours(self::HORAS_DEL_CONCILIADOR))
+            ->whereRaw('COALESCE(join_at, created_at) >= ?', [Carbon::now()->subHours(self::HORAS_DEL_CONCILIADOR)->toDateTimeString()])
             ->orderBy('id')
             ->get();
 
@@ -354,16 +633,21 @@ class DiagnosticoGrabacionService
             $cuenta['revisadas']++;
             $estado_anterior = (string) $grabacion->estado;
             $codigo          = $recall->estado_del_bot((string) $grabacion->recall_bot_id);
+            $sub_code        = $recall->ultimo_sub_code();
 
-            /* Terminó y el webhook no llegó: se encola el mismo job que encola el webhook. */
+            /* Terminó y el webhook no llegó (o el procesado quedó pendiente): se encola el mismo job que encola el webhook, una sola vez. */
             if ($codigo === 'done' || $codigo === 'analysis_done') {
-                $this->aplicar_codigo($grabacion, 'done', null);
-                $cuenta['procesadas']++;
+                if ($sub_code !== null && (string) $grabacion->sub_code === '') {
+                    $grabacion->update(['sub_code' => mb_substr($sub_code, 0, 80)]);
+                }
+                if ($this->encolar_procesado($grabacion, true)) {
+                    $cuenta['procesadas']++;
+                }
                 continue;
             }
 
             if ($codigo === 'fatal') {
-                $this->aplicar_codigo($grabacion, 'fatal', null);
+                $this->aplicar_codigo($grabacion, 'fatal', $sub_code);
                 $cuenta['con_error']++;
                 continue;
             }
@@ -378,7 +662,7 @@ class DiagnosticoGrabacionService
             }
 
             if ($codigo !== null) {
-                $this->aplicar_codigo($grabacion, $codigo, null);
+                $this->aplicar_codigo($grabacion, $codigo, $sub_code);
                 if ((string) $grabacion->fresh()->estado !== $estado_anterior) {
                     $cuenta['actualizadas']++;
                 }

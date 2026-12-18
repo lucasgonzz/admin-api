@@ -263,8 +263,11 @@ class CuestionarioListadoService
 
         $filas = $paginador->items();
 
-        /* Las grabaciones de la videollamada de toda la página, en una sola consulta (misión diagnostico-embudo-propio, U4). */
-        (new \Illuminate\Database\Eloquent\Collection($filas))->load('grabaciones');
+        /* Las grabaciones de la videollamada de toda la página, en una sola consulta (misión diagnostico-embudo-propio, U4). Sólo las ve quien puede ver la
+           conversación (es igual de privada que el chat) y sin la transcripción completa: el detalle la pide con `GET cuestionarios/{id}/grabaciones`. */
+        if ($con_whatsapp) {
+            (new \Illuminate\Database\Eloquent\Collection($filas))->load('grabaciones');
+        }
 
         /* Los ids de lead de toda la página, para traer sus datos en lote. */
         $ids_de_leads = [];
@@ -283,7 +286,7 @@ class CuestionarioListadoService
 
         $cuestionarios = [];
         foreach ($filas as $fila) {
-            $item             = CuestionarioPresenter::presentar($fila);
+            $item             = CuestionarioPresenter::presentar($fila, $con_whatsapp, false);
             $item['lead_id']  = $fila->lead_id !== null ? (int) $fila->lead_id : null;
             $item['lead']     = $fila->lead_id !== null && isset($datos_de_leads[(int) $fila->lead_id]) ? $datos_de_leads[(int) $fila->lead_id] : null;
             $item['whatsapp'] = isset($marcas[(int) $fila->id]) ? $marcas[(int) $fila->id] : null;

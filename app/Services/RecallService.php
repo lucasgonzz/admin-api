@@ -34,6 +34,32 @@ class RecallService
     private $ultimo_error = null;
 
     /**
+     * Cómo terminó el último `get_transcript` (misión diagnostico-embudo-propio, U4 ronda 2): `ok`, `sin_transcripcion` (Recall contestó y no hay: sin
+     * grabaciones, sin transcript o sin configuración) o `falla_momentanea` (5xx, red o descarga que falló: conviene reintentar). `get_transcript` sigue
+     * devolviendo lo mismo de siempre a `LeadCall`; esto es un estado consultable aparte.
+     *
+     * @var string|null
+     */
+    private $estado_de_la_transcripcion = null;
+
+    /**
+     * Motivo legible de la última falla o ausencia de transcripción de `get_transcript` (null si salió bien).
+     *
+     * @var string|null
+     */
+    private $motivo_de_la_transcripcion = null;
+
+    /**
+     * Motivo (`sub_code`) que dio Recall al terminar la llamada o caer el bot, leído en el último `estado_del_bot` (null si no dio ninguno).
+     *
+     * @var string|null
+     */
+    private $ultimo_sub_code = null;
+
+    /** Estados HTTP que son una falla momentánea de Recall (el mismo pedido puede andar más tarde). */
+    private const ESTADOS_MOMENTANEOS = [408, 425, 429];
+
+    /**
      * Obtiene la configuración activa de Recall.ai desde la BD.
      *
      * Devuelve null si no hay ninguna configuración activa.
@@ -173,6 +199,89 @@ class RecallService
     }
 
     /**
+     * Motivo (`sub_code`) que dio Recall al terminar la llamada o caer el bot, leído en la última consulta de {@see estado_del_bot()}.
+     *
+     * @return string|null Null si no dio ninguno.
+     */
+    public function ultimo_sub_code(): ?string
+    {
+        return $this->ultimo_sub_code;
+    }
+
+    /**
+     * Cómo terminó el último {@see get_transcript()}: `ok`, `sin_transcripcion` o `falla_momentanea`.
+     *
+     * @return string|null Null si todavía no se pidió ninguna.
+     */
+    public function estado_de_la_transcripcion(): ?string
+    {
+        return $this->estado_de_la_transcripcion;
+    }
+
+    /**
+     * Motivo legible de la última falla o ausencia de transcripción.
+     *
+     * @return string|null Null si la última transcripción salió bien.
+     */
+    public function motivo_de_la_transcripcion(): ?string
+    {
+        return $this->motivo_de_la_transcripcion;
+    }
+
+    /**
+     * Saca al bot de la videollamada del diagnóstico (misión diagnostico-embudo-propio, U4 ronda 2). Según dónde esté el bot: si todavía no entró (programado)
+     * lo borra con `DELETE bot/{id}/`; si ya está en la llamada lo hace salir con `POST bot/{id}/leave_call/`; si ya terminó no hay nada que cancelar. Si no
+     * se puede saber el estado, prueba borrarlo y, si Recall no lo deja, hacerlo salir. Best-effort: nunca lanza; el motivo de una falla queda en
+     * {@see ultimo_error()}.
+     *
+     * @param string $bot_id Id del bot de Recall.
+     *
+     * @return bool true si el bot quedó cancelado (o ya había terminado); false si Recall no pudo cancelarlo.
+     */
+    public function cancelar_bot(string $bot_id): bool
+    {
+        $this->ultimo_error = null;
+        $config = $this->get_config();
+        if (!$config) {
+            $this->ultimo_error = 'Recall no está configurado';
+            return false;
+        }
+
+        /* Dónde está el bot: define si se lo borra o se lo hace salir. */
+        $codigo = $this->estado_del_bot($bot_id);
+        if (in_array($codigo, ['done', 'analysis_done', 'call_ended', 'fatal'], true)) {
+            return true;
+        }
+
+        try {
+            $encabezados = ['Authorization' => 'Token ' . $config->recall_api_key];
+
+            /* Ya está en la llamada (o entrando): se lo hace salir. */
+            if ($codigo !== null && in_array($codigo, ['joining_call', 'in_waiting_room', 'in_call_not_recording', 'recording_permission_allowed', 'recording_permission_denied', 'in_call_recording'], true)) {
+                $respuesta = Http::withHeaders($encabezados)->post(self::API_BASE . '/bot/' . $bot_id . '/leave_call/');
+            } else {
+                /* Programado, todavía sin entrar: se lo borra; si Recall no lo deja (ya entró), se lo hace salir. */
+                $respuesta = Http::withHeaders($encabezados)->delete(self::API_BASE . '/bot/' . $bot_id . '/');
+                if ($respuesta->failed()) {
+                    $respuesta = Http::withHeaders($encabezados)->post(self::API_BASE . '/bot/' . $bot_id . '/leave_call/');
+                }
+            }
+
+            if ($respuesta->failed()) {
+                $this->ultimo_error = 'Recall no pudo cancelar el bot (HTTP ' . $respuesta->status() . ')';
+                Log::channel('daily')->warning('[RECALL] Error al cancelar el bot.', ['bot_id' => $bot_id, 'status' => $respuesta->status()]);
+                return false;
+            }
+
+            return true;
+        } catch (\Throwable $e) {
+            $this->ultimo_error = 'No se pudo hablar con Recall para cancelar el bot';
+            Log::channel('daily')->error('[RECALL] Excepción al cancelar el bot.', ['bot_id' => $bot_id, 'error' => $e->getMessage()]);
+            return false;
+        }
+    }
+
+    /**
      * Estado actual de un bot en Recall: el código de su último cambio de estado (`joining_call`, `in_waiting_room`, `in_call_recording`, `call_ended`,
      * `done`, `fatal`…). Sirve al conciliador cuando el webhook no llegó. Best-effort: nunca lanza.
      *
@@ -182,6 +291,7 @@ class RecallService
      */
     public function estado_del_bot(string $bot_id): ?string
     {
+        $this->ultimo_sub_code = null;
         $config = $this->get_config();
         if (!$config) {
             return null;
@@ -204,6 +314,12 @@ class RecallService
             $cambios = $response->json('status_changes') ?? [];
             if (!is_array($cambios) || empty($cambios)) {
                 return null;
+            }
+            /* El motivo del fin de la llamada o de la caída, si Recall lo dio en alguno de los cambios. */
+            foreach ($cambios as $cambio) {
+                if (is_array($cambio) && isset($cambio['code'], $cambio['sub_code']) && in_array($cambio['code'], ['call_ended', 'fatal'], true) && $cambio['sub_code'] !== '') {
+                    $this->ultimo_sub_code = (string) $cambio['sub_code'];
+                }
             }
             $ultimo = end($cambios);
 
@@ -273,10 +389,13 @@ class RecallService
      */
     public function get_transcript(string $bot_id): ?array
     {
+        $this->estado_de_la_transcripcion = 'ok';
+        $this->motivo_de_la_transcripcion = null;
+
         /* Sin config activa no es posible autenticar la petición a Recall. */
         $config = $this->get_config();
         if (!$config) {
-            return null;
+            return $this->sin_transcripcion('Recall no está configurado');
         }
 
         try {
@@ -290,7 +409,7 @@ class RecallService
                     'bot_id' => $bot_id,
                     'status' => $bot_response->status(),
                 ]);
-                return null;
+                return $this->transcripcion_no_disponible($bot_response->status(), 'Recall no respondió al pedir el bot');
             }
 
             $recordings = $bot_response->json('recordings') ?? [];
@@ -298,7 +417,7 @@ class RecallService
                 Log::channel('daily')->warning('[RECALL] Bot sin recordings.', [
                     'bot_id' => $bot_id,
                 ]);
-                return null;
+                return $this->sin_transcripcion('El bot no tiene grabaciones');
             }
 
             /* Usar la última recording (por si hubo Start/Stop Recording múltiples). */
@@ -309,7 +428,7 @@ class RecallService
                 Log::channel('daily')->warning('[RECALL] Recording sin transcript disponible.', [
                     'bot_id' => $bot_id,
                 ]);
-                return null;
+                return $this->sin_transcripcion('La grabación no tiene transcripción');
             }
 
             /* Paso 2: descargar el JSON de utterances desde la URL pre-firmada (sin auth). */
@@ -320,17 +439,71 @@ class RecallService
                     'bot_id' => $bot_id,
                     'status' => $transcript_response->status(),
                 ]);
-                return null;
+                /* El enlace de descarga se pide de nuevo en cada intento: una descarga que falla siempre es momentánea. */
+                return $this->falla_momentanea_de_la_transcripcion('Falló la descarga de la transcripción (HTTP ' . $transcript_response->status() . ')');
             }
 
-            return $transcript_response->json();
+            /* Una respuesta que no es una lista de intervenciones (p. ej. una página de error) se trata como falla momentánea. */
+            $utterances = $transcript_response->json();
+            if (!is_array($utterances)) {
+                return $this->falla_momentanea_de_la_transcripcion('La transcripción descargada no se pudo leer');
+            }
+
+            return $utterances;
         } catch (\Throwable $e) {
             Log::channel('daily')->error('[RECALL] Excepción al obtener transcripción.', [
                 'bot_id' => $bot_id,
                 'error'  => $e->getMessage(),
             ]);
-            return null;
+            return $this->falla_momentanea_de_la_transcripcion('No se pudo hablar con Recall');
         }
+    }
+
+    /**
+     * Deja anotado que Recall contestó y no hay transcripción (no vale reintentar).
+     *
+     * @param string $motivo Motivo legible.
+     *
+     * @return null Siempre null: es lo que devuelve `get_transcript`.
+     */
+    private function sin_transcripcion(string $motivo)
+    {
+        $this->estado_de_la_transcripcion = 'sin_transcripcion';
+        $this->motivo_de_la_transcripcion = $motivo;
+
+        return null;
+    }
+
+    /**
+     * Deja anotado que Recall falló de forma momentánea (conviene reintentar).
+     *
+     * @param string $motivo Motivo legible.
+     *
+     * @return null Siempre null: es lo que devuelve `get_transcript`.
+     */
+    private function falla_momentanea_de_la_transcripcion(string $motivo)
+    {
+        $this->estado_de_la_transcripcion = 'falla_momentanea';
+        $this->motivo_de_la_transcripcion = $motivo;
+
+        return null;
+    }
+
+    /**
+     * Clasifica una respuesta HTTP fallida al pedir el bot: 5xx, 408 y 429 son momentáneas; el resto de los 4xx (bot inexistente, clave rechazada) no.
+     *
+     * @param int    $status Estado HTTP de Recall.
+     * @param string $motivo Motivo base.
+     *
+     * @return null Siempre null: es lo que devuelve `get_transcript`.
+     */
+    private function transcripcion_no_disponible(int $status, string $motivo)
+    {
+        if ($status >= 500 || in_array($status, self::ESTADOS_MOMENTANEOS, true)) {
+            return $this->falla_momentanea_de_la_transcripcion($motivo . ' (HTTP ' . $status . ')');
+        }
+
+        return $this->sin_transcripcion($motivo . ' (HTTP ' . $status . ')');
     }
 
     /**
