@@ -1610,6 +1610,16 @@ class MetaConversionesService
             ->where('asignada_at', '<', AppTime::now()->subDays(self::DIAS_CONTEXTO_INGRESO))
             ->update(['contexto_meta' => null]);
 
+        /* El contexto del navegador (IP, user agent) de la solicitud del diagnóstico ya enviada se conserva sólo mientras un `LeadBueno` puede heredarlo:
+           pasada la ventana de {@see LeadEventoMeta::DIAS_PARA_LEAD_BUENO} días ya no puede salir ninguno que lo use (misión diagnostico-embudo-propio).
+           Una fila todavía pendiente, enviando o en error no se toca: puede necesitar su contexto para salir. */
+        LeadEventoMeta::query()
+            ->where('evento', LeadEventoMeta::EVENTO_WEB_SUBMIT_APPLICATION)
+            ->whereIn('estado', [LeadEventoMeta::ESTADO_ENVIADO, LeadEventoMeta::ESTADO_OMITIDO])
+            ->whereNotNull('contexto_web')
+            ->where('event_time', '<', AppTime::now()->subDays(LeadEventoMeta::DIAS_PARA_LEAD_BUENO))
+            ->update(['contexto_web' => null]);
+
         $ahora           = AppTime::now();
         $desde           = $ahora->copy()->subDays(LeadEventoMeta::DIAS_DE_VIGENCIA);
         $quieto_antes_de = $ahora->copy()->subMinutes(LeadEventoMeta::MINUTOS_ANTES_DE_REENCOLAR);
