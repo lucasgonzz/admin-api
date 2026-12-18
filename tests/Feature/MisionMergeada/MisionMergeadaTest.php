@@ -270,7 +270,7 @@ class MisionMergeadaTest extends TestCase
                 'mission_hash' => $mision->mission_hash, 'informe' => 'informes/20261218-prueba.md',
                 'pruebas' => ['Recorrido de prueba correcto.'],
                 'commits' => $this->commits_de_sistema(),
-                'bases_verificadas' => ['empresa-api' => str_repeat('f', 40)], 'estado' => 'verificada',
+                'bases_verificadas' => ['empresa-api' => str_repeat('f', 40), 'empresa-spa' => str_repeat('f', 40)], 'estado' => 'verificada',
                 'owner_notice' => ['sistema' => ['title' => 'Título de la evidencia', 'body' => 'Cuerpo de la evidencia.']]];
         };
         $url = function (SupportTicket $ticket) {
@@ -281,6 +281,9 @@ class MisionMergeadaTest extends TestCase
         list($ticket, $mision) = $this->armar_mision();
         $this->mergeada($mision, ['ticket_id' => $ticket->id, 'commits' => $this->commits_de_sistema()])->assertOk();
         $completada = $mision->fresh()->completed_at;
+        // El pedido anterior autenticó al agente en el guard: se lo olvida para que `claude/` entre sólo con su clave.
+        $this->app['auth']->forgetGuards();
+        $this->app['auth']->setDefaultDriver('web');
         $this->postJson($url($ticket), $evidencia($mision), $this->headers)->assertOk();
         $this->assertSame(1, ClientUpgradeMark::where('support_codex_mission_id', $mision->id)->count());
         $marca = ClientUpgradeMark::where('support_codex_mission_id', $mision->id)->firstOrFail();
@@ -294,6 +297,9 @@ class MisionMergeadaTest extends TestCase
         $this->mergeada($mision2, ['ticket_id' => $ticket2->id, 'commits' => $this->commits_de_sistema()])->assertOk();
         $marca2 = ClientUpgradeMark::where('support_codex_mission_id', $mision2->id)->firstOrFail();
         $marca2->update(['owner_notice_id' => 999999]);
+        // El pedido anterior autenticó al agente en el guard: se lo olvida para que `claude/` entre sólo con su clave.
+        $this->app['auth']->forgetGuards();
+        $this->app['auth']->setDefaultDriver('web');
         $this->postJson($url($ticket2), $evidencia($mision2), $this->headers)->assertOk();
         $this->assertSame(1, ClientUpgradeMark::where('support_codex_mission_id', $mision2->id)->count());
         $this->assertSame($marca2->owner_notice_title, $marca2->fresh()->owner_notice_title);
