@@ -89,7 +89,7 @@ class ConfirmarReunionWebJob
      * @param LeadCuestionario $cuestionario Diagnóstico con los datos persistidos de la reserva.
      * @return string Texto para la única burbuja de confirmación.
      */
-    private function texto_de_confirmacion(LeadCuestionario $cuestionario): string
+    public function texto_de_confirmacion(LeadCuestionario $cuestionario): string
     {
         $lead = $cuestionario->lead;
         $nombre = $lead !== null ? trim((string) ($lead->contact_first_name ?: $lead->contact_name)) : '';

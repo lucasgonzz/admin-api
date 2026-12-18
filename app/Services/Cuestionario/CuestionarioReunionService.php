@@ -2,11 +2,14 @@
 
 namespace App\Services\Cuestionario;
 
+use App\Jobs\ConfirmarReunionWebJob;
 use App\Models\LeadCuestionario;
+use App\Models\WhatsappWebEnvio;
 use App\Services\CloserGoogleCalendarEventService;
 use App\Services\Diagnostico\PrimerContactoService;
 use App\Services\ReunionConLucasService;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -104,6 +107,13 @@ class CuestionarioReunionService
             Log::warning('Cuestionario: no se pudo recalcular el primer contacto al editar la fecha de la reunión.', ['cuestionario_id' => $cuestionario->id, 'error' => $e->getMessage()]);
         }
 
+        /* La confirmación de la reunión que todavía no salió (p. ej. una reserva de noche que espera las 08:30) no puede llevar la fecha vieja. */
+        try {
+            $this->actualizar_confirmacion_pendiente($cuestionario);
+        } catch (\Throwable $e) {
+            Log::warning('Cuestionario: no se pudo actualizar la confirmación pendiente al editar la fecha de la reunión.', ['cuestionario_id' => $cuestionario->id, 'error' => $e->getMessage()]);
+        }
+
         $presentado            = CuestionarioPresenter::presentar($cuestionario->fresh());
         $presentado['lead_id'] = $cuestionario->lead_id !== null ? (int) $cuestionario->lead_id : null;
 
@@ -182,5 +192,51 @@ class CuestionarioReunionService
         }
 
         return null;
+    }
+
+    /**
+     * Pone al día la confirmación de la reunión por WhatsApp Web que todavía no salió (`programado`).
+     *
+     * Con fecha: se rearma la burbuja con el mismo texto del job que la encoló (fecha y link vigentes). Sin fecha («Dejar sin fecha»): se cancela, porque
+     * no hay nada que confirmar. Sólo se toca el estado `programado`: uno `reclamado` (el worker lo está mandando) o ya enviado/cerrado queda como está.
+     * Si la nueva hora ya venció el envío (la reunión empieza antes de que salga), pasa a `vencido` como lo haría el job.
+     *
+     * @param LeadCuestionario $cuestionario Diagnóstico con la reunión ya guardada.
+     *
+     * @return void
+     */
+    private function actualizar_confirmacion_pendiente(LeadCuestionario $cuestionario): void
+    {
+        $job = new ConfirmarReunionWebJob((int) $cuestionario->id);
+
+        WhatsappWebEnvio::query()
+            ->where('lead_cuestionario_id', $cuestionario->id)
+            ->where('origen', WhatsappWebEnvio::ORIGEN_CONFIRMACION_REUNION)
+            ->where('estado', WhatsappWebEnvio::ESTADO_PROGRAMADO)
+            ->pluck('id')
+            ->each(function ($envio_id) use ($cuestionario, $job): void {
+                DB::transaction(function () use ($envio_id, $cuestionario, $job): void {
+                    /* Se relee con candado y sólo se sigue si continúa `programado`: si el worker lo reclamó en el medio, no se pisa. */
+                    $envio = WhatsappWebEnvio::query()->whereKey($envio_id)->where('estado', WhatsappWebEnvio::ESTADO_PROGRAMADO)->lockForUpdate()->first();
+                    if ($envio === null) {
+                        return;
+                    }
+
+                    if ($cuestionario->reunion_inicio === null) {
+                        $envio->estado       = WhatsappWebEnvio::ESTADO_CANCELADO;
+                        $envio->cancelado_at = Carbon::now();
+                        $envio->save();
+                        Log::info('Cuestionario: confirmación de la reunión cancelada porque se dejó el diagnóstico sin fecha.', ['envio_id' => $envio->id]);
+
+                        return;
+                    }
+
+                    $envio->burbujas = [$job->texto_de_confirmacion($cuestionario)];
+                    if ($envio->programado_para !== null && Carbon::parse($cuestionario->reunion_inicio)->lte($envio->programado_para)) {
+                        $envio->estado = WhatsappWebEnvio::ESTADO_VENCIDO;
+                    }
+                    $envio->save();
+                });
+            });
     }
 }
