@@ -131,6 +131,10 @@ class DiagnosticoRecursosSettings
             if ($titulo === '' || mb_strlen($titulo) > self::MAXIMO_DEL_TITULO) {
                 $errores[] = 'Recurso ' . $numero . ': el título va de 1 a ' . self::MAXIMO_DEL_TITULO . ' caracteres.';
             }
+            // El título se inserta como `titulo\nurl` en el borrador: un salto de línea propio rompería ese formato.
+            if (preg_match('/[\r\n]/', $titulo)) {
+                $errores[] = 'Recurso ' . $numero . ': el título no puede tener saltos de línea.';
+            }
 
             $url = trim((string) ($item['url'] ?? ''));
             if (strpos($url, 'https://') !== 0 || strlen($url) > self::MAXIMO_DE_LA_URL || filter_var($url, FILTER_VALIDATE_URL) === false) {
