@@ -9,6 +9,7 @@ use App\Models\WhatsappConfig;
 use App\Models\WhatsappWebEnvio;
 use App\Services\AudioContainerSniffer;
 use App\Services\Conversations\SubjectConversationsService;
+use App\Services\Cuestionario\CuestionarioMarcaService;
 use App\Services\Cuestionario\CuestionarioPresenter;
 use App\Services\WhatsappPersonal\WhatsappPersonalEnvioService;
 use App\Services\WhatsappSessionWindowService;
@@ -155,8 +156,17 @@ class CuestionarioConversacionService
 
         $sugerencia = $this->sugerencia_vigente($cuestionario);
 
+        /* El diagnóstico presentado, con qué pasó con el aviso de lead bueno a Meta (una consulta): el encabezado de la conversación lo necesita. */
+        $presentado = CuestionarioPresenter::presentar($cuestionario);
+        if ($cuestionario->lead_id !== null) {
+            $estados_de_meta = app(CuestionarioMarcaService::class)->estados_de_lead_bueno([(int) $cuestionario->lead_id]);
+            if (isset($estados_de_meta[(int) $cuestionario->lead_id])) {
+                $presentado['meta_lead_bueno'] = $estados_de_meta[(int) $cuestionario->lead_id];
+            }
+        }
+
         return [
-            'cuestionario'    => ['lead_id' => $cuestionario->lead_id !== null ? (int) $cuestionario->lead_id : null] + CuestionarioPresenter::presentar($cuestionario),
+            'cuestionario'    => ['lead_id' => $cuestionario->lead_id !== null ? (int) $cuestionario->lead_id : null] + $presentado,
             'telefono'        => $telefono,
             'mensajes'        => $pagina['mensajes'],
             'hay_mas'         => $pagina['hay_mas'],

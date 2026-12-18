@@ -3,6 +3,7 @@
 namespace App\Services\Cuestionario;
 
 use App\Models\LeadCuestionario;
+use App\Models\LeadEventoMeta;
 
 /**
  * Cómo se ve un cuestionario del diagnóstico web hacia afuera (misión formulario-calificacion-leads, contrato C5, y misión
@@ -22,13 +23,24 @@ class CuestionarioPresenter
      */
     public static function presentar(LeadCuestionario $cuestionario): array
     {
+        /* La reunión existe si hay una agendada o a coordinar, o si Lucas la dio por realizada aunque se haya acordado fuera del sistema. */
         $reunion = null;
-        if ($cuestionario->reunion_estado !== null && $cuestionario->reunion_estado !== '') {
+        $tiene_estado = $cuestionario->reunion_estado !== null && $cuestionario->reunion_estado !== '';
+        if ($tiene_estado || $cuestionario->reunion_realizada_at !== null) {
             $reunion = [
-                'estado'   => (string) $cuestionario->reunion_estado,
-                'texto'    => (string) $cuestionario->reunion_texto,
-                'meet_url' => $cuestionario->reunion_meet_url !== null && $cuestionario->reunion_meet_url !== '' ? (string) $cuestionario->reunion_meet_url : null,
+                'estado'       => $tiene_estado ? (string) $cuestionario->reunion_estado : null,
+                'texto'        => (string) $cuestionario->reunion_texto,
+                'meet_url'     => $cuestionario->reunion_meet_url !== null && $cuestionario->reunion_meet_url !== '' ? (string) $cuestionario->reunion_meet_url : null,
+                /* Cuándo es la reunión (ISO) y cuándo se dio por realizada. */
+                'inicio'       => $cuestionario->reunion_inicio !== null ? $cuestionario->reunion_inicio->toIso8601String() : null,
+                'realizada_at' => $cuestionario->reunion_realizada_at !== null ? $cuestionario->reunion_realizada_at->toIso8601String() : null,
             ];
+        }
+
+        /* Hasta cuándo se le puede avisar a Meta que el lead fue bueno: 7 días desde el diagnóstico; sin lead o con un ensayo no hay a quién avisar. */
+        $vence_at = null;
+        if ($cuestionario->lead_id !== null && ! (bool) $cuestionario->ensayo && $cuestionario->created_at !== null) {
+            $vence_at = $cuestionario->created_at->copy()->addDays(LeadEventoMeta::DIAS_PARA_LEAD_BUENO)->toIso8601String();
         }
 
         return [
@@ -49,6 +61,31 @@ class CuestionarioPresenter
             'atribucion'      => is_array($cuestionario->atribucion) && ! empty($cuestionario->atribucion) ? $cuestionario->atribucion : new \stdClass(),
             'ensayo'          => (bool) $cuestionario->ensayo,
             'reunion'         => $reunion,
+            'marca'           => self::marca_de($cuestionario),
+            /* El estado de la fila `LeadBueno` del lead lo completa el que arma una lista (en lote, {@see CuestionarioMarcaService::estados_de_lead_bueno()}). */
+            'meta_lead_bueno'          => null,
+            'meta_lead_bueno_vence_at' => $vence_at,
+        ];
+    }
+
+    /**
+     * La marca manual de un diagnóstico (misión diagnostico-embudo-propio): valor, etiqueta, cuándo y qué admin; null si no tiene (está en «Nuevos»).
+     *
+     * @param LeadCuestionario $cuestionario
+     *
+     * @return array{valor: string, label: string, at: string|null, por_admin_id: int|null}|null
+     */
+    public static function marca_de(LeadCuestionario $cuestionario): ?array
+    {
+        if ($cuestionario->marca === null || (string) $cuestionario->marca === '') {
+            return null;
+        }
+
+        return [
+            'valor'        => (string) $cuestionario->marca,
+            'label'        => (string) $cuestionario->marca === LeadCuestionario::MARCA_BUENO ? 'Bueno' : 'No sirve',
+            'at'           => $cuestionario->marca_at !== null ? $cuestionario->marca_at->toIso8601String() : null,
+            'por_admin_id' => $cuestionario->marca_por_admin_id !== null ? (int) $cuestionario->marca_por_admin_id : null,
         ];
     }
 }
