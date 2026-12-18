@@ -232,8 +232,12 @@ class CuestionarioReunionService
                     }
 
                     $envio->burbujas = [$job->texto_de_confirmacion($cuestionario)];
-                    if ($envio->programado_para !== null && Carbon::parse($cuestionario->reunion_inicio)->lte($envio->programado_para)) {
-                        $envio->estado = WhatsappWebEnvio::ESTADO_VENCIDO;
+                    /* La cola decide sólo por vence_at: se recalcula con la regla del job y el estado sale de compararlo con programado_para. */
+                    if ($envio->programado_para !== null) {
+                        $envio->vence_at = ConfirmarReunionWebJob::calcular_vence_at(Carbon::parse($envio->programado_para), $cuestionario);
+                        if ($envio->vence_at->lte($envio->programado_para)) {
+                            $envio->estado = WhatsappWebEnvio::ESTADO_VENCIDO;
+                        }
                     }
                     $envio->save();
                 });
