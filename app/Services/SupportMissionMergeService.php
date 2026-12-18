@@ -7,6 +7,7 @@ use App\Models\ClientUpgradeMark;
 use App\Models\SupportCodexMission;
 use App\Models\SupportTicket;
 use App\Services\Local\EscenaService;
+use Carbon\Carbon;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -34,7 +35,7 @@ class SupportMissionMergeService
      * Marca la misión como mergeada (idempotente con los mismos commits).
      *
      * @param int                  $mission_id Id de `support_codex_missions`.
-     * @param array<string, mixed> $input      `ticket_id`, `commits` (repo => sha40) y `owner_notice` opcional.
+     * @param array<string, mixed> $input      `ticket_id`, `commits` (repo => sha40), `merged_at` y `owner_notice` opcionales.
      *
      * @return array{mission: array, already_merged: bool, marks: array<int, array<string, mixed>>}
      */
@@ -51,7 +52,10 @@ class SupportMissionMergeService
             }
         }
 
-        $result = DB::transaction(function () use ($mission_id, $input, $commits, $owner_notice) {
+        // Fecha real del merge: la que informa el pedido o, si falta, ahora.
+        $merged_at = isset($input['merged_at']) ? Carbon::parse($input['merged_at']) : now();
+
+        $result = DB::transaction(function () use ($mission_id, $input, $commits, $owner_notice, $merged_at) {
             $mission = SupportCodexMission::where('id', $mission_id)->lockForUpdate()->first();
             if ($mission === null || (int) $mission->support_ticket_id !== (int) $input['ticket_id']) {
                 $this->fail(404, 'mission_not_found', 'La misión no existe en ese ticket.');
@@ -70,8 +74,8 @@ class SupportMissionMergeService
             }
 
             // Hecha en el ticket: no se toca nada de la entrega al cliente.
-            $mission->update(['merged_at' => now(), 'merged_commits' => $commits,
-                'completed_at' => $mission->completed_at ?: now()]);
+            $mission->update(['merged_at' => $merged_at, 'merged_commits' => $commits,
+                'completed_at' => $mission->completed_at ?: $merged_at]);
             $marks = [];
             if ($mission->installed_at === null) {
                 $ticket = SupportTicket::find($mission->support_ticket_id);

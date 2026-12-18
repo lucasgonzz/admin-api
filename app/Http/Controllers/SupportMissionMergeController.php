@@ -29,6 +29,8 @@ class SupportMissionMergeController extends BaseController
             'ticket_id' => 'required|integer|min:1',
             'commits' => 'required|array:' . $repos . '|min:1|max:6',
             'commits.*' => ['required', 'string', 'regex:/\A[0-9a-f]{40}\z/'],
+            // Fecha real del merge (ISO8601); no puede ser futura (5 minutos de tolerancia por relojes distintos).
+            'merged_at' => ['sometimes', 'date', 'before_or_equal:' . now()->addMinutes(5)->toIso8601String()],
             'owner_notice' => 'sometimes|array:sistema,tienda|min:1|max:2',
             'owner_notice.*' => 'required|array:title,body',
             'owner_notice.*.title' => 'required|string|min:1|max:120',

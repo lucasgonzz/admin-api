@@ -164,7 +164,7 @@ class ClientUpgradeMarkService
                     'title' => $this->title_for($ticket, $mission),
                     'external_key' => $key,
                     'commits' => $own,
-                    'merged_at' => $mission->completed_at ?: now(),
+                    'merged_at' => $mission->merged_at ?: ($mission->completed_at ?: now()),
                     'support_ticket_id' => (int) $ticket->id,
                     'support_codex_mission_id' => (int) $mission->id,
                     'owner_notice_title' => $notice_title,
