@@ -190,8 +190,8 @@ class DiagnosticoConversacionesService
             'lead_id'         => $cuestionario->lead_id !== null ? (int) $cuestionario->lead_id : null,
             'mensajes'        => $mensajes,
             'sugerencias'     => $sugerencias,
-            /* Las grabaciones de la videollamada llegan con U4; hasta entonces no hay ninguna. */
-            'grabaciones'     => [],
+            /* Las grabaciones de la videollamada (U4): estado, error, resumen y transcripción del bot de Recall; `[]` si no hay ninguna. */
+            'grabaciones'     => CuestionarioPresenter::grabaciones_de($cuestionario),
             'totales'         => ['mensajes' => count($mensajes), 'audios' => $audios, 'audios_sin_transcribir' => $sin_texto],
             'historial_truncado' => (bool) $historial['truncado'],
         ];

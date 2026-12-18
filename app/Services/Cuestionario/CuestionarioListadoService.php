@@ -263,6 +263,9 @@ class CuestionarioListadoService
 
         $filas = $paginador->items();
 
+        /* Las grabaciones de la videollamada de toda la página, en una sola consulta (misión diagnostico-embudo-propio, U4). */
+        (new \Illuminate\Database\Eloquent\Collection($filas))->load('grabaciones');
+
         /* Los ids de lead de toda la página, para traer sus datos en lote. */
         $ids_de_leads = [];
         foreach ($filas as $fila) {

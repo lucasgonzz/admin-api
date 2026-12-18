@@ -85,4 +85,14 @@ class LeadCuestionario extends Model
     {
         return $this->belongsTo(Lead::class, 'lead_id');
     }
+
+    /**
+     * Las grabaciones de la videollamada del diagnóstico (misión diagnostico-embudo-propio, U4), la más nueva primero.
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\HasMany
+     */
+    public function grabaciones()
+    {
+        return $this->hasMany(DiagnosticoGrabacion::class, 'lead_cuestionario_id')->orderBy('id', 'desc');
+    }
 }

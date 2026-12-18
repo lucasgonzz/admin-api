@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Lead;
 use App\Models\LeadCall;
 use App\Models\RecallConfig;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -23,6 +24,14 @@ class RecallService
 {
     /** URL base de la API de Recall.ai (región US East, default para nuevas cuentas). */
     private const API_BASE = 'https://us-west-2.recall.ai/api/v1';
+
+    /**
+     * Motivo legible de la última falla de `create_bot_for_meeting_url` (null si no falló). Lo lee el diagnóstico web para dejar el motivo en la fila de la
+     * grabación; el camino de LeadCall no lo usa.
+     *
+     * @var string|null
+     */
+    private $ultimo_error = null;
 
     /**
      * Obtiene la configuración activa de Recall.ai desde la BD.
@@ -77,25 +86,27 @@ class RecallService
      * (sin config activa, error de red, error HTTP). No persiste nada — el llamador decide
      * dónde guardar el bot_id (Lead o LeadCall según el caso).
      *
-     * @param string $meeting_url URL de Google Meet a la que se manda el bot.
+     * @param string      $meeting_url URL de Google Meet a la que se manda el bot.
+     * @param Carbon|null $join_at     Si viene, Recall programa el bot para entrar a esa hora (el diagnóstico web lo usa con reuniones futuras); null = entra ya.
+     *                                 El camino de LeadCall no lo pasa y el cuerpo del pedido queda exactamente igual que antes.
      *
      * @return string|null
      */
-    private function create_bot_for_meeting_url(string $meeting_url): ?string
+    private function create_bot_for_meeting_url(string $meeting_url, ?Carbon $join_at = null): ?string
     {
+        $this->ultimo_error = null;
+
         /* Obtener la configuración activa de Recall; si no hay, nada que hacer. */
         $config = $this->get_config();
         if (!$config) {
             Log::channel('daily')->warning('[RECALL] No hay RecallConfig activa configurada.');
+            $this->ultimo_error = 'Recall no está configurado';
             return null;
         }
 
         try {
-            /* Crear el bot en Recall.ai con transcripción en español. */
-            $response = Http::withHeaders([
-                'Authorization' => 'Token ' . $config->recall_api_key,
-                'Content-Type'  => 'application/json',
-            ])->post(self::API_BASE . '/bot/', [
+            /* Cuerpo del alta: transcripción en español y, si hay hora de entrada, `join_at` en UTC. */
+            $cuerpo = [
                 'meeting_url'      => $meeting_url,
                 'recording_config' => [
                     'transcript' => [
@@ -105,9 +116,19 @@ class RecallService
                     ],
                 ],
                 'bot_name' => 'ComercioCity',
-            ]);
+            ];
+            if ($join_at !== null) {
+                $cuerpo['join_at'] = $join_at->copy()->setTimezone('UTC')->toIso8601ZuluString();
+            }
+
+            /* Crear el bot en Recall.ai. */
+            $response = Http::withHeaders([
+                'Authorization' => 'Token ' . $config->recall_api_key,
+                'Content-Type'  => 'application/json',
+            ])->post(self::API_BASE . '/bot/', $cuerpo);
 
             if ($response->failed()) {
+                $this->ultimo_error = 'Recall rechazó el pedido (HTTP ' . $response->status() . ')';
                 Log::channel('daily')->warning('[RECALL] Error al crear bot.', [
                     'meeting_url' => $meeting_url,
                     'status'      => $response->status(),
@@ -118,9 +139,79 @@ class RecallService
 
             return $response->json('id');
         } catch (\Throwable $e) {
+            $this->ultimo_error = 'No se pudo hablar con Recall';
             Log::channel('daily')->error('[RECALL] Excepción al crear bot.', [
                 'meeting_url' => $meeting_url,
                 'error'       => $e->getMessage(),
+            ]);
+            return null;
+        }
+    }
+
+    /**
+     * Manda el bot de Recall.ai a la videollamada de un diagnóstico web y devuelve su id (misión diagnostico-embudo-propio, U4). No persiste nada: el
+     * llamador guarda el id en `diagnostico_grabaciones`. Con `$join_at` Recall programa el bot para entrar a esa hora.
+     *
+     * @param string      $url     Link de la videollamada (Meet, Zoom o Teams).
+     * @param Carbon|null $join_at Hora de entrada del bot; null = entra ya.
+     *
+     * @return string|null Id del bot, o null si falló (el motivo queda en {@see ultimo_error()}).
+     */
+    public function enviar_bot_a_la_videollamada(string $url, ?Carbon $join_at = null): ?string
+    {
+        return $this->create_bot_for_meeting_url($url, $join_at);
+    }
+
+    /**
+     * Motivo legible de la última falla al dar de alta un bot.
+     *
+     * @return string|null Null si el último alta no falló.
+     */
+    public function ultimo_error(): ?string
+    {
+        return $this->ultimo_error;
+    }
+
+    /**
+     * Estado actual de un bot en Recall: el código de su último cambio de estado (`joining_call`, `in_waiting_room`, `in_call_recording`, `call_ended`,
+     * `done`, `fatal`…). Sirve al conciliador cuando el webhook no llegó. Best-effort: nunca lanza.
+     *
+     * @param string $bot_id Id del bot de Recall.
+     *
+     * @return string|null Código del último estado; null si no hay estados todavía, no hay Recall configurado o la consulta falla.
+     */
+    public function estado_del_bot(string $bot_id): ?string
+    {
+        $config = $this->get_config();
+        if (!$config) {
+            return null;
+        }
+
+        try {
+            $response = Http::withHeaders([
+                'Authorization' => 'Token ' . $config->recall_api_key,
+            ])->get(self::API_BASE . '/bot/' . $bot_id . '/');
+
+            if ($response->failed()) {
+                Log::channel('daily')->warning('[RECALL] Error al consultar el estado del bot.', [
+                    'bot_id' => $bot_id,
+                    'status' => $response->status(),
+                ]);
+                return null;
+            }
+
+            /* El último cambio de estado es el actual. */
+            $cambios = $response->json('status_changes') ?? [];
+            if (!is_array($cambios) || empty($cambios)) {
+                return null;
+            }
+            $ultimo = end($cambios);
+
+            return isset($ultimo['code']) && $ultimo['code'] !== '' ? (string) $ultimo['code'] : null;
+        } catch (\Throwable $e) {
+            Log::channel('daily')->error('[RECALL] Excepción al consultar el estado del bot.', [
+                'bot_id' => $bot_id,
+                'error'  => $e->getMessage(),
             ]);
             return null;
         }

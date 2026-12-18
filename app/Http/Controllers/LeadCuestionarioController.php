@@ -39,6 +39,7 @@ class LeadCuestionarioController extends Controller
         $lead = Lead::query()->findOrFail((int) $id);
 
         $cuestionarios = LeadCuestionario::query()
+            ->with('grabaciones')
             ->where('lead_id', (int) $lead->id)
             ->orderBy('id', 'desc')
             ->limit(self::MAXIMO)

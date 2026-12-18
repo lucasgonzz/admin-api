@@ -4,6 +4,7 @@ namespace App\Services\Cuestionario;
 
 use App\Models\LeadCuestionario;
 use App\Models\LeadEventoMeta;
+use App\Services\Diagnostico\DiagnosticoGrabacionService;
 
 /**
  * Cómo se ve un cuestionario del diagnóstico web hacia afuera (misión formulario-calificacion-leads, contrato C5, y misión
@@ -65,7 +66,30 @@ class CuestionarioPresenter
             /* El estado de la fila `LeadBueno` del lead lo completa el que arma una lista (en lote, {@see CuestionarioMarcaService::estados_de_lead_bueno()}). */
             'meta_lead_bueno'          => null,
             'meta_lead_bueno_vence_at' => $vence_at,
+            /* Las grabaciones de la videollamada (misión diagnostico-embudo-propio, U4): estado, error, transcripción y resumen; `[]` si no hay ninguna. */
+            'grabaciones'     => self::grabaciones_de($cuestionario),
         ];
+    }
+
+    /**
+     * Las grabaciones de la videollamada de un diagnóstico, la más nueva primero. Si la lista de diagnósticos ya precargó la relación (`with('grabaciones')`)
+     * no hace una consulta por fila.
+     *
+     * @param LeadCuestionario $cuestionario
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public static function grabaciones_de(LeadCuestionario $cuestionario): array
+    {
+        $filas   = $cuestionario->relationLoaded('grabaciones') ? $cuestionario->grabaciones : $cuestionario->grabaciones()->get();
+        $servicio = app(DiagnosticoGrabacionService::class);
+
+        $lista = [];
+        foreach ($filas as $fila) {
+            $lista[] = $servicio->presentar($fila);
+        }
+
+        return $lista;
     }
 
     /**
