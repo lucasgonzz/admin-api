@@ -62,6 +62,12 @@ return [
         'activo' => true,
     ],
 
+    /* Recursos para nutrir al lead (misión diagnostico-embudo-propio, U5). La lista de fábrica del menú «Recursos» se arma con la landing de acá, el Instagram, los
+       testimonios (`proposal_mail.testimonials`) y el video de seguimiento de `config/commerciocity.php`; Lucas la edita y queda en `AdminSetting diagnostico_recursos`. */
+    'recursos' => [
+        'landing_url' => 'https://comerciocity.com',
+    ],
+
     /* Admins que pueden ver y operar la conversación de WhatsApp de un diagnóstico (el número personal de Lucas es privado): sólo Lucas. */
     'conversacion_admin_ids' => [1],
 
