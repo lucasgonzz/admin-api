@@ -5,8 +5,8 @@ namespace App\Services\WhatsappPersonal;
 use App\Helpers\WhatsappNormalizer;
 use App\Jobs\TranscribePersonalAudioJob;
 use App\Models\WhatsappConfig;
+use App\Services\Diagnostico\DiagnosticoAudiosService;
 use App\Services\SystemErrorWhatsappService;
-use App\Services\WhatsappOutboundAudioTranscriptionService;
 use App\Services\WhatsappSendService;
 use App\Services\WhatsappSessionWindowService;
 use Illuminate\Support\Carbon;
@@ -254,7 +254,7 @@ class WhatsappPersonalEnvioService
                 'media_mime' => 'audio/ogg',
             ]);
             $this->chats->actualizar_chat($destino, null, $ahora, false);
-            $this->encolar_transcripcion($fila_id);
+            $this->encolar_transcripcion($fila_id, $destino);
 
             return ['status' => 200, 'body' => [
                 'ok'         => true,
@@ -290,14 +290,16 @@ class WhatsappPersonalEnvioService
     /**
      * Encola la transcripción de un audio saliente si está habilitada (sin salir a la red: la hace el worker de la cola `database`).
      *
-     * @param int $fila_id Fila del audio en `whatsapp_personal_messages`.
+     * @param int    $fila_id Fila del audio en `whatsapp_personal_messages`.
+     * @param string $destino Teléfono del chat: con el interruptor general apagado sólo se transcribe si es de un diagnóstico (misión
+     *                        diagnostico-embudo-propio, U6).
      *
      * @return void
      */
-    private function encolar_transcripcion(int $fila_id): void
+    private function encolar_transcripcion(int $fila_id, string $destino): void
     {
         try {
-            if ((new WhatsappOutboundAudioTranscriptionService())->is_enabled()) {
+            if ((new DiagnosticoAudiosService())->debe_transcribir($destino)) {
                 TranscribePersonalAudioJob::dispatch($fila_id)->onConnection('database');
             }
         } catch (\Throwable $e) {

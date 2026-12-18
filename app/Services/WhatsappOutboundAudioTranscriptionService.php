@@ -38,21 +38,36 @@ class WhatsappOutboundAudioTranscriptionService
     }
 
     /**
+     * Indica si hay una clave de OpenAI cargada, sin mirar el interruptor de los audios salientes.
+     *
+     * La usa la transcripción de los audios de un diagnóstico (misión diagnostico-embudo-propio, U6), que se decide por otra regla (el teléfono tiene un
+     * diagnóstico) y no depende de `WHATSAPP_OUTBOUND_AUDIO_TRANSCRIPTION`.
+     *
+     * @return bool
+     */
+    public function tiene_clave(): bool
+    {
+        return trim((string) config('services.openai_transcription.api_key')) !== '';
+    }
+
+    /**
      * Transcribe un archivo de audio y devuelve el texto, o null si no se pudo.
      *
-     * Devuelve null cuando: está deshabilitado, el archivo no se puede leer, hay una excepción de red, OpenAI
+     * Devuelve null cuando: está deshabilitado (salvo `$sin_interruptor`, que sólo exige la clave), el archivo no se puede leer, hay una excepción de red, OpenAI
      * contesta distinto de 2xx, la respuesta no trae `text` o el texto queda vacío. El texto transcripto
      * (dato personal) nunca se loguea: sólo el largo y el estado HTTP.
      *
      * @param string $absolute_path Ruta absoluta del archivo de audio.
      * @param string $filename      Nombre con la extensión real (ogg, webm, m4a, mp4, mp3), que OpenAI usa
      *                              para detectar el formato.
+     * @param bool   $sin_interruptor true = no mira `WHATSAPP_OUTBOUND_AUDIO_TRANSCRIPTION`, sólo exige la clave (el que llama ya decidió que ese audio se
+     *                              transcribe: es de un diagnóstico).
      *
      * @return string|null
      */
-    public function transcribe(string $absolute_path, string $filename): ?string
+    public function transcribe(string $absolute_path, string $filename, bool $sin_interruptor = false): ?string
     {
-        if (! $this->is_enabled()) {
+        if ($sin_interruptor ? ! $this->tiene_clave() : ! $this->is_enabled()) {
             return null;
         }
 

@@ -53,6 +53,20 @@ class DiagnosticoWhatsappSettings
     }
 
     /**
+     * Si los audios de los chats de un diagnóstico se transcriben con OpenAI aunque el interruptor general de audios salientes
+     * (`WHATSAPP_OUTBOUND_AUDIO_TRANSCRIPTION`) esté apagado (misión diagnostico-embudo-propio, U6). Hace falta el valor de fábrica
+     * `config('cuestionario.transcribir_audios')` y una clave de OpenAI cargada. No decide por sí sola: el teléfono además tiene que ser de un diagnóstico
+     * (ver {@see \App\Services\Diagnostico\DiagnosticoAudiosService}); los audios de los demás chats personales no se mandan a OpenAI por esta vía.
+     *
+     * @return bool
+     */
+    public static function transcribir_audios_del_diagnostico(): bool
+    {
+        return (bool) config('cuestionario.transcribir_audios', true)
+            && trim((string) config('services.openai_transcription.api_key')) !== '';
+    }
+
+    /**
      * Ids de los admins humanos que pueden ver la conversación de WhatsApp de los diagnósticos.
      *
      * @return array<int, int>

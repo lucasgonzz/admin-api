@@ -51,6 +51,10 @@ return [
         'activo' => true,
     ],
 
+    /* Audios de los diagnósticos (misión diagnostico-embudo-propio, U6): con `true` los audios de WhatsApp de un teléfono que tiene diagnóstico se transcriben con
+       OpenAI aunque `WHATSAPP_OUTBOUND_AUDIO_TRANSCRIPTION` esté apagado (hace falta `OPENAI_TRANSCRIPTION_API_KEY`). Los de cualquier otro chat personal no. */
+    'transcribir_audios' => true,
+
     /* Embudo propio del diagnóstico (misión diagnostico-embudo-propio, U2): el lead que crea el diagnóstico queda marcado `diagnostico_web`, sin tarjeta de «Calificados»
        y fuera del módulo Leads y de las automatizaciones del WhatsApp. `activo` es el valor de fábrica: el interruptor vivo es
        `AdminSetting diagnostico_embudo_propio_activo` ('0' apaga, '1' prende; ver `php artisan diagnostico:embudo-propio`). */

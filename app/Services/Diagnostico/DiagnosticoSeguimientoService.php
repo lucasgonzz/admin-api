@@ -403,12 +403,14 @@ class DiagnosticoSeguimientoService
      * Pagina el chat del número personal hacia atrás de a 100 hasta agotarlo o juntar {@see MENSAJES_MAXIMOS} (si se corta, quedan los más nuevos y
      * `truncado` es true). Las reacciones (un emoji sobre otro mensaje) no cuentan como mensajes.
      *
+     * Es público desde la misión diagnostico-embudo-propio (U6): `DiagnosticoConversacionesService` lo reutiliza y su salida no cambió.
+     *
      * @param LeadCuestionario $cuestionario El diagnóstico (para saber qué burbujas salieron por WhatsApp Web).
      * @param string           $telefono     Teléfono del diagnóstico.
      *
      * @return array{mensajes: array<int, array<string, mixed>>, total: int, truncado: bool}
      */
-    private function historial(LeadCuestionario $cuestionario, string $telefono): array
+    public function historial(LeadCuestionario $cuestionario, string $telefono): array
     {
         /* Páginas hacia atrás: cada una viene ordenada de la más vieja a la más nueva, así que se antepone. */
         $crudos   = [];
