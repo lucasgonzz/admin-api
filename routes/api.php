@@ -1403,6 +1403,10 @@ Route::prefix('admin')->group(function () {
         Route::patch('client-upgrade-marks/{id}', [\App\Http\Controllers\ClientUpgradeMarkController::class, 'update'])->whereNumber('id');
         Route::patch('client-upgrade-marks/{id}/resolve', [\App\Http\Controllers\ClientUpgradeMarkController::class, 'resolve'])->whereNumber('id');
 
+        /* Misión de soporte mergeada (misión admin-mision-hecha-ticket): la marca «hecha» en el ticket y deja la marca
+           de actualización para recalcarle al cliente la mejora. La llama `misiones_cc.py publicar-marcas`. */
+        Route::post('support-missions/{id}/merged', [\App\Http\Controllers\SupportMissionMergeController::class, 'store'])->whereNumber('id');
+
         // Configuración fiscal (AFIP) propia de ComercioCity: fila única, GET/PUT.
         Route::get('comerciocity-afip-config', [ComerciocityAfipConfigController::class, 'show_json']);
         Route::put('comerciocity-afip-config', [ComerciocityAfipConfigController::class, 'update_json']);

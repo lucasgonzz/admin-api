@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 class SupportCodexMission extends Model
 {
     protected $guarded = [];
-    protected $casts = ['mission_started_at' => 'datetime', 'completed_at' => 'datetime', 'installed_at' => 'datetime', 'delivery_verified_at' => 'datetime'];
+    protected $casts = ['mission_started_at' => 'datetime', 'completed_at' => 'datetime', 'installed_at' => 'datetime', 'delivery_verified_at' => 'datetime', 'merged_at' => 'datetime', 'merged_commits' => 'array'];
 
     public function summary(bool $private = false): array
     {
@@ -19,7 +19,9 @@ class SupportCodexMission extends Model
             'completed_at' => $this->completed_at === null ? null : $this->completed_at->toIso8601String(),
             'delivery_status' => $this->installed_at === null ? 'pending' : ($this->delivery_verified_at === null ? 'installed_pending_verification' : 'verified'),
             'installed_schedule_id' => $this->installed_schedule_id === null ? null : (int) $this->installed_schedule_id,
-            'installed_at' => $this->installed_at === null ? null : $this->installed_at->toIso8601String()];
+            'installed_at' => $this->installed_at === null ? null : $this->installed_at->toIso8601String(),
+            // Momento en que se registró el merge del código de la misión (null = sin merge registrado).
+            'merged_at' => $this->merged_at === null ? null : $this->merged_at->toIso8601String()];
         if ($private) {
             $result += ['mission' => $this->mission, 'mission_hash' => $this->mission_hash,
                 'scope_confirmed_message_id' => $this->scope_confirmed_message_id,
