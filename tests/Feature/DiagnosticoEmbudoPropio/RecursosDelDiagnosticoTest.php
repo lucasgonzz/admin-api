@@ -97,7 +97,8 @@ class RecursosDelDiagnosticoTest extends BaseDelEmbudoPropio
         /* Una lista vacía guardada es válida y se respeta (no vuelve a la de fábrica). */
         $this->putJson(self::URL, ['recursos' => []])->assertStatus(200);
         $this->assertSame([], $this->getJson(self::URL)->json('recursos'));
-        $this->putJson(self::URL, $cuerpo)->assertStatus(200);
+        /* Se vuelve a guardar la lista (sin ids en el cuerpo: se generan otros) y ésa es la base de las comparaciones siguientes. */
+        $guardado = $this->putJson(self::URL, $cuerpo)->assertStatus(200)->json('recursos');
 
         /* Validaciones: 422 con `errores` y lo guardado no cambia. */
         $invalidos = [
