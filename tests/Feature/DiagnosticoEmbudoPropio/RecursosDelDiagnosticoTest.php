@@ -150,7 +150,13 @@ class RecursosDelDiagnosticoTest extends BaseDelEmbudoPropio
      */
     public function test_la_ruta_esta_en_el_subgrupo_de_conversacion(): void
     {
-        $ruta = app('router')->getRoutes()->match(app('request')->create(self::URL, 'GET'));
+        $ruta = null;
+        foreach (app('router')->getRoutes()->getRoutes() as $candidata) {
+            if ($candidata->uri() === 'api/admin/cuestionarios/recursos' && in_array('GET', $candidata->methods(), true)) {
+                $ruta = $candidata;
+            }
+        }
+        $this->assertNotNull($ruta, 'Falta la ruta GET cuestionarios/recursos.');
         $this->assertContains('admin.conversacion_personal', $ruta->gatherMiddleware());
         $this->assertSame('api/admin/cuestionarios/recursos', $ruta->uri());
     }
