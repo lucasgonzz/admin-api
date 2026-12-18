@@ -52,8 +52,9 @@ class SupportMissionMergeService
             }
         }
 
-        // Fecha real del merge: la que informa el pedido o, si falta, ahora.
-        $merged_at = isset($input['merged_at']) ? Carbon::parse($input['merged_at']) : now();
+        // Fecha real del merge: la que informa el pedido (pasada a la zona de la aplicación, porque un `...Z` llega en UTC y
+        // Eloquent guardaría esa hora sin convertir) o, si falta, ahora.
+        $merged_at = isset($input['merged_at']) ? Carbon::parse($input['merged_at'])->setTimezone(config('app.timezone')) : now();
 
         $result = DB::transaction(function () use ($mission_id, $input, $commits, $owner_notice, $merged_at) {
             $mission = SupportCodexMission::where('id', $mission_id)->lockForUpdate()->first();
