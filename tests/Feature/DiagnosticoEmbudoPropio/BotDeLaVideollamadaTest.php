@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\DiagnosticoEmbudoPropio;
 
+use App\Jobs\ProcesarGrabacionDelDiagnosticoJob;
 use App\Models\LeadCall;
 use App\Models\LeadEventoMeta;
 use App\Models\RecallConfig;
@@ -11,6 +12,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 
 /**
  * U4 de la misión diagnostico-embudo-propio: el bot de Recall que entra a la videollamada del diagnóstico, la transcribe y la resume (D5).
@@ -202,6 +204,23 @@ class BotDeLaVideollamadaTest extends BaseDelEmbudoPropio
                 'bot'  => ['id' => $bot_id, 'metadata' => []],
             ],
         ]);
+    }
+
+    /**
+     * Corre los jobs de procesado de grabación que quedaron encolados. La base de estos tests deja la cola simulada (`Queue::fake`): en producción los
+     * corre el worker, acá se los ejecuta a mano después de comprobar que se encolaron.
+     *
+     * @param int $esperados Cuántos jobs tienen que haber quedado encolados.
+     *
+     * @return void
+     */
+    private function correr_los_jobs_de_grabacion(int $esperados): void
+    {
+        $jobs = Queue::pushed(ProcesarGrabacionDelDiagnosticoJob::class);
+        $this->assertCount($esperados, $jobs, 'El procesado se encola (no corre dentro del pedido).');
+        foreach ($jobs as $job) {
+            $job->handle();
+        }
     }
 
     /**
@@ -437,6 +456,8 @@ class BotDeLaVideollamadaTest extends BaseDelEmbudoPropio
         $this->assertSame('procesando', $this->grabacion_de($id)->estado);
 
         $this->webhook_de_recall('bot.done', 'bot-1')->assertStatus(200);
+        $this->assertSame('procesando', $this->grabacion_de($id)->estado, 'Antes de que corra el job sigue procesando.');
+        $this->correr_los_jobs_de_grabacion(1);
         $fila = $this->grabacion_de($id);
         $this->assertSame('lista', $fila->estado);
         $this->assertSame(self::TRANSCRIPCION, $fila->transcripcion);
@@ -485,6 +506,7 @@ class BotDeLaVideollamadaTest extends BaseDelEmbudoPropio
         });
 
         $this->webhook_de_recall('bot.done', 'bot-1')->assertStatus(200);
+        $this->correr_los_jobs_de_grabacion(1);
         $fila = $this->grabacion_de($id);
         $this->assertSame('error', $fila->estado);
         $this->assertSame('Recall no devolvió transcripción', $fila->error);
@@ -557,7 +579,8 @@ class BotDeLaVideollamadaTest extends BaseDelEmbudoPropio
 
         $this->artisan('diagnostico:grabaciones-conciliar')->assertExitCode(0);
 
-        $this->assertSame('lista', $this->grabacion_de((int) $a['cuestionario']->id)->estado, 'Un bot `done` sin webhook se procesa.');
+        $this->correr_los_jobs_de_grabacion(1);
+        $this->assertSame('lista', $this->grabacion_de((int) $a['cuestionario']->id)->estado, 'Un bot `done` sin webhook se encola y se procesa.');
         $this->assertSame(self::TRANSCRIPCION, $this->grabacion_de((int) $a['cuestionario']->id)->transcripcion);
         $this->assertSame('error', $this->grabacion_de((int) $b['cuestionario']->id)->estado, 'Un bot `fatal` queda en error.');
         $vencida = $this->grabacion_de((int) $c['cuestionario']->id);
