@@ -176,6 +176,8 @@ class ReunionWebService
                 'reunion_texto'        => mb_substr((string) $agendado['texto'], 0, 80),
                 'reunion_meet_url'     => $meet_url !== null ? mb_substr($meet_url, 0, 255) : null,
                 'reunion_reservada_at' => $ahora,
+                /* El evento de Google, para poder moverlo o borrarlo si Lucas edita la fecha después (U3). */
+                'reunion_google_event_id' => ! empty($agendado['google_event_id']) ? mb_substr((string) $agendado['google_event_id'], 0, 255) : null,
             ]);
             Lead::query()->whereKey($lead->id)->update(['reunion_web_agendada_at' => $ahora]);
         });

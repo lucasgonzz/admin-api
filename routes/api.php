@@ -1680,6 +1680,8 @@ Route::prefix('admin')->group(function () {
         /* Marca manual «Bueno» / «No sirve» y «Tuvo reunión» del diagnóstico (misión diagnostico-embudo-propio). Fuera de `conversacion_personal`: marcar no necesita ver el chat. */
         Route::put('cuestionarios/{id}/marca', [\App\Http\Controllers\LeadCuestionarioController::class, 'marcar'])->whereNumber('id');
         Route::put('cuestionarios/{id}/reunion-realizada', [\App\Http\Controllers\LeadCuestionarioController::class, 'reunion_realizada'])->whereNumber('id');
+        // Fecha de la reunión editable a mano (misión diagnostico-embudo-propio, U3): no le manda nada al lead; mueve o borra el evento de Google sin avisar.
+        Route::put('cuestionarios/{id}/reunion', [\App\Http\Controllers\LeadCuestionarioController::class, 'reunion'])->whereNumber('id');
         /* Conversación de WhatsApp de un diagnóstico (misión diagnostico-whatsapp-auto, 13/12/2026): el chat PRIVADO del número personal de Lucas. Sólo los admins
            humanos de `cuestionario.conversacion_admin_ids` (`admin.conversacion_personal`, DESPUÉS de `admin.solo_leads`); cualquier otro recibe 404. La URI no
            lleva `whatsapp-personal` (esas son las siete rutas de los agentes). */

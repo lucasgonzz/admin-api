@@ -1,0 +1,186 @@
+<?php
+
+namespace App\Services\Cuestionario;
+
+use App\Models\LeadCuestionario;
+use App\Services\CloserGoogleCalendarEventService;
+use App\Services\Diagnostico\PrimerContactoService;
+use App\Services\ReunionConLucasService;
+use Carbon\Carbon;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * La fecha de la reunión de un diagnóstico, editada a mano por Lucas (misión diagnostico-embudo-propio, unidad U3, 18/12/2026).
+ *
+ * Lucas habla con el lead por fuera del sistema y acuerda otro día u hora: acá lo deja asentado. Reglas:
+ *  - Con `inicio` la reunión queda `agendada` con el texto en el mismo formato que la reserva («martes 23/12 a las 15:00»); con `inicio` null
+ *    («Dejar sin fecha») se vacían estado, inicio y texto.
+ *  - NO se le manda nada al lead: ni WhatsApp Web, ni mensaje personal, ni mensaje saliente, ni la confirmación de la reunión web, ni un `Schedule` a Meta
+ *    (no se toca `leads.reunion_web_agendada_at`: sólo la reserva web dispara esa señal).
+ *  - Si la reserva tiene un evento de Google vinculado se lo mueve o se lo borra SIN avisar a los invitados (`sendUpdates=none`). Si Google falla o no hay
+ *    evento vinculado, los datos se guardan igual y la respuesta trae `aviso_calendario`.
+ *
+ * Devuelve `{status, body}` como {@see CuestionarioMarcaService}: el controlador sólo lo traduce a JSON.
+ */
+class CuestionarioReunionService
+{
+    /** Zona horaria en la que Lucas escribe la fecha. */
+    private const ZONA = 'America/Argentina/Buenos_Aires';
+
+    /** Lo que se le dice a Lucas cuando el evento de Google no se pudo mover o no hay evento vinculado. */
+    const AVISO_CALENDARIO = 'Movelo a mano en el calendario.';
+
+    /**
+     * Edita (o vacía) la fecha de la reunión de un diagnóstico.
+     *
+     * @param int                  $id    Id del diagnóstico.
+     * @param array<string, mixed> $datos Cuerpo del pedido: `inicio` (`AAAA-MM-DD HH:MM` en hora de Argentina, o null; la clave es obligatoria) y,
+     *                                    opcional, `meet_url` (https de hasta 255 caracteres, o null para vaciarlo; si la clave no viene no se toca).
+     *
+     * @return array{status: int, body: array<string, mixed>} 200 con `{cuestionario, aviso_calendario}`; 404 `cuestionario_inexistente`; 422 con `{errores}`.
+     */
+    public function editar(int $id, array $datos): array
+    {
+        $cuestionario = LeadCuestionario::query()->whereKey($id)->first();
+        if ($cuestionario === null) {
+            return [
+                'status' => 404,
+                'body'   => ['message' => 'No hay un diagnóstico con ese id.', 'code' => 'cuestionario_inexistente'],
+            ];
+        }
+
+        $errores = [];
+
+        /* `inicio`: la clave tiene que venir; null es «dejar sin fecha». */
+        $inicio = null;
+        if (! array_key_exists('inicio', $datos)) {
+            $errores['inicio'] = ['Falta el inicio de la reunión (o null para dejarla sin fecha).'];
+        } elseif ($datos['inicio'] !== null) {
+            $inicio = $this->leer_el_inicio($datos['inicio']);
+            if ($inicio === null) {
+                $errores['inicio'] = ['El inicio tiene que ser una fecha y hora reales con el formato AAAA-MM-DD HH:MM.'];
+            }
+        }
+
+        /* `meet_url`: sólo si viene; https y hasta 255 caracteres, o null para vaciarlo. */
+        $cambia_el_link = array_key_exists('meet_url', $datos);
+        $meet_url       = null;
+        if ($cambia_el_link && $datos['meet_url'] !== null) {
+            if (! is_string($datos['meet_url'])) {
+                $errores['meet_url'] = ['El link tiene que ser un texto https.'];
+            } else {
+                $meet_url = trim($datos['meet_url']);
+                if ($meet_url === '') {
+                    $meet_url = null;
+                } elseif (preg_match('#^https://\S+$#i', $meet_url) !== 1 || mb_strlen($meet_url) > 255) {
+                    $errores['meet_url'] = ['El link tiene que ser https y tener hasta 255 caracteres.'];
+                }
+            }
+        }
+
+        if (! empty($errores)) {
+            return ['status' => 422, 'body' => ['errores' => $errores]];
+        }
+
+        /* Lo que había antes: para mover el evento, vaciar la caché de los días que cambian y saber si hay algo que avisar. */
+        $inicio_anterior = $cuestionario->reunion_inicio !== null ? Carbon::parse($cuestionario->reunion_inicio) : null;
+        $tenia_reunion   = $cuestionario->reunion_estado !== null && $cuestionario->reunion_estado !== '';
+        $evento_id       = trim((string) $cuestionario->reunion_google_event_id);
+
+        $cuestionario->reunion_estado = $inicio !== null ? LeadCuestionario::REUNION_AGENDADA : null;
+        $cuestionario->reunion_inicio = $inicio;
+        $cuestionario->reunion_texto  = $inicio !== null ? mb_substr(ReunionConLucasService::texto_de_la_reunion($inicio), 0, 80) : null;
+        if ($cambia_el_link) {
+            $cuestionario->reunion_meet_url = $meet_url;
+        }
+        $cuestionario->save();
+
+        $aviso = $this->sincronizar_el_calendario($cuestionario, $evento_id, $inicio, $inicio_anterior, $tenia_reunion);
+
+        /* El primer contacto todavía programado nombra la reunión: pasa a usar la fecha nueva. Accesorio: un fallo se anota y la edición sigue. */
+        try {
+            app(PrimerContactoService::class)->recalcular_del_cuestionario($cuestionario);
+        } catch (\Throwable $e) {
+            Log::warning('Cuestionario: no se pudo recalcular el primer contacto al editar la fecha de la reunión.', ['cuestionario_id' => $cuestionario->id, 'error' => $e->getMessage()]);
+        }
+
+        $presentado            = CuestionarioPresenter::presentar($cuestionario->fresh());
+        $presentado['lead_id'] = $cuestionario->lead_id !== null ? (int) $cuestionario->lead_id : null;
+
+        return [
+            'status' => 200,
+            'body'   => ['cuestionario' => $presentado, 'aviso_calendario' => $aviso],
+        ];
+    }
+
+    /**
+     * Lee el `inicio` del pedido: `AAAA-MM-DD HH:MM` como fecha y hora reales de Argentina (31/02 o las 25:00 no valen).
+     *
+     * @param mixed $valor Lo que vino en el cuerpo.
+     *
+     * @return Carbon|null null si no es una cadena con ese formato o la fecha no existe.
+     */
+    private function leer_el_inicio($valor): ?Carbon
+    {
+        if (! is_string($valor) || preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/', $valor) !== 1) {
+            return null;
+        }
+
+        $fecha = Carbon::createFromFormat('!Y-m-d H:i', $valor, self::ZONA);
+
+        /* `createFromFormat` corre las fechas imposibles (31/02 pasa a marzo): se compara con lo escrito. */
+        return $fecha !== false && $fecha->format('Y-m-d H:i') === $valor ? $fecha : null;
+    }
+
+    /**
+     * Mueve o borra el evento de Google de la reunión, sin avisar a nadie, y devuelve lo que Lucas tiene que saber.
+     *
+     * @param LeadCuestionario $cuestionario   El diagnóstico ya guardado con la fecha nueva.
+     * @param string           $evento_id      Evento vinculado antes de editar ('' = ninguno).
+     * @param Carbon|null      $inicio         Nuevo inicio, o null si se dejó sin fecha.
+     * @param Carbon|null      $inicio_anterior Inicio que tenía antes.
+     * @param bool             $tenia_reunion  Si antes había una reunión (estado cargado).
+     *
+     * @return string|null El aviso (`AVISO_CALENDARIO`) si el calendario quedó para mover a mano; null si no hay nada que avisar.
+     */
+    private function sincronizar_el_calendario(LeadCuestionario $cuestionario, string $evento_id, ?Carbon $inicio, ?Carbon $inicio_anterior, bool $tenia_reunion): ?string
+    {
+        /* Sin reunión antes y sin fecha ahora no hay nada que mover en el calendario. */
+        if ($inicio === null && ! $tenia_reunion && $evento_id === '') {
+            return null;
+        }
+
+        $conexion = ReunionConLucasService::conexion_del_calendario();
+        if ($evento_id === '' || $conexion === null) {
+            return self::AVISO_CALENDARIO;
+        }
+
+        $servicio = app(CloserGoogleCalendarEventService::class);
+
+        if ($inicio !== null) {
+            $fin   = $inicio->copy()->addMinutes(ReunionConLucasService::duracion_para_la_web());
+            $hecho = $servicio->patch_meeting_event($conexion, $evento_id, $inicio, $fin);
+        } else {
+            $hecho = $servicio->delete_meeting_event($conexion, $evento_id);
+            if ($hecho) {
+                /* El evento ya no existe: se desvincula. */
+                $cuestionario->reunion_google_event_id = null;
+                $cuestionario->save();
+            }
+        }
+
+        if (! $hecho) {
+            return self::AVISO_CALENDARIO;
+        }
+
+        /* El calendario cambió: se vacía la caché de ocupados de los días que tocó para que los turnos libres no usen datos viejos. */
+        if ($inicio_anterior !== null) {
+            ReunionConLucasService::olvidar_ocupados_del_dia($conexion, $inicio_anterior->copy()->setTimezone(self::ZONA)->format('Y-m-d'));
+        }
+        if ($inicio !== null) {
+            ReunionConLucasService::olvidar_ocupados_del_dia($conexion, $inicio->format('Y-m-d'));
+        }
+
+        return null;
+    }
+}
