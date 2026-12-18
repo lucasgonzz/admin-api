@@ -25,6 +25,7 @@ class RecursosDelDiagnosticoTest extends BaseDelEmbudoPropio
         parent::setUp();
 
         config([
+            'cuestionario.conversacion_admin_ids' => [(int) $this->lucas->id],
             'commerciocity.instagram_url' => 'https://instagram.com/comerciocity_test',
             'commerciocity.proposal_mail.testimonials' => [
                 ['business_name' => 'Innovate Materiales', 'video_url' => 'https://drive.google.com/file/d/AAA/view', 'instagram_url' => 'https://www.instagram.com/innovate.test'],
