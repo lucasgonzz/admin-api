@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Events\LeadConversationUpdated;
+use App\Models\Lead;
 use App\Models\LeadMessage;
 
 /**
@@ -34,8 +35,10 @@ class LeadBroadcastService
      */
     public static function count_unread_for_admin(int $admin_id): int
     {
+        /* Embudo propio del diagnóstico (misión diagnostico-embudo-propio, U2): los no leídos de un lead del diagnóstico web no suman al badge del menú Leads. */
         return (int) LeadMessage::query()
             ->where('sender', 'lead')
+            ->whereIn('lead_messages.lead_id', Lead::query()->visibleEnElModuloLeads()->select('leads.id'))
             ->whereNotExists(function ($query) use ($admin_id) {
                 $query->selectRaw('1')
                     ->from('lead_message_reads')
@@ -60,9 +63,13 @@ class LeadBroadcastService
             return [];
         }
 
-        // Mensajes entrantes sin lectura del admin, agrupados por el estado actual del lead.
+        // Mensajes entrantes sin lectura del admin, agrupados por el estado actual del lead. Sin los leads del embudo propio del diagnóstico
+        // (misión diagnostico-embudo-propio, U2): no suman a los badges del menú Leads.
         $rows = LeadMessage::query()
             ->join('leads', 'leads.id', '=', 'lead_messages.lead_id')
+            ->where(function ($visible) {
+                Lead::restringir_al_modulo_leads($visible);
+            })
             ->where('lead_messages.sender', 'lead')
             ->whereNotExists(function ($query) use ($admin_id) {
                 $query->selectRaw('1')

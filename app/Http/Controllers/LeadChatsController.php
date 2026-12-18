@@ -64,6 +64,7 @@ class LeadChatsController extends Controller
      * por comas; acepta también los valores agrupados de las tarjetas, `demo` y `otros`),
      * `solo_atencion` (bool: solo filas con `atencion` rojo o amarillo), `sin_responder` (bool: solo
      * los leads que cuenta el «N sin responder» de las tarjetas, ver {@see self::aplicar_sin_responder()}),
+     * `incluir_diagnosticos` (bool: trae también a los leads del embudo propio del diagnóstico web, que por defecto no se listan),
      * `page` (default 1), `per_page` (default 50, máx 200).
      *
      * Orden fijo, como WhatsApp (decisión de Lucas, 22/10/2026): fijados primero (el más reciente
@@ -91,6 +92,10 @@ class LeadChatsController extends Controller
         }
 
         $query = $this->query_de_la_lista();
+
+        /* Embudo propio del diagnóstico (misión diagnostico-embudo-propio, U2): los leads del diagnóstico web no se listan salvo que Lucas tilde «Incluir
+           diagnósticos web» (`incluir_diagnosticos=1`). Sólo en la lista: `show_json` (una fila por id) sigue abriendo cualquier lead. */
+        $query->visibleEnElModuloLeads($request->boolean('incluir_diagnosticos'));
 
         $this->aplicar_busqueda($query, (string) $request->input('q', ''));
         $this->aplicar_filtro_de_estado($query, (string) $request->input('status', ''));

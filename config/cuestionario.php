@@ -51,6 +51,13 @@ return [
         'activo' => true,
     ],
 
+    /* Embudo propio del diagnóstico (misión diagnostico-embudo-propio, U2): el lead que crea el diagnóstico queda marcado `diagnostico_web`, sin tarjeta de «Calificados»
+       y fuera del módulo Leads y de las automatizaciones del WhatsApp. `activo` es el valor de fábrica: el interruptor vivo es
+       `AdminSetting diagnostico_embudo_propio_activo` ('0' apaga, '1' prende; ver `php artisan diagnostico:embudo-propio`). */
+    'embudo_propio' => [
+        'activo' => true,
+    ],
+
     /* Admins que pueden ver y operar la conversación de WhatsApp de un diagnóstico (el número personal de Lucas es privado): sólo Lucas. */
     'conversacion_admin_ids' => [1],
 

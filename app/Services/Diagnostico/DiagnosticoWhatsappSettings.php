@@ -31,6 +31,27 @@ class DiagnosticoWhatsappSettings
         return (bool) config('cuestionario.primer_contacto.activo', true);
     }
 
+    /** Clave en `admin_settings` del interruptor del embudo propio del diagnóstico (misión diagnostico-embudo-propio, U2): '0' lo apaga, '1' lo prende. */
+    const KEY_EMBUDO_PROPIO_ACTIVO = 'diagnostico_embudo_propio_activo';
+
+    /**
+     * Si el embudo propio del diagnóstico está prendido: el lead que crea el diagnóstico se marca `diagnostico_web`, no recibe la tarjeta de «Calificados» y
+     * el módulo Leads no lo lista ni lo cuenta. Un '0' guardado lo apaga; sin valor (o cualquier otro) manda la config de fábrica. Apagado el diagnóstico
+     * hace exactamente lo de antes de la misión (tarjeta incluida): es la vuelta atrás.
+     *
+     * @return bool
+     */
+    public static function embudo_propio_activo(): bool
+    {
+        $guardado = AdminSetting::get(self::KEY_EMBUDO_PROPIO_ACTIVO, null);
+
+        if ($guardado !== null && trim((string) $guardado) === '0') {
+            return false;
+        }
+
+        return (bool) config('cuestionario.embudo_propio.activo', true);
+    }
+
     /**
      * Ids de los admins humanos que pueden ver la conversación de WhatsApp de los diagnósticos.
      *

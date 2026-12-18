@@ -9,6 +9,7 @@ use App\Models\LeadAdminNotification;
 use App\Models\LeadPipelineStatus;
 use App\Helpers\WhatsappNormalizer;
 use App\Services\DemoUrlNormalizer;
+use App\Services\Diagnostico\DiagnosticoWhatsappSettings;
 use App\Services\LeadDemoFormMapper;
 use App\Services\Pipelines\PipelineLeadFunnelService;
 use App\Services\Pipelines\TableroDeJuanService;
@@ -999,6 +1000,69 @@ class Lead extends Model
             /* Gemelo en SQL de LeadMessage::is_reply_to_lead(). No lo vuelvas a
                escribir a mano acá: eran tres copias y se separaron. */
             LeadMessage::apply_reply_to_lead_conditions($outbound, 'outbound');
+        });
+    }
+
+    /** Motivo de `leads.fuera_del_embudo_motivo` del lead que creó el diagnóstico web (misión diagnostico-embudo-propio, U2): tiene su propio embudo en Diagnósticos. */
+    public const FUERA_DEL_EMBUDO_DIAGNOSTICO = 'diagnostico_web';
+
+    /**
+     * ¿Este lead es del embudo propio del diagnóstico web? Es la definición mecánica de U2: `fuera_del_embudo_motivo = diagnostico_web` Y sin `ctwa_clid`.
+     * Con click id de WhatsApp es un lead de anuncio y vuelve al módulo Leads (y a sus automatizaciones) solo.
+     *
+     * No mira el interruptor `diagnostico:embudo-propio`: eso lo decide quien llama (el scope {@see scopeVisibleEnElModuloLeads()} y el alta de la tarjeta).
+     *
+     * @return bool
+     */
+    public function es_del_embudo_diagnostico(): bool
+    {
+        return trim((string) $this->fuera_del_embudo_motivo) === self::FUERA_DEL_EMBUDO_DIAGNOSTICO
+            && trim((string) $this->ctwa_clid) === '';
+    }
+
+    /**
+     * Saca de la consulta a los leads del embudo propio del diagnóstico (misión diagnostico-embudo-propio, U2): quedan fuera de las listas y los
+     * contadores del módulo Leads (bandeja, listado, tarjetas de estado, no leídos y «sin responder» del inicio). El lead con `ctwa_clid` no se saca.
+     *
+     * No se aplica a la ficha (`show_json`, `lead_id=`) ni a la búsqueda por id: la «Ficha del lead» desde Diagnósticos tiene que seguir abriendo.
+     * Con el interruptor `diagnostico:embudo-propio` apagado no filtra nada (vuelta atrás: el módulo Leads se ve como antes).
+     *
+     * @param \Illuminate\Database\Eloquent\Builder $query
+     * @param bool                                     $incluir_diagnosticos true = la casilla «Incluir diagnósticos web» está tildada: no se saca a nadie.
+     *
+     * @return \Illuminate\Database\Eloquent\Builder
+     */
+    public function scopeVisibleEnElModuloLeads($query, bool $incluir_diagnosticos = false)
+    {
+        if ($incluir_diagnosticos) {
+            return $query;
+        }
+
+        return $query->where(function ($visible) {
+            self::restringir_al_modulo_leads($visible);
+        });
+    }
+
+    /**
+     * La condición de {@see scopeVisibleEnElModuloLeads()} sobre cualquier consulta que tenga la tabla `leads` (por ejemplo, un join desde `lead_messages`):
+     * deja pasar al lead sin motivo, con otro motivo o con `ctwa_clid`. Con el interruptor `diagnostico:embudo-propio` apagado no restringe nada.
+     *
+     * @param \Illuminate\Database\Eloquent\Builder|\Illuminate\Database\Query\Builder $consulta Consulta (o su grupo `where`) a la que se agrega la condición.
+     *
+     * @return void
+     */
+    public static function restringir_al_modulo_leads($consulta): void
+    {
+        if (! DiagnosticoWhatsappSettings::embudo_propio_activo()) {
+            return;
+        }
+
+        $consulta->where(function ($visible) {
+            $visible->whereNull('leads.fuera_del_embudo_motivo')
+                ->orWhere('leads.fuera_del_embudo_motivo', '!=', self::FUERA_DEL_EMBUDO_DIAGNOSTICO)
+                ->orWhere(function ($con_clic_de_anuncio) {
+                    $con_clic_de_anuncio->whereNotNull('leads.ctwa_clid')->where('leads.ctwa_clid', '!=', '');
+                });
         });
     }
 

@@ -475,6 +475,9 @@ class LeadController extends Controller
         // Query base liviana: relaciones del lead + solo mensajes de notificación.
         $query = Lead::query()->withAllForList();
 
+        // Embudo propio del diagnóstico (misión diagnostico-embudo-propio, U2): los leads del diagnóstico web no se listan salvo `incluir_diagnosticos=1`.
+        $query->visibleEnElModuloLeads($request->boolean('incluir_diagnosticos'));
+
         // Orden de la bandeja (atención, fijados, desempate): delegado a Lead::scopeApplyBandejaOrder()
         // (prompt 286/02) para compartir el mismo criterio con SearchController — antes estaba
         // duplicado en los dos y ya había divergido. Default sigue siendo 'last_message'.
@@ -4513,8 +4516,11 @@ class LeadController extends Controller
     {
         /* Versión 2 (embudo simplificado de Juan): 10 tarjetas más «Archivados». Sin el parámetro, la respuesta es la de
            siempre (un SPA viejo no manda `version`; una API vieja lo ignoraría). */
+        /* Embudo propio del diagnóstico (misión diagnostico-embudo-propio, U2): las tarjetas no cuentan a los leads del diagnóstico web salvo `incluir_diagnosticos=1`. */
+        $incluir_diagnosticos = $request->boolean('incluir_diagnosticos');
+
         if ((int) $request->query('version', 1) === 2) {
-            return response()->json(['cards' => $this->tarjetas_de_estado_v2()], 200);
+            return response()->json(['cards' => $this->tarjetas_de_estado_v2($incluir_diagnosticos)], 200);
         }
 
         $cards = [
@@ -4523,21 +4529,23 @@ class LeadController extends Controller
                 LeadPipelineStatus::TARJETA_OTROS_LABEL,
                 LeadPipelineStatus::TARJETA_OTROS_COLOR,
                 LeadPipelineStatus::TARJETA_OTROS_GRUPO,
-                LeadPipelineStatus::slugs_tarjeta_otros()
+                LeadPipelineStatus::slugs_tarjeta_otros(),
+                $incluir_diagnosticos
             ),
         ];
 
-        $cards = array_merge($cards, LeadStatusCardsService::cards_for_statuses(['calificado', 'solicita_disponibilidad']));
+        $cards = array_merge($cards, LeadStatusCardsService::cards_for_statuses(['calificado', 'solicita_disponibilidad'], $incluir_diagnosticos));
 
         $cards[] = LeadStatusCardsService::card_for_group(
             LeadPipelineStatus::TARJETA_DEMO_VALUE,
             LeadPipelineStatus::TARJETA_DEMO_LABEL,
             LeadPipelineStatus::TARJETA_DEMO_COLOR,
             LeadPipelineStatus::TARJETA_DEMO_GRUPO,
-            LeadPipelineStatus::TARJETA_DEMO_SLUGS
+            LeadPipelineStatus::TARJETA_DEMO_SLUGS,
+            $incluir_diagnosticos
         );
 
-        $cards = array_merge($cards, LeadStatusCardsService::cards_for_statuses(['closer_activo']));
+        $cards = array_merge($cards, LeadStatusCardsService::cards_for_statuses(['closer_activo'], $incluir_diagnosticos));
 
         return response()->json(['cards' => $cards], 200);
     }
@@ -4546,14 +4554,16 @@ class LeadController extends Controller
      * Las tarjetas de estado de la versión 2 (`?version=2`): las 10 de `LeadPipelineStatus::TARJETAS_V2`, en orden, más
      * «Archivados» sólo si hay algún lead en un estado archivado.
      *
+     * @param bool $incluir_diagnosticos true = también cuenta a los leads del embudo propio del diagnóstico web.
+     *
      * @return array<int, array<string, mixed>>
      */
-    private function tarjetas_de_estado_v2(): array
+    private function tarjetas_de_estado_v2(bool $incluir_diagnosticos = false): array
     {
         $cards = [];
 
         foreach (LeadPipelineStatus::TARJETAS_V2 as $valor => $definicion) {
-            $cards[] = LeadStatusCardsService::card_for_group($valor, $definicion[0], $definicion[1], null, $definicion[2]);
+            $cards[] = LeadStatusCardsService::card_for_group($valor, $definicion[0], $definicion[1], null, $definicion[2], $incluir_diagnosticos);
         }
 
         $archivados = LeadStatusCardsService::card_for_group(
@@ -4561,7 +4571,8 @@ class LeadController extends Controller
             LeadPipelineStatus::TARJETA_ARCHIVADOS_LABEL,
             LeadPipelineStatus::TARJETA_ARCHIVADOS_COLOR,
             null,
-            LeadPipelineStatus::slugs_tarjeta_archivados()
+            LeadPipelineStatus::slugs_tarjeta_archivados(),
+            $incluir_diagnosticos
         );
 
         if ($archivados['total'] > 0) {

@@ -307,6 +307,15 @@ class LeadFollowupService
      */
     protected function process_lead(Lead $lead, $rules_by_estado, ?ClientPhoneDirectory $directorio = null): ?string
     {
+        /*
+         * Embudo propio del diagnóstico (misión diagnostico-embudo-propio, U2): al lead que creó el diagnóstico web lo atiende Lucas desde Diagnósticos,
+         * así que este cron no le genera sugerencia ni pausa. `null` y nada más (como con el número de un cliente): queda como estaba. Es un freno
+         * explícito y no sólo la marca `fuera_del_embudo_motivo`, porque este cron no la miraba.
+         */
+        if ($lead->es_del_embudo_diagnostico()) {
+            return null;
+        }
+
         if ($lead->tiene_sugerencia_pendiente) {
             return null;
         }
