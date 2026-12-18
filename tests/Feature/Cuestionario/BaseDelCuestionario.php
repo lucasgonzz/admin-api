@@ -176,6 +176,18 @@ abstract class BaseDelCuestionario extends TestCase
         \App\Models\AdminSetting::flush_memo();
     }
 
+    /**
+     * Apaga el interruptor del embudo propio del diagnóstico (misión diagnostico-embudo-propio, U2): el lead que crea el diagnóstico vuelve a recibir la tarjeta de
+     * «Calificados». Es la precondición de los tests que fijan ese camino (el comportamiento de antes de la misión, que sigue siendo la vuelta atrás).
+     *
+     * @return void
+     */
+    protected function apagar_embudo_propio(): void
+    {
+        \App\Models\AdminSetting::set('diagnostico_embudo_propio_activo', '0');
+        \App\Models\AdminSetting::flush_memo();
+    }
+
     // ------------------------------------------------------------------------------------------
     // Cuerpos
     // ------------------------------------------------------------------------------------------
