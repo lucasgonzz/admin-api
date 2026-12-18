@@ -487,10 +487,14 @@ class LeadChatsController extends Controller
                     return (int) $id;
                 })->flip()->all();
 
+        /* Interruptor del embudo propio: se lee UNA vez por armado de filas (AdminSetting::get() va a la base en cada llamada, así que leerlo por
+           fila eran hasta 200 consultas por página). No se usa un memo estático: los workers de la cola viven mucho y quedaría viejo. */
+        $embudo_activo = DiagnosticoWhatsappSettings::embudo_propio_activo();
+
         $filas = [];
         foreach ($leads as $lead) {
             $ultimo = $lead->ultimo_mensaje_id ? ($ultimos->get((int) $lead->ultimo_mensaje_id) ?: null) : null;
-            $filas[] = $this->fila($lead, $ultimo, $catalogo, isset($ids_sin_responder[(int) $lead->id]));
+            $filas[] = $this->fila($lead, $ultimo, $catalogo, isset($ids_sin_responder[(int) $lead->id]), $embudo_activo);
         }
 
         return $filas;
@@ -503,10 +507,12 @@ class LeadChatsController extends Controller
      * @param LeadMessage|null                      $ultimo   Último mensaje visible del hilo, con adjuntos.
      * @param array<string, array<string, mixed>>   $catalogo Catálogo de estados indexado por slug.
      * @param bool                                  $sin_responder true si el lead entra en el «N sin responder» de las tarjetas.
+     * @param bool|null                             $embudo_activo Interruptor del embudo propio ya leído por quien arma las filas; null = leerlo acá
+     *                                                             (sólo para un llamador suelto, nunca dentro de un bucle).
      *
      * @return array<string, mixed>
      */
-    private function fila(Lead $lead, ?LeadMessage $ultimo, array $catalogo, bool $sin_responder = false): array
+    private function fila(Lead $lead, ?LeadMessage $ultimo, array $catalogo, bool $sin_responder = false, ?bool $embudo_activo = null): array
     {
         $atencion = $this->atencion($lead);
         $estado   = $this->estado_del_catalogo((string) $lead->status, $catalogo);
@@ -564,8 +570,14 @@ class LeadChatsController extends Controller
            meta en la bandeja de Leads la fila de un lead del diagnóstico web que llega por Pusher con la casilla «Incluir diagnósticos web» apagada.
            Con el interruptor `diagnostico:embudo-propio` apagado no se marca (el módulo Leads se ve como antes). Cuando no es true NO se agrega la
            clave (el SPA la lee como falso): así las claves de la fila de un lead común no cambian. */
-        if (DiagnosticoWhatsappSettings::embudo_propio_activo() && $lead->es_del_embudo_diagnostico()) {
-            $fila['es_del_embudo_diagnostico'] = true;
+        if ($lead->es_del_embudo_diagnostico()) {
+            if ($embudo_activo === null) {
+                $embudo_activo = DiagnosticoWhatsappSettings::embudo_propio_activo();
+            }
+
+            if ($embudo_activo) {
+                $fila['es_del_embudo_diagnostico'] = true;
+            }
         }
 
         return $fila;
