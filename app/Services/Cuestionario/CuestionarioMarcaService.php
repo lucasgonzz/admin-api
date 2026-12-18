@@ -30,6 +30,8 @@ class CuestionarioMarcaService
         'sin_lead'       => 'Este diagnóstico no tiene lead: no hay a quién informar a Meta.',
         'omitido'        => 'Meta ya no lo puede atribuir al anuncio: el diagnóstico tiene más de 7 días. Quedó marcado como Bueno, pero no se le avisó a Meta.',
         'ya_registrado'  => 'Meta ya tenía el aviso de que este lead fue bueno.',
+        'en_camino'      => 'El aviso a Meta ya está en camino.',
+        'error'          => 'El aviso a Meta falló y se va a reintentar.',
     ];
 
     /**
@@ -173,9 +175,12 @@ class CuestionarioMarcaService
             return ['estado' => 'error', 'mensaje' => 'Quedó marcado como Bueno, pero no se pudo registrar el aviso a Meta. Probá de nuevo.'];
         }
 
+        /* Con la fila ya existente y todavía sin salir, el texto es «en camino»; si ya salió, «Meta ya tenía…». */
+        $clave = $estado === 'ya_registrado' && $resultado['fila_estado'] !== LeadEventoMeta::ESTADO_ENVIADO ? 'en_camino' : $estado;
+
         return [
             'estado'  => $estado,
-            'mensaje' => isset(self::MENSAJES_DE_LEAD_BUENO[$estado]) ? self::MENSAJES_DE_LEAD_BUENO[$estado] : '',
+            'mensaje' => isset(self::MENSAJES_DE_LEAD_BUENO[$clave]) ? self::MENSAJES_DE_LEAD_BUENO[$clave] : '',
         ];
     }
 
@@ -202,7 +207,7 @@ class CuestionarioMarcaService
         }
 
         if ($creadas === []) {
-            return ['estado' => 'sin_cambios', 'mensaje' => 'Meta ya tenía esta etapa del lead: no se manda nada nuevo.'];
+            return $this->explicar_que_no_se_registro($lead);
         }
 
         foreach ($creadas as $fila) {
@@ -215,6 +220,45 @@ class CuestionarioMarcaService
         }
 
         return ['estado' => 'pendiente', 'mensaje' => 'Le avisamos a Meta que hubo reunión con este lead.'];
+    }
+
+    /**
+     * Por qué «Tuvo reunión» no creó ninguna fila de Meta, dicho como fue y no como un «ya estaba» genérico.
+     *
+     *  - el lead no tiene canal de medición -> `sin_canal`;
+     *  - ya figura como comprador en el canal (la compra es la última etapa) -> `ya_compro`;
+     *  - ya tenía la etapa -> según el estado de esa fila: `sin_cambios` (enviada o en camino), `sin_configurar`, `error` u `omitido`.
+     *
+     * @param Lead $lead El lead del diagnóstico.
+     *
+     * @return array{estado: string, mensaje: string}
+     */
+    private function explicar_que_no_se_registro(Lead $lead): array
+    {
+        $canal = MetaConversionesService::canal_del_lead($lead);
+        if ($canal === null) {
+            return ['estado' => 'sin_canal', 'mensaje' => 'No se pudo avisar a Meta: el lead no tiene canal de medición (ni anuncio de WhatsApp ni web).'];
+        }
+
+        $filas = LeadEventoMeta::query()->where('lead_id', (int) $lead->id)->where('canal', $canal)->pluck('estado', 'evento')->all();
+        if (isset($filas[LeadEventoMeta::EVENTO_PURCHASE])) {
+            return ['estado' => 'ya_compro', 'mensaje' => 'El lead ya figura como comprador en Meta: no se agrega esta etapa.'];
+        }
+
+        /* La etapa 1 del embudo: `Schedule` en la web, `QualifiedLead` en WhatsApp. */
+        $etapa  = $canal === LeadEventoMeta::CANAL_WEB ? LeadEventoMeta::EVENTO_WEB_SCHEDULE : LeadEventoMeta::EVENTO_QUALIFIED_LEAD;
+        $estado = isset($filas[$etapa]) ? (string) $filas[$etapa] : '';
+        if ($estado === LeadEventoMeta::ESTADO_SIN_CONFIGURAR) {
+            return ['estado' => 'sin_configurar', 'mensaje' => self::MENSAJES_DE_LEAD_BUENO['sin_configurar']];
+        }
+        if ($estado === LeadEventoMeta::ESTADO_ERROR) {
+            return ['estado' => 'error', 'mensaje' => 'El aviso de esta etapa a Meta falló y se va a reintentar.'];
+        }
+        if ($estado === LeadEventoMeta::ESTADO_OMITIDO) {
+            return ['estado' => 'omitido', 'mensaje' => 'Esta etapa quedó omitida para Meta: no se manda.'];
+        }
+
+        return ['estado' => 'sin_cambios', 'mensaje' => 'Meta ya tenía esta etapa del lead: no se manda nada nuevo.'];
     }
 
     /**

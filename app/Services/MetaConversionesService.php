@@ -971,8 +971,8 @@ class MetaConversionesService
      * Reglas, en orden (la primera que corresponde decide):
      *  1. Sin lead (descalificado que nunca escribió) -> estado `sin_lead`, no crea fila.
      *  2. Diagnóstico de ensayo -> estado `ensayo`, no crea fila.
-     *  3. El lead ya tiene su `LeadBueno` -> estado `ya_registrado` (con el estado de esa fila), no crea otra: se avisa UNA vez por lead y marcar de nuevo
-     *     o pasar por «No sirve» no retracta nada (Meta no tiene evento negativo).
+     *  3. El lead ya tiene su `LeadBueno` -> no crea otra (se avisa UNA vez por lead; marcar de nuevo o pasar por «No sirve» no retracta nada, Meta no
+     *     tiene evento negativo) y el estado refleja la fila existente ({@see estado_de_lead_bueno_existente()}).
      *  4. Lead de ensayo (correo de prueba o cliente `es_ensayo`) -> la fila nace `omitido` con el motivo de ensayo ({@see crear_fila()}), estado `ensayo`.
      *  5. El diagnóstico tiene más de {@see LeadEventoMeta::DIAS_PARA_LEAD_BUENO} días -> la fila nace `omitido` con
      *     {@see LeadEventoMeta::MOTIVO_LEAD_BUENO_FUERA_DE_VENTANA} (queda el registro, no sale), estado `omitido`.
@@ -1003,7 +1003,7 @@ class MetaConversionesService
             ->where('evento', LeadEventoMeta::EVENTO_WEB_LEAD_BUENO)
             ->first();
         if ($existente !== null) {
-            return ['estado' => 'ya_registrado', 'fila_estado' => (string) $existente->estado];
+            return ['estado' => $this->estado_de_lead_bueno_existente($existente), 'fila_estado' => (string) $existente->estado];
         }
 
         $ahora = AppTime::now();
@@ -1062,6 +1062,32 @@ class MetaConversionesService
         }
 
         return ['estado' => (string) $fila->estado, 'fila_estado' => (string) $fila->estado];
+    }
+
+    /**
+     * El estado que se informa cuando el lead YA tenía su fila `LeadBueno`: el de lo que de verdad pasó con ella, no un «ya registrado» genérico.
+     *
+     *  - `enviado`, `pendiente` o `enviando` -> `ya_registrado` (Meta lo tiene o está en camino);
+     *  - `sin_configurar` -> `sin_configurar`; `error` -> `error` (se reintenta);
+     *  - `omitido` -> `ensayo` si el motivo es de ensayo, si no `omitido` (fuera de la ventana de 7 días).
+     *
+     * @param LeadEventoMeta $fila La fila `LeadBueno` existente.
+     *
+     * @return string
+     */
+    private function estado_de_lead_bueno_existente(LeadEventoMeta $fila): string
+    {
+        if ($fila->estado === LeadEventoMeta::ESTADO_SIN_CONFIGURAR) {
+            return 'sin_configurar';
+        }
+        if ($fila->estado === LeadEventoMeta::ESTADO_ERROR) {
+            return 'error';
+        }
+        if ($fila->estado === LeadEventoMeta::ESTADO_OMITIDO) {
+            return (string) $fila->ultimo_error === LeadEventoMeta::MOTIVO_ENSAYO ? 'ensayo' : 'omitido';
+        }
+
+        return 'ya_registrado';
     }
 
     /**
