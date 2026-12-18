@@ -6,6 +6,7 @@ use App\Jobs\ConfirmarReunionWebJob;
 use App\Models\LeadCuestionario;
 use App\Models\WhatsappWebEnvio;
 use App\Services\CloserGoogleCalendarEventService;
+use App\Services\Diagnostico\DiagnosticoGrabacionService;
 use App\Services\Diagnostico\PrimerContactoService;
 use App\Services\ReunionConLucasService;
 use Carbon\Carbon;
@@ -40,7 +41,8 @@ class CuestionarioReunionService
      * @param array<string, mixed> $datos Cuerpo del pedido: `inicio` (`AAAA-MM-DD HH:MM` en hora de Argentina, o null; la clave es obligatoria) y,
      *                                    opcional, `meet_url` (https de hasta 255 caracteres, o null para vaciarlo; si la clave no viene no se toca).
      *
-     * @return array{status: int, body: array<string, mixed>} 200 con `{cuestionario, aviso_calendario}`; 404 `cuestionario_inexistente`; 422 con `{errores}`.
+     * @return array{status: int, body: array<string, mixed>} 200 con `{cuestionario, aviso_calendario, aviso_grabacion}` (este último, null salvo que se haya
+     *                                                       cancelado un bot programado de la videollamada); 404 `cuestionario_inexistente`; 422 con `{errores}`.
      */
     public function editar(int $id, array $datos): array
     {
@@ -90,6 +92,12 @@ class CuestionarioReunionService
         $tenia_reunion   = $cuestionario->reunion_estado !== null && $cuestionario->reunion_estado !== '';
         $evento_id       = trim((string) $cuestionario->reunion_google_event_id);
 
+        /* Si cambió el día, la hora o el link: un bot programado para lo anterior ya no sirve (se cancela más abajo). */
+        $link_anterior = trim((string) $cuestionario->reunion_meet_url);
+        $cambio_la_cita = ($inicio === null) !== ($inicio_anterior === null)
+            || ($inicio !== null && $inicio_anterior !== null && ! $inicio->equalTo($inicio_anterior))
+            || ($cambia_el_link && trim((string) $meet_url) !== $link_anterior);
+
         $cuestionario->reunion_estado = $inicio !== null ? LeadCuestionario::REUNION_AGENDADA : null;
         $cuestionario->reunion_inicio = $inicio;
         $cuestionario->reunion_texto  = $inicio !== null ? mb_substr(ReunionConLucasService::texto_de_la_reunion($inicio), 0, 80) : null;
@@ -114,12 +122,22 @@ class CuestionarioReunionService
             Log::warning('Cuestionario: no se pudo actualizar la confirmación pendiente al editar la fecha de la reunión.', ['cuestionario_id' => $cuestionario->id, 'error' => $e->getMessage()]);
         }
 
+        /* Un bot de la videollamada programado para la fecha vieja ya no entraría a la hora de la reunión: se cancela y se le avisa a Lucas (U4). */
+        $aviso_grabacion = null;
+        if ($cambio_la_cita) {
+            try {
+                $aviso_grabacion = app(DiagnosticoGrabacionService::class)->cancelar_programadas_por_cambio_de_fecha((int) $cuestionario->id);
+            } catch (\Throwable $e) {
+                Log::warning('Cuestionario: no se pudo cancelar el bot programado al editar la fecha de la reunión.', ['cuestionario_id' => $cuestionario->id, 'error' => $e->getMessage()]);
+            }
+        }
+
         $presentado            = CuestionarioPresenter::presentar($cuestionario->fresh());
         $presentado['lead_id'] = $cuestionario->lead_id !== null ? (int) $cuestionario->lead_id : null;
 
         return [
             'status' => 200,
-            'body'   => ['cuestionario' => $presentado, 'aviso_calendario' => $aviso],
+            'body'   => ['cuestionario' => $presentado, 'aviso_calendario' => $aviso, 'aviso_grabacion' => $aviso_grabacion],
         ];
     }
 

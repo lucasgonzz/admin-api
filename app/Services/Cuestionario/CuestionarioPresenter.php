@@ -4,6 +4,7 @@ namespace App\Services\Cuestionario;
 
 use App\Models\LeadCuestionario;
 use App\Models\LeadEventoMeta;
+use App\Services\Diagnostico\DiagnosticoGrabacionService;
 
 /**
  * Cómo se ve un cuestionario del diagnóstico web hacia afuera (misión formulario-calificacion-leads, contrato C5, y misión
@@ -17,11 +18,16 @@ class CuestionarioPresenter
      * Un cuestionario como lo leen la ficha y el listado: respuestas en texto, resultado con su etiqueta, motivo con su etiqueta,
      * contacto, atribución y reunión.
      *
+     * Las grabaciones de la videollamada (transcripción y resumen) son tan privadas como el chat de WhatsApp de Lucas: sólo van si quien arma la respuesta
+     * puede ver la conversación ({@see \App\Services\Diagnostico\DiagnosticoWhatsappSettings::puede_ver_la_conversacion()}); por defecto NO van.
+     *
      * @param LeadCuestionario $cuestionario
+     * @param bool             $con_grabaciones   Si suma la clave `grabaciones` (sólo para quien puede ver la conversación).
+     * @param bool             $con_transcripcion Si cada grabación lleva la transcripción completa (el listado no la manda: el detalle la pide aparte).
      *
      * @return array<string, mixed>
      */
-    public static function presentar(LeadCuestionario $cuestionario): array
+    public static function presentar(LeadCuestionario $cuestionario, bool $con_grabaciones = false, bool $con_transcripcion = true): array
     {
         /* La reunión existe si hay una agendada o a coordinar, o si Lucas la dio por realizada aunque se haya acordado fuera del sistema. */
         $reunion = null;
@@ -43,7 +49,7 @@ class CuestionarioPresenter
             $vence_at = $cuestionario->created_at->copy()->addDays(LeadEventoMeta::DIAS_PARA_LEAD_BUENO)->toIso8601String();
         }
 
-        return [
+        $presentado = [
             'id'              => (int) $cuestionario->id,
             'uuid'            => (string) $cuestionario->uuid,
             'created_at'      => $cuestionario->created_at !== null ? $cuestionario->created_at->toIso8601String() : null,
@@ -66,6 +72,35 @@ class CuestionarioPresenter
             'meta_lead_bueno'          => null,
             'meta_lead_bueno_vence_at' => $vence_at,
         ];
+
+        /* Las grabaciones de la videollamada (misión diagnostico-embudo-propio, U4): estado, error, resumen y transcripción; `[]` si no hay ninguna. */
+        if ($con_grabaciones) {
+            $presentado['grabaciones'] = self::grabaciones_de($cuestionario, $con_transcripcion);
+        }
+
+        return $presentado;
+    }
+
+    /**
+     * Las grabaciones de la videollamada de un diagnóstico, la más nueva primero. Si la lista de diagnósticos ya precargó la relación (`with('grabaciones')`)
+     * no hace una consulta por fila.
+     *
+     * @param LeadCuestionario $cuestionario
+     * @param bool             $con_transcripcion Si cada grabación lleva la transcripción completa (por defecto sí: la ficha, el detalle y el agente la necesitan).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public static function grabaciones_de(LeadCuestionario $cuestionario, bool $con_transcripcion = true): array
+    {
+        $filas   = $cuestionario->relationLoaded('grabaciones') ? $cuestionario->grabaciones : $cuestionario->grabaciones()->get();
+        $servicio = app(DiagnosticoGrabacionService::class);
+
+        $lista = [];
+        foreach ($filas as $fila) {
+            $lista[] = $servicio->presentar($fila, $con_transcripcion);
+        }
+
+        return $lista;
     }
 
     /**

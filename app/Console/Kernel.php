@@ -41,6 +41,10 @@ class Kernel extends ConsoleKernel
         /* Sugerencias de respuesta del diagnóstico web: YA NO se programan (Lucas, 17/12/2026: la sugerencia se pide a mano con el botón del header de la
          * conversación; no se arma sola al entrar un mensaje ni avisa por push). El comando `diagnostico:sugerir-respuestas` queda sólo para uso manual. */
 
+        /* Grabación de la videollamada de los diagnósticos (misión diagnostico-embudo-propio, U4): cada 5 minutos concilia con Recall los bots en curso
+         * (terminados sin webhook, caídos o que nunca entraron). */
+        $schedule->command('diagnostico:grabaciones-conciliar')->everyFiveMinutes()->withoutOverlapping(10);
+
         /* Conexión de Meta de los clientes (misión meta-conexion-clientes, 10/12/2026): cada hora reintenta las órdenes
          * de borrado de datos que el ERP del cliente no pudo atender (hasta 7 días). */
         $schedule->command('meta:reintentar-borrados')->hourly()->withoutOverlapping(30);

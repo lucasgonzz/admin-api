@@ -191,6 +191,30 @@ PROMPT;
     }
 
     /**
+     * Resume una transcripción SIN ningún efecto (misión diagnostico-embudo-propio, U4): sólo llama al modelo y devuelve el resumen. No crea socios
+     * sugeridos, no genera seguimiento del closer, no avisa al equipo por WhatsApp y no cambia el estado del lead. La usa la grabación de la videollamada de
+     * un diagnóstico; {@see process_transcript_for_call()} (la llamada del closer) no cambia.
+     *
+     * La transcripción se devuelve aparte (la guarda quien llama), así que se quita `transcripcion_completa` del resumen para no guardarla dos veces.
+     *
+     * @param Lead   $lead            Lead (sólo para el registro y el contexto del modelo; puede ser uno sin guardar).
+     * @param string $transcript_text Transcripción en texto plano ("Speaker: texto\n...").
+     *
+     * @return array|null Resumen estructurado, o null si falta la clave, el modelo falla o devuelve algo que no es JSON.
+     */
+    public function resumir_transcripcion(Lead $lead, string $transcript_text): ?array
+    {
+        $resumen = $this->extract_summary_from_transcript($lead, $transcript_text);
+        if ($resumen === null) {
+            return null;
+        }
+
+        unset($resumen['transcripcion_completa']);
+
+        return $resumen;
+    }
+
+    /**
      * Llama a DeepSeek Pro con la transcripción y extrae el JSON estructurado del resumen.
      *
      * 🔴 Pro (`deepseek-v4-pro`, con razonamiento): es un análisis de texto largo, sin imágenes, donde un error

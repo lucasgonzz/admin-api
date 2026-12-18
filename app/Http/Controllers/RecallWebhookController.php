@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\LeadCall;
 use App\Models\RecallConfig;
 use App\Services\CallSummaryService;
+use App\Services\Diagnostico\DiagnosticoGrabacionService;
 use App\Services\RecallService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -14,8 +15,9 @@ use Illuminate\Support\Facades\Log;
  * Recibe los eventos de webhook de Recall.ai cuando el bot termina una reunión.
  *
  * Recall envía distintos tipos de eventos durante el ciclo de vida del bot.
- * Este controller solo procesa `bot.done`, que indica que la grabación y
- * transcripción están completas y disponibles para descarga.
+ * Para las llamadas del closer (LeadCall) solo procesa `bot.done`, que indica que la
+ * grabación y transcripción están completas y disponibles para descarga. Los bots de la
+ * videollamada de un diagnóstico web reciben además los eventos de estado (U4).
  *
  * El endpoint responde 200 OK inmediatamente en todos los casos para que Recall
  * no reintente el envío. Los errores se logean internamente.
@@ -63,6 +65,14 @@ class RecallWebhookController extends Controller
             'event'  => $event,
             'bot_id' => $bot_id,
         ]);
+
+        /*
+         * Los bots de la videollamada de un diagnóstico web (misión diagnostico-embudo-propio, U4) van por su propio camino y reciben TODOS los eventos de
+         * estado: sin efectos de llamada del closer. Si el bot no es de una grabación de diagnóstico, sigue el camino de siempre (LeadCall) sin cambios.
+         */
+        if ($bot_id && is_string($event) && app(DiagnosticoGrabacionService::class)->al_recibir_evento((string) $bot_id, $event, $request->input('data.data.sub_code'))) {
+            return response()->json(['ok' => true]);
+        }
 
         /*
          * Solo procesar el evento bot.done, que indica que la transcripción

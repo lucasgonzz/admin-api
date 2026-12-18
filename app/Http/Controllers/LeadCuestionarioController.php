@@ -30,15 +30,20 @@ class LeadCuestionarioController extends Controller
     /**
      * Los cuestionarios de un lead, del más nuevo al más viejo.
      *
-     * @param int|string $id Id del lead.
+     * @param Request    $request Pedido autenticado (el admin sale de `$request->user()`).
+     * @param int|string $id      Id del lead.
      *
      * @return JsonResponse `{cuestionarios: [...]}` (vacío si nunca contestó); 404 si el lead no existe.
      */
-    public function index($id): JsonResponse
+    public function index(Request $request, $id): JsonResponse
     {
         $lead = Lead::query()->findOrFail((int) $id);
 
+        /* Las grabaciones de la videollamada (transcripción y resumen) sólo las ve quien puede ver la conversación de WhatsApp: es igual de privada. */
+        $con_grabaciones = DiagnosticoWhatsappSettings::puede_ver_la_conversacion($request->user());
+
         $cuestionarios = LeadCuestionario::query()
+            ->with($con_grabaciones ? ['grabaciones'] : [])
             ->where('lead_id', (int) $lead->id)
             ->orderBy('id', 'desc')
             ->limit(self::MAXIMO)
@@ -46,7 +51,7 @@ class LeadCuestionarioController extends Controller
 
         $lista = [];
         foreach ($cuestionarios as $cuestionario) {
-            $lista[] = CuestionarioPresenter::presentar($cuestionario);
+            $lista[] = CuestionarioPresenter::presentar($cuestionario, $con_grabaciones);
         }
 
         return response()->json(['cuestionarios' => $lista]);
