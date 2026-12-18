@@ -605,6 +605,111 @@ class CloserGoogleCalendarEventService
     }
 
     /**
+     * Mueve un evento de la reunión a otro horario (cambia sólo `start` y `end`), SIN avisarle a los invitados (`sendUpdates=none`): lo usa la edición
+     * manual de la fecha de la reunión de un diagnóstico, donde Lucas ya habló con el lead y no tiene que salir ningún mail de Google.
+     *
+     * Best-effort: un fallo de Google o de red se loguea y devuelve false; nunca lanza.
+     *
+     * @param AdminCalendarConnection $connection Conexión del calendario donde está el evento.
+     * @param string                  $event_id   Id del evento en Google Calendar.
+     * @param Carbon                  $inicio     Nuevo inicio.
+     * @param Carbon                  $fin        Nuevo fin.
+     *
+     * @return bool true si Google aceptó el cambio.
+     */
+    public function patch_meeting_event(AdminCalendarConnection $connection, string $event_id, Carbon $inicio, Carbon $fin): bool
+    {
+        if (trim($event_id) === '') {
+            return false;
+        }
+
+        // Zona horaria de las reuniones: las fechas se mandan con el offset de Argentina.
+        $tz = 'America/Argentina/Buenos_Aires';
+
+        try {
+            $access_token = $this->oauth_service->get_fresh_access_token($connection);
+
+            $response = Http::withToken($access_token)
+                ->patch(
+                    'https://www.googleapis.com/calendar/v3/calendars/'
+                        . urlencode($connection->google_calendar_id)
+                        . '/events/' . urlencode($event_id)
+                        . '?sendUpdates=none',
+                    [
+                        'start' => ['dateTime' => $inicio->copy()->setTimezone($tz)->toIso8601String(), 'timeZone' => $tz],
+                        'end'   => ['dateTime' => $fin->copy()->setTimezone($tz)->toIso8601String(), 'timeZone' => $tz],
+                    ]
+                );
+
+            if ($response->failed()) {
+                Log::channel('disponibilidad')->warning(
+                    '[CALENDAR_EVENT] Error al mover el evento de la reunión en Google Calendar.'
+                    . ' google_event_id=' . $event_id
+                    . ' HTTP=' . $response->status()
+                );
+                return false;
+            }
+
+            return true;
+        } catch (\Throwable $e) {
+            Log::channel('disponibilidad')->error(
+                '[CALENDAR_EVENT] Excepción al mover el evento de la reunión en Google Calendar.'
+                . ' google_event_id=' . $event_id
+                . ' error=' . $e->getMessage()
+            );
+            return false;
+        }
+    }
+
+    /**
+     * Borra un evento de la reunión SIN avisarle a los invitados (`sendUpdates=none`). Un 410 (ya estaba borrado) cuenta como éxito.
+     *
+     * Best-effort: un fallo de Google o de red se loguea y devuelve false; nunca lanza.
+     *
+     * @param AdminCalendarConnection $connection Conexión del calendario donde está el evento.
+     * @param string                  $event_id   Id del evento en Google Calendar.
+     *
+     * @return bool true si el evento ya no existe en el calendario.
+     */
+    public function delete_meeting_event(AdminCalendarConnection $connection, string $event_id): bool
+    {
+        if (trim($event_id) === '') {
+            return false;
+        }
+
+        try {
+            $access_token = $this->oauth_service->get_fresh_access_token($connection);
+
+            $response = Http::withToken($access_token)
+                ->delete(
+                    'https://www.googleapis.com/calendar/v3/calendars/'
+                        . urlencode($connection->google_calendar_id)
+                        . '/events/' . urlencode($event_id)
+                        . '?sendUpdates=none'
+                );
+
+            // HTTP 410 = ya fue eliminado antes (Gone): se trata como éxito.
+            if ($response->failed() && $response->status() !== 410) {
+                Log::channel('disponibilidad')->warning(
+                    '[CALENDAR_EVENT] Error al borrar el evento de la reunión en Google Calendar.'
+                    . ' google_event_id=' . $event_id
+                    . ' HTTP=' . $response->status()
+                );
+                return false;
+            }
+
+            return true;
+        } catch (\Throwable $e) {
+            Log::channel('disponibilidad')->error(
+                '[CALENDAR_EVENT] Excepción al borrar el evento de la reunión en Google Calendar.'
+                . ' google_event_id=' . $event_id
+                . ' error=' . $e->getMessage()
+            );
+            return false;
+        }
+    }
+
+    /**
      * Expone `calculate_event_times()` (protected) para que otros servicios puedan conocer el
      * rango [inicio, fin] de la reserva/llamada del closer de un lead sin duplicar la fórmula --
      * la usa `LeadAiService::apply_parsed_response()` para comparar el horario que el lead

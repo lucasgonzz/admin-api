@@ -8,6 +8,7 @@ use App\Services\Cuestionario\CuestionarioCatalogo;
 use App\Services\Cuestionario\CuestionarioEliminacionService;
 use App\Services\Cuestionario\CuestionarioListadoService;
 use App\Services\Cuestionario\CuestionarioMarcaService;
+use App\Services\Cuestionario\CuestionarioReunionService;
 use App\Services\Cuestionario\CuestionarioPresenter;
 use App\Services\Diagnostico\DiagnosticoWhatsappSettings;
 use Illuminate\Http\JsonResponse;
@@ -124,6 +125,22 @@ class LeadCuestionarioController extends Controller
     public function reunion_realizada(Request $request, $id): JsonResponse
     {
         $resultado = (new CuestionarioMarcaService())->marcar_reunion_realizada((int) $id, $request->all(), $request->user());
+
+        return response()->json($resultado['body'], $resultado['status']);
+    }
+
+    /**
+     * Edita (o vacía) la fecha de la reunión de un diagnóstico (misión diagnostico-embudo-propio, U3). No le manda nada al lead. Sólo delega en
+     * {@see CuestionarioReunionService}.
+     *
+     * @param Request    $request Cuerpo `{inicio: "AAAA-MM-DD HH:MM"|null, meet_url?: string|null}`.
+     * @param int|string $id      Id del diagnóstico.
+     *
+     * @return JsonResponse 200 con `{cuestionario, aviso_calendario}`; 404 `cuestionario_inexistente`; 422 con `{errores}`.
+     */
+    public function reunion(Request $request, $id): JsonResponse
+    {
+        $resultado = (new CuestionarioReunionService())->editar((int) $id, $request->all());
 
         return response()->json($resultado['body'], $resultado['status']);
     }

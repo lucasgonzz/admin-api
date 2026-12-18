@@ -7,6 +7,7 @@ use App\Models\WhatsappWebEnvio;
 use App\Services\Diagnostico\PrimerContactoCatalogo;
 use App\Services\Diagnostico\PrimerContactoService;
 use App\Services\ReunionConLucasService;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Carbon;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Support\Facades\DB;
@@ -55,11 +56,7 @@ class ConfirmarReunionWebJob
 
                 /* Durante la franja el worker puede reclamarla enseguida. De noche espera la apertura. */
                 $programado_para = app(PrimerContactoService::class)->ajustar_a_la_franja(Carbon::now(PrimerContactoService::ZONA));
-                $vence_at = $programado_para->copy()->addHours(PrimerContactoService::HORAS_DE_VIGENCIA);
-                $inicio = $cuestionario->reunion_inicio;
-                if ($cuestionario->reunion_estado === LeadCuestionario::REUNION_AGENDADA && $inicio !== null && $inicio->lt($vence_at)) {
-                    $vence_at = $inicio;
-                }
+                $vence_at = self::calcular_vence_at($programado_para, $cuestionario);
                 $estado = $vence_at->lte($programado_para) ? WhatsappWebEnvio::ESTADO_VENCIDO : WhatsappWebEnvio::ESTADO_PROGRAMADO;
 
                 WhatsappWebEnvio::query()->create([
@@ -84,12 +81,32 @@ class ConfirmarReunionWebJob
     }
 
     /**
+     * Regla única de vencimiento de la confirmación: `programado_para` + vigencia, o el inicio de la reunión si empieza antes.
+     * La usan este job al encolar y la edición de la fecha de la reunión al rearmar una confirmación todavía no enviada.
+     *
+     * @param CarbonInterface  $programado_para Momento en que sale la confirmación.
+     * @param LeadCuestionario $cuestionario    Diagnóstico con el estado y el inicio de la reunión vigentes.
+     * @return CarbonInterface Momento a partir del cual la confirmación ya no se envía.
+     */
+    public static function calcular_vence_at(CarbonInterface $programado_para, LeadCuestionario $cuestionario): CarbonInterface
+    {
+        /* Vencimiento por vigencia; se acorta si la reunión agendada empieza antes. */
+        $vence_at = $programado_para->copy()->addHours(PrimerContactoService::HORAS_DE_VIGENCIA);
+        $inicio = $cuestionario->reunion_inicio;
+        if ($cuestionario->reunion_estado === LeadCuestionario::REUNION_AGENDADA && $inicio !== null && $inicio->lt($vence_at)) {
+            $vence_at = $inicio;
+        }
+
+        return $vence_at;
+    }
+
+    /**
      * Confirma el día y comparte Meet, o acusa recibo de la preferencia sin afirmar que la hora ya está confirmada.
      *
      * @param LeadCuestionario $cuestionario Diagnóstico con los datos persistidos de la reserva.
      * @return string Texto para la única burbuja de confirmación.
      */
-    private function texto_de_confirmacion(LeadCuestionario $cuestionario): string
+    public function texto_de_confirmacion(LeadCuestionario $cuestionario): string
     {
         $lead = $cuestionario->lead;
         $nombre = $lead !== null ? trim((string) ($lead->contact_first_name ?: $lead->contact_name)) : '';

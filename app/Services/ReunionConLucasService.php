@@ -222,6 +222,33 @@ class ReunionConLucasService
     }
 
     /**
+     * Cómo se lee una reunión en la tarjeta de la reserva: «martes 23/12 a las 15:00». Es el MISMO formato que guarda la reserva web, para que la
+     * fecha editada a mano se vea igual que la reservada.
+     *
+     * @param Carbon $inicio Inicio de la reunión (hora de Argentina).
+     *
+     * @return string
+     */
+    public static function texto_de_la_reunion(Carbon $inicio): string
+    {
+        return self::texto_del_dia($inicio) . ' a las ' . $inicio->format('H:i');
+    }
+
+    /**
+     * Vacía la caché de ocupados de un día del calendario de la reunión: lo usa quien mueve o borra un evento a mano (la edición de la fecha del
+     * diagnóstico) para que el próximo lead no vea libre u ocupado un horario con datos viejos.
+     *
+     * @param AdminCalendarConnection $conexion Conexión del calendario de la reunión.
+     * @param string                  $fecha    Fecha `Y-m-d`.
+     *
+     * @return void
+     */
+    public static function olvidar_ocupados_del_dia(AdminCalendarConnection $conexion, string $fecha): void
+    {
+        Cache::forget(self::clave_de_cache($conexion, $fecha));
+    }
+
+    /**
      * ¿Es `$clave` (`AAAA-MM-DD HH:MM`) un horario libre del calendario de Lucas ahora mismo? Recalcula con los ocupados vigentes: el lead
      * puede pedir uno que no se le listó, y se acepta mientras esté libre.
      *
@@ -566,7 +593,8 @@ class ReunionConLucasService
      * @param string $franja  Clave de la franja pedida (`manana` o `tarde`), o ''.
      * @param string $detalle Resumen de lo que respondió en el cuestionario: se agrega al contenido de la tarea para Lucas.
      *
-     * @return array{estado: string, inicio: ?Carbon, meet_url: string, texto: string} `estado`: `agendada`, `a_coordinar`, `turno_tomado` o `ya_reservada`.
+     * @return array{estado: string, inicio: ?Carbon, meet_url: string, texto: string, google_event_id: ?string} `estado`: `agendada`, `a_coordinar`, `turno_tomado` o `ya_reservada`;
+     *                                                                                                       `google_event_id` es el evento de Google creado (sólo `agendada`).
      */
     public static function agendar_desde_la_web(Lead $lead, string $inicio, string $dia, string $franja, string $detalle): array
     {
@@ -588,6 +616,7 @@ class ReunionConLucasService
                 'meet_url' => self::meet_de_la_tarea($existente),
                 /* El título de la tarea es interno («Coordinar reunión con …»): al lead se le cuenta con la forma pública del 201. */
                 'texto'    => self::texto_publico_de_la_tarea($existente),
+                'google_event_id' => null,
             ];
         }
 
@@ -598,7 +627,7 @@ class ReunionConLucasService
             $libre = self::inicio_si_esta_libre($inicio);
             if ($libre === null) {
                 /* Ya no está libre (o Google no respondió): no se crea nada. */
-                return ['estado' => 'turno_tomado', 'inicio' => null, 'meet_url' => '', 'texto' => ''];
+                return ['estado' => 'turno_tomado', 'inicio' => null, 'meet_url' => '', 'texto' => '', 'google_event_id' => null];
             }
 
             $evento = self::crear_el_evento($conexion, $lead, $libre);
@@ -610,7 +639,9 @@ class ReunionConLucasService
                 self::avisar_si_no_se_creo_la_tarea($lead, $tarea);
                 self::dejar_constancia_en_el_hilo($lead, 'Reunión con ' . self::nombre() . ' agendada desde la web para el ' . $libre->format('d/m/Y') . ' a las ' . $libre->format('H:i') . '.');
 
-                return ['estado' => 'agendada', 'inicio' => $libre, 'meet_url' => $meet_url, 'texto' => $texto];
+                $google_event_id = isset($evento['google_event_id']) && trim((string) $evento['google_event_id']) !== '' ? (string) $evento['google_event_id'] : null;
+
+                return ['estado' => 'agendada', 'inicio' => $libre, 'meet_url' => $meet_url, 'texto' => $texto, 'google_event_id' => $google_event_id];
             }
             /* Google no pudo crear el evento: cae al respaldo, que le avisa a Lucas para que coordine. */
         }
@@ -638,7 +669,7 @@ class ReunionConLucasService
         self::avisar_si_no_se_creo_la_tarea($lead, $tarea);
         self::dejar_constancia_en_el_hilo($lead, 'Reunión con ' . self::nombre() . ' pedida desde la web (' . ($texto !== '' ? $texto : 'sin horario') . '): ' . self::nombre() . ' la confirma.');
 
-        return ['estado' => 'a_coordinar', 'inicio' => null, 'meet_url' => '', 'texto' => $texto];
+        return ['estado' => 'a_coordinar', 'inicio' => null, 'meet_url' => '', 'texto' => $texto, 'google_event_id' => null];
     }
 
     /**
