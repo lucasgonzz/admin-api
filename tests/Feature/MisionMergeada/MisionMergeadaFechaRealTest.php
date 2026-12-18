@@ -180,4 +180,25 @@ class MisionMergeadaFechaRealTest extends TestCase
         $this->assertSame('instalada', $marca->resolved_reason);
         $this->assertSame((int) $version->id, (int) $marca->available_version_id);
     }
+
+    /**
+     * (M2) Una fecha en UTC con sufijo `Z` (el formato real de misiones_cc) representa el mismo instante en la
+     * misión y en la marca: no se guarda la hora UTC como si fuera hora local de la aplicación.
+     *
+     * @return void
+     */
+    public function test_una_fecha_utc_con_z_conserva_el_instante(): void
+    {
+        list($ticket, $mision) = $this->armar_mision();
+        $marca_de_tiempo = now()->subDays(30)->timestamp;
+
+        $this->mergeada($mision, ['ticket_id' => $ticket->id, 'commits' => $this->commits_de_sistema(),
+            'merged_at' => gmdate('Y-m-d\TH:i:s\Z', $marca_de_tiempo)])->assertOk();
+
+        $fresca = $mision->fresh();
+        $this->assertSame($marca_de_tiempo, $fresca->merged_at->timestamp);
+        $this->assertSame($marca_de_tiempo, $fresca->completed_at->timestamp);
+        $marca = ClientUpgradeMark::where('support_codex_mission_id', $mision->id)->firstOrFail();
+        $this->assertSame($marca_de_tiempo, $marca->merged_at->timestamp);
+    }
 }
