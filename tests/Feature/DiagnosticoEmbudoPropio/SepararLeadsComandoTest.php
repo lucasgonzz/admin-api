@@ -4,7 +4,6 @@ namespace Tests\Feature\DiagnosticoEmbudoPropio;
 
 use App\Models\Lead;
 use Carbon\Carbon;
-use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -77,14 +76,15 @@ class SepararLeadsComandoTest extends BaseDeLaSeparacionDeLeads
         $tarjetas_antes = DB::table('pipeline_opportunities')->count();
 
         /* Simulación: no escribe. */
-        $this->assertSame(0, Artisan::call('diagnostico:separar-leads'));
-        $salida = Artisan::output();
+        $simulacion = $this->correr_comando('diagnostico:separar-leads');
+        $this->assertSame(0, $simulacion['codigo']);
+        $salida = $simulacion['salida'];
         $this->assertMatchesRegularExpression('/Candidatos?:\s*1\b/i', $salida, 'Imprime el total de candidatos.');
         $this->assertStringContainsString((string) $this->leads['A']->id, $salida, 'Imprime el id del candidato.');
         $this->assertSame('', $this->motivo_de('A'), 'Simular no marca.');
 
         /* Aplicar: marca sólo a A. */
-        $this->assertSame(0, Artisan::call('diagnostico:separar-leads', ['--aplicar' => true]));
+        $this->assertSame(0, $this->correr_comando('diagnostico:separar-leads', ['--aplicar' => true])['codigo']);
         $this->assertSame(self::MOTIVO_DIAGNOSTICO, $this->motivo_de('A'), 'A queda en el embudo propio.');
         foreach (['B', 'C', 'E'] as $letra) {
             $this->assertSame('', $this->motivo_de($letra), $letra . ' no es candidato.');
@@ -94,15 +94,16 @@ class SepararLeadsComandoTest extends BaseDeLaSeparacionDeLeads
         $this->assertSame($tarjetas_antes, DB::table('pipeline_opportunities')->count(), 'No toca las tarjetas.');
 
         /* Una segunda corrida ya no encuentra candidatos (idempotente). */
-        $this->assertSame(0, Artisan::call('diagnostico:separar-leads'));
-        $this->assertMatchesRegularExpression('/Candidatos?:\s*0\b/i', Artisan::output());
+        $otra_vez = $this->correr_comando('diagnostico:separar-leads');
+        $this->assertSame(0, $otra_vez['codigo']);
+        $this->assertMatchesRegularExpression('/Candidatos?:\s*0\b/i', $otra_vez['salida']);
 
         /* Revertir sin --aplicar: simula. */
-        $this->assertSame(0, Artisan::call('diagnostico:separar-leads', ['--revertir' => true]));
+        $this->assertSame(0, $this->correr_comando('diagnostico:separar-leads', ['--revertir' => true])['codigo']);
         $this->assertSame(self::MOTIVO_DIAGNOSTICO, $this->motivo_de('A'), 'Revertir sin --aplicar no escribe.');
 
         /* Revertir con --aplicar: limpia sólo diagnostico_web. */
-        $this->assertSame(0, Artisan::call('diagnostico:separar-leads', ['--revertir' => true, '--aplicar' => true]));
+        $this->assertSame(0, $this->correr_comando('diagnostico:separar-leads', ['--revertir' => true, '--aplicar' => true])['codigo']);
         $this->assertSame('', $this->motivo_de('A'), 'A vuelve a Leads.');
         $this->assertSame('cliente_soporte', $this->motivo_de('D'), 'Revertir no toca otros motivos.');
     }

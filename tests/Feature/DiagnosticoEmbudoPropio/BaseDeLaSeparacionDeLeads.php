@@ -80,6 +80,27 @@ abstract class BaseDeLaSeparacionDeLeads extends BaseDelEmbudoPropio
     }
 
     /**
+     * Corre un comando de Artisan y devuelve su código de salida y lo que imprimió.
+     *
+     * 🔴 Antes saca del contenedor el binding de `OutputStyle`: el `$this->seed()` que usa el armado del tablero lo deja apuntando a un doble de
+     * `PendingCommand` que se TRAGA lo que escribe cualquier comando y `Artisan::output()` devuelve vacío (el mismo problema que documenta
+     * `CuestionarioCrearPlantillaCommand::run()`). Laravel no registra ese binding por defecto, así que quitarlo no cambia nada más.
+     *
+     * @param string               $comando    Nombre del comando.
+     * @param array<string, mixed> $parametros Argumentos y opciones.
+     *
+     * @return array{codigo: int, salida: string}
+     */
+    protected function correr_comando(string $comando, array $parametros = []): array
+    {
+        unset($this->app[\Illuminate\Console\OutputStyle::class]);
+        $buffer = new \Symfony\Component\Console\Output\BufferedOutput();
+        $codigo = \Illuminate\Support\Facades\Artisan::call($comando, $parametros, $buffer);
+
+        return ['codigo' => (int) $codigo, 'salida' => $buffer->fetch()];
+    }
+
+    /**
      * Las columnas de la ficha del lead que cambia U2, leídas de la base.
      *
      * @param int $lead_id

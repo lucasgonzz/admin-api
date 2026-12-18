@@ -14,7 +14,6 @@ use App\Services\LeadEmbudoSeguimientosService;
 use App\Services\LeadFollowupService;
 use App\Services\LeadWhatsappOnboardingService;
 use Carbon\Carbon;
-use Illuminate\Support\Facades\Artisan;
 
 /**
  * U2 de la misión diagnostico-embudo-propio: el lead que crea el diagnóstico queda en el embudo propio (marcado `diagnostico_web`), no recibe tarjeta de
@@ -122,23 +121,27 @@ class AutomatizacionesFueraDelDiagnosticoTest extends BaseDeLaSeparacionDeLeads
      */
     public function test_interruptor_comando(): void
     {
-        $this->assertSame(0, Artisan::call('diagnostico:embudo-propio', ['accion' => 'apagar']));
-        $this->assertStringContainsString('apagado', strtolower(Artisan::output()));
+        $apagar = $this->correr_comando('diagnostico:embudo-propio', ['accion' => 'apagar']);
+        $this->assertSame(0, $apagar['codigo']);
+        $this->assertStringContainsString('apagado', strtolower($apagar['salida']));
         AdminSetting::flush_memo();
         $this->assertSame('0', (string) AdminSetting::get(self::CLAVE_INTERRUPTOR, null));
 
-        $this->assertSame(0, Artisan::call('diagnostico:embudo-propio', ['accion' => 'estado']));
-        $this->assertStringContainsString('apagado', strtolower(Artisan::output()));
+        $estado = $this->correr_comando('diagnostico:embudo-propio', ['accion' => 'estado']);
+        $this->assertSame(0, $estado['codigo']);
+        $this->assertStringContainsString('apagado', strtolower($estado['salida']));
 
-        $this->assertSame(0, Artisan::call('diagnostico:embudo-propio', ['accion' => 'activar']));
-        $this->assertStringContainsString('activo', strtolower(Artisan::output()));
+        $activar = $this->correr_comando('diagnostico:embudo-propio', ['accion' => 'activar']);
+        $this->assertSame(0, $activar['codigo']);
+        $this->assertStringContainsString('activo', strtolower($activar['salida']));
         AdminSetting::flush_memo();
         $this->assertSame('1', (string) AdminSetting::get(self::CLAVE_INTERRUPTOR, null));
 
-        $this->assertSame(0, Artisan::call('diagnostico:embudo-propio', ['accion' => 'estado']));
-        $this->assertStringNotContainsString('apagado', strtolower(Artisan::output()));
+        $estado = $this->correr_comando('diagnostico:embudo-propio', ['accion' => 'estado']);
+        $this->assertSame(0, $estado['codigo']);
+        $this->assertStringNotContainsString('apagado', strtolower($estado['salida']));
 
-        $this->assertSame(1, Artisan::call('diagnostico:embudo-propio', ['accion' => 'cualquiera']));
+        $this->assertSame(1, $this->correr_comando('diagnostico:embudo-propio', ['accion' => 'cualquiera'])['codigo']);
     }
 
     /**
