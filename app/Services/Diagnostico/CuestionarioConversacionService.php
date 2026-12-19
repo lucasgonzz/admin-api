@@ -299,7 +299,7 @@ class CuestionarioConversacionService
      *
      * @param array<int, LeadCuestionario> $filas Los diagnósticos de la página.
      *
-     * @return array<int, array{primer_contacto: string|null, respondio: bool, sugerencia_lista: bool}> Indexado por id de diagnóstico.
+     * @return array<int, array{primer_contacto: string|null, respondio: bool, sugerencia_lista: bool, ultimo_mensaje_at: string|null}> Indexado por id de diagnóstico.
      */
     public function marcas_para_el_listado(array $filas): array
     {
@@ -326,8 +326,18 @@ class CuestionarioConversacionService
 
         /* 2 y 3. Teléfonos que escribieron (un entrante que no sea del historial sincronizado), por los últimos 10 dígitos para que valga cualquier forma de guardarlo. */
         $respondieron = [];
+        /* Fecha del último mensaje (entrante o saliente) de cada chat, por los últimos 10 dígitos. */
+        $ultimos_mensajes = [];
         $chats        = $this->conversaciones->personal_chats(array_values(array_unique($telefonos)));
         if ($chats !== []) {
+            $ultimos = DB::table('whatsapp_personal_messages')
+                ->whereIn('chat_telefono', $chats)
+                ->groupBy('chat_telefono')
+                ->selectRaw('chat_telefono, MAX(COALESCE(sent_at, created_at)) as ultimo')
+                ->get();
+            foreach ($ultimos as $ultimo) {
+                $ultimos_mensajes[$this->ultimos_diez_digitos((string) $ultimo->chat_telefono)] = Carbon::parse($ultimo->ultimo)->toIso8601String();
+            }
             $entrantes = DB::table('whatsapp_personal_messages')
                 ->whereIn('chat_telefono', $chats)
                 ->where('direccion', 'in')
@@ -355,6 +365,7 @@ class CuestionarioConversacionService
                 'primer_contacto'  => isset($primeros[$id]) ? $primeros[$id] : null,
                 'respondio'        => isset($respondieron[$this->ultimos_diez_digitos((string) $fila->telefono)]),
                 'sugerencia_lista' => isset($con_sugerencia[$id]),
+                'ultimo_mensaje_at' => isset($ultimos_mensajes[$this->ultimos_diez_digitos((string) $fila->telefono)]) ? $ultimos_mensajes[$this->ultimos_diez_digitos((string) $fila->telefono)] : null,
             ];
         }
 
