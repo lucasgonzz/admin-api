@@ -244,7 +244,7 @@ class CuestionarioEntrada
      *
      * @return array<string, string>
      */
-    private function atribucion_valida($atribucion, array $reglas, array &$ignorado): array
+    public function atribucion_valida($atribucion, array $reglas, array &$ignorado): array
     {
         if ($atribucion === null) {
             return [];
