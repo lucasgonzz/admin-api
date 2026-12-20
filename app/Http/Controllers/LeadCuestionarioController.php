@@ -63,7 +63,7 @@ class LeadCuestionarioController extends Controller
      *
      * @param Request $request Query string opcional: `resultado`, `pestana`, `desde`, `hasta`, `q`, `con_reunion`, `incluir_ensayos`, `page`, `per_page`.
      *
-     * @return JsonResponse 200 con `{cuestionarios, pagina, ultima_pagina, por_pagina, total, resumen, pestanas}`; 422 con `{errores: {campo: [mensaje]}}` si un parámetro es inválido.
+     * @return JsonResponse 200 con `{cuestionarios, pagina, ultima_pagina, por_pagina, total, resumen, pestanas, conversacion_habilitada, pestanas_sin_ver}`; 422 con `{errores: {campo: [mensaje]}}` si un parámetro es inválido.
      */
     public function listado(Request $request): JsonResponse
     {
@@ -82,6 +82,8 @@ class LeadCuestionarioController extends Controller
         /* Contadores de las tres pestañas (Nuevos, Buenos, No sirven): no dependen de la pestaña ni del resultado pedidos. */
         $respuesta['pestanas']                = $servicio->pestanas($validado['filtros']);
         $respuesta['conversacion_habilitada'] = $con_whatsapp;
+        /* Leads con un mensaje sin ver por pestaña (circulito rojo): sólo para quien ve la conversación; el resto, null. */
+        $respuesta['pestanas_sin_ver']        = $con_whatsapp ? $servicio->pestanas_sin_ver($validado['filtros']) : null;
 
         return response()->json($respuesta);
     }

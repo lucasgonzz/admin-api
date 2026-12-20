@@ -664,9 +664,10 @@ class ConversacionDelDiagnosticoTest extends BaseDeDiagnosticoWhatsapp
         }
         $this->assertCount(3, $por_id);
 
-        $this->assertSame(['primer_contacto' => 'enviado', 'respondio' => true, 'sugerencia_lista' => true], $por_id[(int) $filas['A']->id]['whatsapp']);
-        $this->assertSame(['primer_contacto' => null, 'respondio' => false, 'sugerencia_lista' => false], $por_id[(int) $filas['B']->id]['whatsapp']);
-        $this->assertSame(['primer_contacto' => 'programado', 'respondio' => false, 'sugerencia_lista' => false], $por_id[(int) $filas['C']->id]['whatsapp']);
+        // Se comparan sólo las tres marcas originales: el bloque `whatsapp` creció (ultimo_mensaje_at, ultimo_mensaje_direccion, sin_ver) y tiene sus propios tests.
+        $this->assertSame(['primer_contacto' => 'enviado', 'respondio' => true, 'sugerencia_lista' => true], \Illuminate\Support\Arr::only($por_id[(int) $filas['A']->id]['whatsapp'], ['primer_contacto', 'respondio', 'sugerencia_lista']));
+        $this->assertSame(['primer_contacto' => null, 'respondio' => false, 'sugerencia_lista' => false], \Illuminate\Support\Arr::only($por_id[(int) $filas['B']->id]['whatsapp'], ['primer_contacto', 'respondio', 'sugerencia_lista']));
+        $this->assertSame(['primer_contacto' => 'programado', 'respondio' => false, 'sugerencia_lista' => false], \Illuminate\Support\Arr::only($por_id[(int) $filas['C']->id]['whatsapp'], ['primer_contacto', 'respondio', 'sugerencia_lista']));
 
         $otro = $this->pedir_como_admin($this->crear_humano('Otro humano'), 'GET', $ruta, ['q' => 'Negocio MARCAS', 'per_page' => 50]);
         $otro->assertStatus(200);
