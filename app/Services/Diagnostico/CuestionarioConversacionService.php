@@ -12,6 +12,7 @@ use App\Services\Conversations\SubjectConversationsService;
 use App\Services\Cuestionario\CuestionarioMarcaService;
 use App\Services\Cuestionario\CuestionarioPresenter;
 use App\Services\WhatsappPersonal\WhatsappPersonalEnvioService;
+use App\Services\WhatsappPersonal\WhatsappPersonalLecturaService;
 use App\Services\WhatsappSessionWindowService;
 use App\Services\WhatsappWeb\WhatsappWebColaService;
 use Illuminate\Http\UploadedFile;
@@ -133,6 +134,15 @@ class CuestionarioConversacionService
     {
         $telefono = (string) $cuestionario->telefono;
         $pagina   = $this->conversaciones->personal_messages_for_phone($telefono, $cursor, $limite);
+
+        /* Abrir la conversación (primera página, sin `antes_de`) es «verla»: se mueve el cursor interno `leido_hasta` de los chats del teléfono para que el
+           listado deje de marcarlo sin ver. Paginar hacia atrás no lo toca. No se manda acuse de lectura a Meta (así Lucas sigue viendo sus tildes). */
+        if ($cursor === null) {
+            $lectura = app(WhatsappPersonalLecturaService::class);
+            foreach ($this->conversaciones->personal_chats([$telefono]) as $chat) {
+                $lectura->leer((string) $chat);
+            }
+        }
         $ventana  = (new WhatsappSessionWindowService())->window_state($telefono, WhatsappConfig::PROPOSITO_PERSONAL);
 
         $primer = WhatsappWebEnvio::query()
