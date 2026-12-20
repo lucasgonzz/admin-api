@@ -263,6 +263,8 @@ class EnvioSinPerdidasTest extends BaseDelCuestionario
             ['+34 612 345 678', 'no_argentino'],
             ['12345', 'revisar'],
             ['no tengo', 'vacio'],
+            ['15 2345 6789', 'sin_codigo_de_area'],
+            ['12 3456 7890', 'revisar'],
         ];
         foreach ($casos as $caso) {
             $respuesta = $this->enviar($this->cuerpo('calificado', ['whatsapp' => $caso[0]]));
@@ -395,6 +397,52 @@ class EnvioSinPerdidasTest extends BaseDelCuestionario
         $siguiente->assertStatus(429);
         $this->assertNotEmpty($siguiente->json('mensaje'), 'El 429 trae un mensaje para mostrar.');
         $this->assertStringContainsString('limite_ip', $this->bitacora());
+    }
+
+    /**
+     * Ronda 2. La bitácora no escribe el mensaje de una excepción (una QueryException trae el SQL con nombre, correo y teléfono): sólo su clase y su código.
+     * Se prueba con la excepción al registrar (503) y con la del primer contacto (201).
+     *
+     * @return void
+     */
+    public function test_la_bitacora_no_escribe_el_mensaje_de_las_excepciones(): void
+    {
+        $pii = 'SQLSTATE insert into leads (Raúl Benítez, raul@secreto.test, 3416854887)';
+
+        /* Falla al registrar. */
+        $falso = \Mockery::mock(\App\Services\Cuestionario\CuestionarioCalificacionService::class);
+        $falso->shouldReceive('registrar')->andThrow(new \RuntimeException($pii, 77));
+        $this->app->instance(\App\Services\Cuestionario\CuestionarioCalificacionService::class, $falso);
+        $this->enviar($this->cuerpo())->assertStatus(503);
+
+        $bitacora = $this->bitacora();
+        $this->assertStringContainsString('excepcion_al_registrar', $bitacora);
+        $this->assertStringContainsString('RuntimeException', $bitacora);
+        $this->assertStringContainsString('77', $bitacora);
+        $this->assertStringNotContainsString('Benítez', $bitacora);
+        $this->assertStringNotContainsString('secreto.test', $bitacora);
+        $this->assertStringNotContainsString('SQLSTATE', $bitacora);
+    }
+
+    /**
+     * Ronda 2. Igual para la excepción al programar el primer contacto: el envío sale 201 y la bitácora no trae el mensaje.
+     *
+     * @return void
+     */
+    public function test_la_bitacora_no_escribe_el_mensaje_del_primer_contacto_fallido(): void
+    {
+        $pii = 'SQLSTATE insert into whatsapp_web_envios (Raúl Benítez, raul@secreto.test)';
+        $falso = \Mockery::mock(\App\Services\Diagnostico\PrimerContactoService::class);
+        $falso->shouldReceive('programar_para')->andThrow(new \RuntimeException($pii, 88));
+        $this->app->instance(\App\Services\Diagnostico\PrimerContactoService::class, $falso);
+
+        $this->enviar($this->cuerpo())->assertStatus(201);
+
+        $bitacora = $this->bitacora();
+        $this->assertStringContainsString('primer_contacto_no_programado', $bitacora);
+        $this->assertStringContainsString('RuntimeException', $bitacora);
+        $this->assertStringNotContainsString('Benítez', $bitacora);
+        $this->assertStringNotContainsString('SQLSTATE', $bitacora);
     }
 
     /**

@@ -140,6 +140,23 @@ class EventosDelNavegadorTest extends BaseDelCuestionario
     }
 
     /**
+     * Ronda 2. Un cuerpo de más de 4096 bytes se descarta (204 y `evento_invalido`) sin decodificarlo, aunque sea un JSON válido.
+     *
+     * @return void
+     */
+    public function test_cuerpo_de_mas_de_4096_bytes_se_descarta(): void
+    {
+        $grande = json_encode(['tipo' => 'validacion', 'campo' => 'whatsapp', 'relleno' => str_repeat('x', 5000)]);
+        $this->assertGreaterThan(4096, strlen($grande));
+
+        $this->mandar_evento($grande)->assertStatus(204);
+
+        $bitacora = $this->bitacora();
+        $this->assertStringContainsString('evento_invalido', $bitacora);
+        $this->assertStringNotContainsString('evento_navegador', $bitacora);
+    }
+
+    /**
      * CA20. 30 por minuto por IP: el 31º es un 429.
      *
      * @return void

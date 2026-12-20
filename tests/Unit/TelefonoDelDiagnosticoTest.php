@@ -44,6 +44,13 @@ class TelefonoDelDiagnosticoTest extends TestCase
             '15 685 4887'                           => ['15 685 4887', null, 'sin_codigo_de_area'],
             '685-4887'                              => ['685-4887', null, 'sin_codigo_de_area'],
             '4 123-4567'                            => ['4 123-4567', null, 'sin_codigo_de_area'],
+            /* Enmienda del 20/12/2026 (regla 7b): el celular porteño «15 + 8 dígitos» sin el 11 no existe como número. */
+            '15 2345 6789'                          => ['15 2345 6789', null, 'sin_codigo_de_area'],
+            '15-2345-6789'                          => ['15-2345-6789', null, 'sin_codigo_de_area'],
+            '(15) 4123-4567'                        => ['(15) 4123-4567', null, 'sin_codigo_de_area'],
+            '1555551234'                            => ['1555551234', null, 'sin_codigo_de_area'],
+            '+54 15 5555 1234'                      => ['+54 15 5555 1234', null, 'sin_codigo_de_area'],
+            '12 3456 7890'                          => ['12 3456 7890', null, 'revisar'],
             '12345'                                 => ['12345', null, 'revisar'],
             '341 685 48877 1'                       => ['341 685 48877 1', null, 'revisar'],
             '4123456789'                            => ['4123456789', null, 'revisar'],
