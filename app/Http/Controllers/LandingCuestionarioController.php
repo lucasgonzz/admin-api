@@ -2,47 +2,57 @@
 
 namespace App\Http\Controllers;
 
-use App\Helpers\WhatsappNormalizer;
 use App\Models\LeadCuestionario;
 use App\Services\Cuestionario\CuestionarioCalificacionService;
+use App\Services\Cuestionario\CuestionarioBitacora;
 use App\Services\Cuestionario\CuestionarioCatalogo;
+use App\Services\Cuestionario\CuestionarioEntrada;
 use App\Services\Cuestionario\ReunionWebService;
-use App\Services\LeadAtribucionService;
+use App\Services\Cuestionario\TelefonoDelDiagnostico;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 
 /**
- * Los tres endpoints públicos del diagnóstico de comerciocity.com/diagnostico (misión formulario-calificacion-leads, 9/12/2026):
+ * Los endpoints públicos del diagnóstico de comerciocity.com/diagnostico (misión formulario-calificacion-leads, 9/12/2026):
  *
  *  - `POST api/landing/diagnostico`                  → {@see enviar()}   (C1: respuestas + contacto; el servidor clasifica);
+ *  - `POST api/landing/diagnostico/eventos`          → {@see evento()}   (C3: lo que le pasó a la persona en el navegador, a la bitácora; siempre 204);
  *  - `GET  api/landing/diagnostico/{uuid}/turnos`    → {@see turnos()}   (C2: turnos de la videollamada con Lucas, sólo de un calificado);
  *  - `POST api/landing/diagnostico/{uuid}/reserva`   → {@see reservar()} (C3: reserva del turno).
  *
  * Este controlador SÓLO valida y arma el contexto del navegador; la lógica está en `App\Services\Cuestionario\*` (el controlador de la agenda de la
  * landing, `LandingAgendaController`, es el modelo de este).
  *
- * 🔴 POR QUÉ SE VALIDA ACÁ (y no sólo en la página): son endpoints PÚBLICOS, sin credenciales; la página es un cliente más y nadie puede confiar en lo
- * que mande. La validación es la única defensa contra claves de más (puerta para escribir columnas que nadie pensó exponer), valores fuera del catálogo
- * (que falsearían la clasificación), teléfonos que no son celulares argentinos y bots. En este orden, todo antes de tocar la base:
- *   1. Lista blanca estricta de claves, arriba y dentro de `respuestas` y `atribucion`: cualquier otra → 422. Incluye `resultado`: el resultado
- *      lo calcula el servidor y un cliente que lo manda es un cliente que intenta falsearlo.
- *   2. Honeypot `sitio_web` y `abierto_hace_ms` (un formulario completo en menos de {@see config('cuestionario.abierto_minimo_ms')} no lo llenó una
- *      persona): 422 GENÉRICO, sin decir qué filtro saltó, para no enseñarle al bot qué corregir.
- *   3. Validación estricta de cada campo, con los mensajes en castellano para quien completa.
+ * 🔴 ENTRADA TOLERANTE (misión diagnostico-sin-perdidas, 20/12/2026): son endpoints PÚBLICOS y la página es un cliente más, pero un 422 mudo por un detalle que la
+ * persona no puede ver ni corregir hacía perder diagnósticos reales. Por eso `enviar()` ya NO rechaza por claves de más (incluida `resultado`: lo calcula el servidor),
+ * honeypot, tiempo de apertura, largo o saltos de línea del nombre y el negocio, correo inválido o atribución inválida: {@see CuestionarioEntrada} lo ignora, lo limpia o
+ * lo descarta, y {@see CuestionarioBitacora} lo anota en `storage/logs/diagnostico.log`. Sólo se pide corregir (422 `{mensaje, errores:{campo:[msg]}}`) lo que la persona
+ * puede corregir: nombre, negocio, WhatsApp (contrato C2, {@see TelefonoDelDiagnostico}) y las seis respuestas. El honeypot lleno guarda el diagnóstico pero NO programa el
+ * primer contacto automático.
+ *
+ * Un mismo envío repetido (encabezado opcional `X-Diagnostico-Envio`, un UUID) no duplica nada: devuelve ESE mismo cuerpo con 201. Sin el encabezado (la landing vieja) se
+ * comporta como siempre.
  *
  * `fbp`, `fbc` y `event_source_url` son datos de MEDICIÓN, opcionales y que la persona no ve ni corrige: si vienen fuera de formato se DESCARTAN EN
  * SILENCIO y el envío sigue (un 422 por una cookie rota le tiraría el diagnóstico a una persona por algo que no es suyo).
  */
 class LandingCuestionarioController extends Controller
 {
-    /** Claves admitidas en el cuerpo del envío (contrato C1 con la landing). */
-    const CLAVES_ADMITIDAS = [
-        'respuestas', 'nombre', 'negocio', 'whatsapp', 'email', 'atribucion',
-        'fbp', 'fbc', 'event_source_url', 'sitio_web', 'abierto_hace_ms', 'version',
-    ];
+    /** Prefijo del lock que serializa un mismo envío (`X-Diagnostico-Envio`). */
+    const LOCK_DEL_ENVIO = 'diag-envio:';
+
+    /** Prefijo de la caché con la respuesta de un envío ya atendido. */
+    const RESPUESTA_DEL_ENVIO = 'diag-envio-resp:';
+
+    /** Cuánto se recuerda la respuesta de un envío (horas). */
+    const HORAS_DEL_ENVIO = 24;
+
+    /** Cuánto espera un envío si otro con el mismo id está en curso, antes de contestar 503 `reintentar`. */
+    const ESPERA_DEL_LOCK_SEGUNDOS = 5;
 
     /** Claves admitidas en el cuerpo de la reserva (contrato C3 con la landing). */
     const CLAVES_DE_LA_RESERVA = ['inicio', 'dia', 'franja', 'fbp', 'fbc', 'event_source_url'];
@@ -53,94 +63,152 @@ class LandingCuestionarioController extends Controller
     /**
      * `POST /api/landing/diagnostico`.
      *
+     * Orden: (1) si trae `X-Diagnostico-Envio`, toma el lock de ese envío y, si ya se atendió, devuelve el mismo cuerpo sin escribir; (2) limpia la entrada
+     * (ignora lo que sobra, pide corregir lo corregible); (3) con errores, 422 sin escribir; (4) registra y, con 201, guarda el cuerpo para el envío repetido.
+     * Cada cosa que se ignora, se rechaza o falla queda en la bitácora `diagnostico.log`.
+     *
      * @param Request                         $request
      * @param CuestionarioCalificacionService $service
+     * @param CuestionarioEntrada             $entrada
      *
      * @return JsonResponse
      */
-    public function enviar(Request $request, CuestionarioCalificacionService $service): JsonResponse
+    public function enviar(Request $request, CuestionarioCalificacionService $service, CuestionarioEntrada $entrada): JsonResponse
     {
-        $cuerpo = $request->all();
+        /* El id del envío (si la landing es la nueva): hace idempotente el reintento de un envío que sí llegó pero cuya respuesta se perdió. */
+        $envio_id = CuestionarioEntrada::envio_id_valido((string) $request->header('X-Diagnostico-Envio', ''));
 
-        /* 1. Lista blanca de claves: arriba, dentro de `respuestas` y dentro de `atribucion`. */
-        if (array_diff(array_keys($cuerpo), self::CLAVES_ADMITIDAS)) {
-            return $this->campos_no_admitidos();
-        }
-        $preguntas = CuestionarioCatalogo::valores_permitidos();
-        if (isset($cuerpo['respuestas']) && is_array($cuerpo['respuestas']) && array_diff(array_keys($cuerpo['respuestas']), array_keys($preguntas))) {
-            return $this->campos_no_admitidos();
-        }
-        $reglas_atribucion = LeadAtribucionService::reglas_de_los_datos();
-        if (isset($cuerpo['atribucion']) && is_array($cuerpo['atribucion'])
-            && array_diff(array_keys($cuerpo['atribucion']), array_keys($reglas_atribucion))) {
-            return $this->campos_no_admitidos();
+        if ($envio_id === null) {
+            return $this->atender_el_envio($request, $service, $entrada, null);
         }
 
-        /* 2. Anti-bot: honeypot lleno o formulario completado demasiado rápido (o sin ese dato). */
-        if (array_key_exists('sitio_web', $cuerpo) && $cuerpo['sitio_web'] !== null
-            && (! is_string($cuerpo['sitio_web']) || trim($cuerpo['sitio_web']) !== '')) {
-            return $this->rechazo_generico('honeypot');
-        }
-        $abierto = isset($cuerpo['abierto_hace_ms']) && is_scalar($cuerpo['abierto_hace_ms'])
-            ? filter_var($cuerpo['abierto_hace_ms'], FILTER_VALIDATE_INT)
-            : false;
-        if ($abierto === false || $abierto < (int) config('cuestionario.abierto_minimo_ms', 2500)) {
-            return $this->rechazo_generico('abierto_hace_ms');
-        }
+        $lock = Cache::lock(self::LOCK_DEL_ENVIO . $envio_id, 20);
+        if (! $this->esperar_el_lock($lock, self::ESPERA_DEL_LOCK_SEGUNDOS)) {
+            CuestionarioBitacora::anotar('lock_del_envio_ocupado', ['envio_id' => $envio_id]);
 
-        /* 3. Cada campo, con los mensajes para la persona. */
-        $reglas = [
-            /* Sin caracteres de control: el nombre va como variable de la plantilla de WhatsApp y Meta rechaza un parámetro con salto de línea. */
-            'nombre'     => ['required', 'string', 'min:2', 'max:80', 'not_regex:/[\x00-\x1F\x7F]/'],
-            'negocio'    => ['required', 'string', 'min:1', 'max:120', 'not_regex:/[\x00-\x1F\x7F]/'],
-            'whatsapp'   => ['required', 'string', 'max:30'],
-            'email'      => ['nullable', 'string', 'email:filter', 'max:120'],
-            'version'    => ['nullable', 'string', 'max:10'],
-            'respuestas' => ['required', 'array'],
-            'atribucion' => ['nullable', 'array'],
-        ];
-        foreach ($preguntas as $pregunta => $valores) {
-            $reglas['respuestas.' . $pregunta] = ['required', 'string', 'in:' . implode(',', $valores)];
+            return response()->json(['codigo' => 'reintentar', 'mensaje' => 'Estamos registrando este mismo envío. Probá de nuevo en unos segundos.'], 503);
         }
-        foreach ($reglas_atribucion as $campo => $regla) {
-            $reglas['atribucion.' . $campo] = $regla;
-        }
-
-        $validador = Validator::make($cuerpo, $reglas, self::mensajes(), self::nombres_de_los_campos());
-
-        $validador->after(function ($v) use ($cuerpo) {
-            /* Celular argentino: +549 y diez dígitos después de normalizar (el mismo normalizador con el que se guarda y se busca el teléfono). */
-            if (isset($cuerpo['whatsapp']) && is_string($cuerpo['whatsapp'])
-                && ! preg_match('/^\+549\d{10}$/', WhatsappNormalizer::normalize($cuerpo['whatsapp']))) {
-                $v->errors()->add('whatsapp', 'Revisá el WhatsApp: tiene que ser un celular de Argentina con código de área.');
-            }
-        });
-
-        if ($validador->fails()) {
-            return response()->json([
-                'mensaje' => 'Revisá los datos marcados.',
-                'errores' => $validador->errors()->toArray(),
-            ], 422);
-        }
-
-        $datos = $validador->validated();
-        /* Los espacios de más adentro del nombre, colapsados (los de los bordes ya los saca TrimStrings). */
-        $datos['nombre']     = trim((string) preg_replace('/\s+/u', ' ', (string) $datos['nombre']));
-        $datos['negocio']    = trim((string) preg_replace('/\s+/u', ' ', (string) $datos['negocio']));
-        $datos['atribucion'] = LeadAtribucionService::sin_vacios(isset($datos['atribucion']) && is_array($datos['atribucion']) ? $datos['atribucion'] : []);
 
         try {
-            $resultado = $service->registrar($datos, $this->contexto_web($request, $cuerpo));
+            return $this->atender_el_envio($request, $service, $entrada, $envio_id);
+        } finally {
+            $lock->release();
+        }
+    }
 
-            return response()->json($resultado['cuerpo'], $resultado['http']);
+    /**
+     * Atiende un envío ya con el lock del `envio_id` tomado (si lo trae): lo repetido devuelve lo guardado; si no, limpia, valida y registra.
+     *
+     * @param Request                         $request
+     * @param CuestionarioCalificacionService $service
+     * @param CuestionarioEntrada             $entrada
+     * @param string|null                     $envio_id Id del envío o null (landing vieja: sin idempotencia).
+     *
+     * @return JsonResponse
+     */
+    private function atender_el_envio(Request $request, CuestionarioCalificacionService $service, CuestionarioEntrada $entrada, ?string $envio_id): JsonResponse
+    {
+        /* Un envío repetido: el mismo cuerpo de la primera vez, con 201, sin escribir nada. */
+        if ($envio_id !== null) {
+            $guardado = Cache::get(self::RESPUESTA_DEL_ENVIO . $envio_id);
+            if (is_array($guardado)) {
+                CuestionarioBitacora::anotar('envio_repetido', ['envio_id' => $envio_id], 'info');
+
+                return response()->json($guardado, 201);
+            }
+        }
+
+        $cuerpo = $request->all();
+        $limpio = $entrada->limpiar($cuerpo);
+
+        /* Lo que se ignoró, descartó o sólo es una señal: a la bitácora, nunca un 422. */
+        foreach ($limpio['ignorado'] as $motivo => $detalle) {
+            CuestionarioBitacora::anotar($motivo, ['detalle' => $detalle, 'telefono' => isset($limpio['datos']['whatsapp']) ? $limpio['datos']['whatsapp'] : '']);
+        }
+        if ($limpio['honeypot_lleno']) {
+            CuestionarioBitacora::anotar('honeypot_lleno', ['telefono' => isset($limpio['datos']['whatsapp']) ? $limpio['datos']['whatsapp'] : '']);
+        }
+
+        /* Lo que la persona sí puede corregir: 422 con un mensaje por campo y sin escribir. */
+        if (! empty($limpio['errores'])) {
+            CuestionarioBitacora::anotar('validacion_rechazada', ['errores' => $limpio['motivos']]);
+
+            return response()->json(['mensaje' => 'Revisá los datos marcados.', 'errores' => $limpio['errores']], 422);
+        }
+
+        try {
+            $resultado = $service->registrar($limpio['datos'], $this->contexto_web($request, $cuerpo), ['sin_primer_contacto' => $limpio['honeypot_lleno']]);
         } catch (\Throwable $e) {
             /* Lo único que puede llegar acá es lo que falló al escribir lo básico (la fila y el lead): no quedó nada escrito. */
             Log::error('Cuestionario: no se pudo registrar el diagnóstico.', ['error' => $e->getMessage()]);
+            CuestionarioBitacora::anotar('excepcion_al_registrar', ['error' => get_class($e) . ': ' . $e->getMessage()], 'error');
 
             return response()->json([
-                'mensaje' => 'No pudimos guardar tus respuestas en este momento. Probá de nuevo en unos segundos o escribinos por WhatsApp.',
+                'mensaje' => 'No pudimos guardar tus respuestas en este momento. Probá de nuevo en unos segundos.',
             ], 503);
         }
+
+        if ($resultado['http'] === 201) {
+            CuestionarioBitacora::anotar('registrado', [
+                'uuid'      => isset($resultado['cuerpo']['uuid']) ? $resultado['cuerpo']['uuid'] : '',
+                'resultado' => isset($resultado['cuerpo']['resultado']) ? $resultado['cuerpo']['resultado'] : '',
+                'telefono'  => $limpio['datos']['whatsapp'],
+            ], 'info');
+            if ($envio_id !== null) {
+                Cache::put(self::RESPUESTA_DEL_ENVIO . $envio_id, $resultado['cuerpo'], now()->addHours(self::HORAS_DEL_ENVIO));
+            }
+        } else {
+            /* 429 por el tope global de la hora, o 503 `reintentar` por el lock del teléfono. */
+            CuestionarioBitacora::anotar($resultado['http'] === 429 ? 'limite_global' : 'lock_del_telefono', ['http' => $resultado['http'], 'telefono' => $limpio['datos']['whatsapp']]);
+        }
+
+        return response()->json($resultado['cuerpo'], $resultado['http']);
+    }
+
+    /**
+     * `POST /api/landing/diagnostico/eventos` (C3): lo que le pasó a la persona en el navegador (un campo que no pasó la validación, un envío que falló, un
+     * reintento que salió, un borrador restaurado). Va a la bitácora SIN datos personales y se contesta siempre 204 sin cuerpo, también con un cuerpo inválido: el
+     * navegador no tiene nada que hacer con un error y no escribe nada en la base.
+     *
+     * @param Request             $request
+     * @param CuestionarioEntrada $entrada
+     *
+     * @return \Illuminate\Http\Response
+     */
+    public function evento(Request $request, CuestionarioEntrada $entrada)
+    {
+        $evento = $entrada->limpiar_evento((string) $request->getContent());
+
+        if ($evento === null) {
+            CuestionarioBitacora::anotar('evento_invalido', ['bytes' => strlen((string) $request->getContent())]);
+        } else {
+            CuestionarioBitacora::anotar('evento_navegador', $evento, 'info');
+        }
+
+        return response()->noContent();
+    }
+
+    /**
+     * Toma el lock esperando hasta `$segundos`. No usa `Lock::block()`: ese mide la espera con el reloj de Carbon, que un test con la hora fija congela y la espera
+     * no terminaría nunca; acá se mide con `microtime()` (mismo criterio que `CuestionarioCalificacionService`).
+     *
+     * @param \Illuminate\Contracts\Cache\Lock $lock
+     * @param int                                $segundos Cuánto esperar como máximo (0 = un solo intento).
+     *
+     * @return bool true si quedó tomado.
+     */
+    private function esperar_el_lock($lock, int $segundos): bool
+    {
+        $limite = microtime(true) + max(0, $segundos);
+
+        do {
+            if ($lock->get()) {
+                return true;
+            }
+            usleep(100000);
+        } while (microtime(true) < $limite);
+
+        return false;
     }
 
     /**
@@ -362,23 +430,6 @@ class LandingCuestionarioController extends Controller
     private function campos_no_admitidos(): JsonResponse
     {
         return response()->json(['mensaje' => 'Hay campos no admitidos.', 'errores' => new \stdClass()], 422);
-    }
-
-    /**
-     * El 422 de los filtros anti-bot: no dice qué filtro saltó (queda en el log).
-     *
-     * @param string $motivo
-     *
-     * @return JsonResponse
-     */
-    private function rechazo_generico(string $motivo): JsonResponse
-    {
-        Log::channel('daily')->info('Cuestionario: envío rechazado por el filtro anti-bot.', ['motivo' => $motivo]);
-
-        return response()->json([
-            'mensaje' => 'No pudimos tomar tus respuestas. Probá de nuevo en unos segundos.',
-            'errores' => new \stdClass(),
-        ], 422);
     }
 
     /**

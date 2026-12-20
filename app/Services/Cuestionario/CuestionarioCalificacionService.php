@@ -85,10 +85,12 @@ class CuestionarioCalificacionService
      * @param array<string, mixed>       $datos        Validados por el controlador: `respuestas`, `nombre`, `negocio`, `whatsapp`, `email` (puede faltar),
      *                                                 `atribucion` (sin vacíos) y `version` (opcional).
      * @param array<string, string>|null $contexto_web IP, user agent, fbp, fbc y URL de la página (para los eventos de Meta).
+     * @param array<string, mixed>       $opciones     Opcional. `sin_primer_contacto` (bool): el campo oculto anti-bot llegó lleno; se guarda igual pero NO se programa el
+     *                                                 primer contacto automático y queda un aviso en el hilo (misión diagnostico-sin-perdidas, 20/12/2026).
      *
      * @return array{http: int, cuerpo: array<string, mixed>} 201 con `uuid`, `resultado`, `meta_eventos` y `ensayo`; 429 con `mensaje` si se alcanzó el tope global.
      */
-    public function registrar(array $datos, ?array $contexto_web): array
+    public function registrar(array $datos, ?array $contexto_web, array $opciones = []): array
     {
         if ($this->tope_global_alcanzado()) {
             return [
@@ -140,9 +142,15 @@ class CuestionarioCalificacionService
         /* Primer contacto automático por WhatsApp Web (misión diagnostico-whatsapp-auto, 13/12/2026): deja la fila programada (o descartada con su
            motivo). Es accesorio: la persona ya quedó registrada, así que un fallo acá se anota y el 201 sale igual. */
         try {
-            app(PrimerContactoService::class)->programar_para($fila);
+            if (! empty($opciones['sin_primer_contacto'])) {
+                /* Honeypot lleno: nada de WhatsApp automático a un número que puede ser de un desconocido; queda el aviso para que Lucas lo revise. */
+                $this->dejar_la_sospecha_en_el_hilo($lead);
+            } else {
+                app(PrimerContactoService::class)->programar_para($fila);
+            }
         } catch (\Throwable $e) {
             Log::warning('Cuestionario: no se pudo programar el primer contacto por WhatsApp Web.', ['cuestionario_id' => $fila->id, 'error' => $e->getMessage()]);
+            CuestionarioBitacora::anotar('primer_contacto_no_programado', ['cuestionario_id' => $fila->id, 'error' => $e->getMessage()], 'error');
         }
 
         Log::info('Cuestionario: diagnóstico web registrado.', [
@@ -663,6 +671,31 @@ class CuestionarioCalificacionService
 
             return null;
         }
+    }
+
+    /**
+     * Deja en el hilo del lead el aviso de que el campo oculto anti-bot llegó lleno y por eso no se mandó el primer WhatsApp automático.
+     *
+     * @param Lead|null $lead El lead del diagnóstico (null en un descalificado sin lead: no hay hilo donde dejarlo).
+     *
+     * @return void
+     */
+    private function dejar_la_sospecha_en_el_hilo(?Lead $lead): void
+    {
+        if ($lead === null) {
+            return;
+        }
+
+        LeadMessage::create([
+            'lead_id'               => $lead->id,
+            'sender'                => 'sistema',
+            'content'               => 'Ojo: el campo oculto anti-bot llegó lleno. No se mandó el primer WhatsApp automático: revisá si es una persona.',
+            'status'                => 'enviado',
+            'is_followup'           => false,
+            'is_status_event'       => true,
+            'requiere_verificacion' => false,
+            'sent_at'               => AppTime::now(),
+        ]);
     }
 
     /**
