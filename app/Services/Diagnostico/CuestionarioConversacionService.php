@@ -577,9 +577,9 @@ class CuestionarioConversacionService
             }
         }
 
-        /* Sale en 1 minuto si cae dentro de la franja 08:30–21:30; si no, a la próxima apertura. Vale 6 horas desde que sale. */
+        /* Sale en el momento, a cualquier hora. Vale 6 horas desde que sale. */
         $ahora                    = Carbon::now();
-        $salida                   = $this->primer_contacto->ajustar_a_la_franja($ahora->copy()->addMinute());
+        $salida                   = $ahora->copy();
         $envio->estado            = WhatsappWebEnvio::ESTADO_PROGRAMADO;
         $envio->programado_para   = $salida;
         $envio->vence_at          = $salida->copy()->addHours(PrimerContactoService::HORAS_DE_VIGENCIA);
@@ -711,8 +711,8 @@ class CuestionarioConversacionService
     }
 
     /**
-     * Deja el texto en la cola de WhatsApp Web (origen `admin`) para que lo escriba el worker: programado para ya (o, fuera de la franja 08:30–21:30, para la próxima
-     * apertura) y vigente 6 horas desde que sale.
+     * Deja el texto en la cola de WhatsApp Web (origen `admin`) para que lo escriba el worker: programado para ya, a cualquier hora, y vigente 6 horas desde que sale
+     * (el worker lo toma antes que cualquier primer contacto automático que esté esperando).
      *
      * Es idempotente por `op` (hallazgo F3 de la ronda 2):
      *  - si ya hay un envío de este diagnóstico con esa `op` (en cualquier estado) se devuelve ESE envío (202, mismo cuerpo) y no se crea otro: sirve para
@@ -788,8 +788,8 @@ class CuestionarioConversacionService
             return ['status' => 202, 'body' => ['canal' => 'whatsapp_web', 'envio' => $this->presentar_envio($repetido)]];
         }
 
-        /* Fuera de la franja 08:30–21:30 (hora de Argentina) el envío espera a la próxima apertura; vale 6 horas desde que sale. */
-        $salida = $this->primer_contacto->ajustar_a_la_franja($ahora);
+        /* Lo que manda Lucas sale en el momento, a cualquier hora (19/12/2026): no espera la franja 08:30–21:30; vale 6 horas desde que sale. */
+        $salida = $ahora->copy();
 
         $envio = WhatsappWebEnvio::query()->create([
             'uuid'                 => (string) Str::uuid(),

@@ -103,65 +103,55 @@ class Ronda2ConversacionTest extends BaseDeDiagnosticoWhatsapp
     // ---------------------------------------------------------------------------------------------
 
     /**
-     * F2: a las 22:30 el envío queda para mañana a las 08:30 y vence 6 horas después (14:30); a las 03:00, para hoy a las 08:30; a las 15:00 sale ya. La
-     * respuesta 202 y el GET traen ese `programado_para`, y el worker no lo reclama antes de tiempo.
+     * F2 (cambiado el 19/12/2026 por pedido de Lucas): el envío manual por WhatsApp Web sale en el momento, a cualquier hora, y vence 6 horas
+     * después. La respuesta 202 y el GET traen ese `programado_para`.
      *
      * @return void
      */
-    public function test_f2_envio_manual_respeta_la_franja(): void
+    public function test_f2_envio_manual_sale_en_el_momento_a_cualquier_hora(): void
     {
-        $casos = [
-            ['2026-12-12 22:30:00', '2026-12-13 08:30:00', '2026-12-13 14:30:00'],
-            ['2026-12-12 03:00:00', '2026-12-12 08:30:00', '2026-12-12 14:30:00'],
-            ['2026-12-12 15:00:00', '2026-12-12 15:00:00', '2026-12-12 21:00:00'],
-            ['2026-12-12 08:30:00', '2026-12-12 08:30:00', '2026-12-12 14:30:00'],
-            ['2026-12-12 21:30:00', '2026-12-12 21:30:00', '2026-12-13 03:30:00'],
-            ['2026-12-12 21:30:30', '2026-12-13 08:30:00', '2026-12-13 14:30:00'],
-        ];
+        $horas = ['2026-12-12 22:30:00', '2026-12-12 03:00:00', '2026-12-12 15:00:00', '2026-12-12 21:30:30'];
 
-        foreach ($casos as $indice => $caso) {
+        foreach ($horas as $indice => $hora) {
             $this->fijar_ahora('2026-12-12 10:00:00');
             $telefono     = '+54934155588' . (20 + $indice);
             $cuestionario = $this->cuestionario_con_ventana_cerrada($telefono);
-            $this->fijar_ahora($caso[0]);
+            $this->fijar_ahora($hora);
 
             $respuesta = $this->enviar_texto_como_lucas($cuestionario, ['burbujas' => ['Hola, te escribo'], 'op' => 'op-franja-000' . $indice]);
 
             $respuesta->assertStatus(202);
             $fila = DB::table('whatsapp_web_envios')->where('id', $respuesta->json('envio.id'))->first();
-            $this->assertSame($caso[1], $this->momento_de($fila->programado_para)->format('Y-m-d H:i:s'), 'programado_para a las ' . $caso[0]);
-            $this->assertSame($caso[2], $this->momento_de($fila->vence_at)->format('Y-m-d H:i:s'), 'vence_at a las ' . $caso[0]);
-            $this->assertSame($caso[1], $this->momento_de($respuesta->json('envio.programado_para'))->setTimezone(self::ZONA)->format('Y-m-d H:i:s'), 'La respuesta 202 trae la hora real.');
+            $this->assertSame($hora, $this->momento_de($fila->programado_para)->format('Y-m-d H:i:s'), 'programado_para a las ' . $hora);
+            $this->assertSame(Carbon::parse($hora, self::ZONA)->addHours(6)->format('Y-m-d H:i:s'), $this->momento_de($fila->vence_at)->format('Y-m-d H:i:s'), 'vence_at a las ' . $hora);
+            $this->assertSame($hora, $this->momento_de($respuesta->json('envio.programado_para'))->setTimezone(self::ZONA)->format('Y-m-d H:i:s'), 'La respuesta 202 trae la hora real.');
 
             $leido = $this->leer_conversacion($cuestionario)->json('envios_web.0.programado_para');
-            $this->assertSame($caso[1], $this->momento_de($leido)->setTimezone(self::ZONA)->format('Y-m-d H:i:s'), 'El GET trae la misma hora.');
+            $this->assertSame($hora, $this->momento_de($leido)->setTimezone(self::ZONA)->format('Y-m-d H:i:s'), 'El GET trae la misma hora.');
         }
     }
 
     /**
-     * F2: de noche el worker no reclama el envío manual hasta que abre la franja.
+     * El worker reclama el envío manual de noche, sin esperar la apertura de la franja.
      *
      * @return void
      */
-    public function test_f2_el_worker_no_lo_reclama_de_noche(): void
+    public function test_f2_el_worker_lo_reclama_de_noche(): void
     {
         $cuestionario = $this->cuestionario_con_ventana_cerrada();
         $this->fijar_ahora('2026-12-12 22:30:00');
         $this->enviar_texto_como_lucas($cuestionario, ['burbujas' => ['Hola'], 'op' => 'op-noche-00001'])->assertStatus(202);
 
-        $this->fijar_ahora('2026-12-12 23:30:00');
-        $this->assertNull($this->como_worker('POST', 'whatsapp-web-envios/reclamar', ['worker' => 'lucas-pc'])->json('envio'));
-
-        $this->fijar_ahora('2026-12-13 08:31:00');
+        $this->fijar_ahora('2026-12-12 22:31:00');
         $this->assertIsArray($this->como_worker('POST', 'whatsapp-web-envios/reclamar', ['worker' => 'lucas-pc'])->json('envio'));
     }
 
     /**
-     * F2: «volver a programar» de noche también espera la apertura (mañana 08:30, vigente hasta las 14:30); dentro de la franja sale en 1 minuto.
+     * «Volver a programar» de noche también sale en el momento, vigente 6 horas.
      *
      * @return void
      */
-    public function test_f2_reprogramar_respeta_la_franja(): void
+    public function test_f2_reprogramar_sale_en_el_momento(): void
     {
         $cuestionario = $this->cuestionario_con_ventana_cerrada();
         $id           = (int) $cuestionario->id;
@@ -179,16 +169,8 @@ class Ronda2ConversacionTest extends BaseDeDiagnosticoWhatsapp
         $respuesta = $this->pedir_como_admin($this->lucas, 'POST', '/api/admin/cuestionarios/' . $id . '/envios-web/' . $envio . '/reprogramar');
         $respuesta->assertStatus(200);
         $fila = DB::table('whatsapp_web_envios')->where('id', $envio)->first();
-        $this->assertSame('2026-12-13 08:30:00', $this->momento_de($fila->programado_para)->format('Y-m-d H:i:s'));
-        $this->assertSame('2026-12-13 14:30:00', $this->momento_de($fila->vence_at)->format('Y-m-d H:i:s'));
-
-        /* Dentro de la franja: 1 minuto después, 6 horas de vigencia. */
-        $this->fijar_ahora('2026-12-13 15:00:00');
-        DB::table('whatsapp_web_envios')->where('id', $envio)->update(['estado' => 'fallo']);
-        $this->pedir_como_admin($this->lucas, 'POST', '/api/admin/cuestionarios/' . $id . '/envios-web/' . $envio . '/reprogramar')->assertStatus(200);
-        $fila = DB::table('whatsapp_web_envios')->where('id', $envio)->first();
-        $this->assertSame('2026-12-13 15:01:00', $this->momento_de($fila->programado_para)->format('Y-m-d H:i:s'));
-        $this->assertSame('2026-12-13 21:01:00', $this->momento_de($fila->vence_at)->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-12-12 22:30:00', $this->momento_de($fila->programado_para)->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-12-13 04:30:00', $this->momento_de($fila->vence_at)->format('Y-m-d H:i:s'));
     }
 
     // ---------------------------------------------------------------------------------------------
