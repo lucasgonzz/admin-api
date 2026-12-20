@@ -214,6 +214,44 @@ class CuestionarioListadoService
     }
 
     /**
+     * Cuántos diagnósticos de cada pestaña tienen un mensaje del lead sin ver (misión diag-ultimo-mensaje). Respeta ensayos, fechas y búsqueda e
+     * ignora resultado, reunión y pestaña, igual que {@see pestanas()}; cuenta todos los diagnósticos de cada pestaña, no sólo los de la página.
+     *
+     * Cantidad fija de consultas: una trae los chats sin ver (un conjunto chico) y, sólo si hay alguno, otra trae `telefono` y `marca` de los diagnósticos;
+     * se cruzan en PHP por los últimos 10 dígitos del teléfono. Cada diagnóstico cuenta una vez.
+     *
+     * @param array<string, mixed> $filtros Filtros ya validados.
+     *
+     * @return array{nuevos: int, buenos: int, no_sirven: int}
+     */
+    public function pestanas_sin_ver(array $filtros): array
+    {
+        $cuenta = ['nuevos' => 0, 'buenos' => 0, 'no_sirven' => 0];
+
+        /* Los chats con un mensaje sin ver (últimos 10 dígitos). Sin ninguno no hace falta mirar los diagnósticos. */
+        $sin_ver = app(CuestionarioConversacionService::class)->chats_sin_ver();
+        if ($sin_ver === []) {
+            return $cuenta;
+        }
+
+        foreach ($this->consulta_base($filtros)->toBase()->get(['telefono', 'marca']) as $fila) {
+            $diez = substr((string) preg_replace('/\D+/', '', (string) $fila->telefono), -10);
+            if (! isset($sin_ver[$diez])) {
+                continue;
+            }
+            if ($fila->marca === LeadCuestionario::MARCA_BUENO) {
+                $cuenta['buenos']++;
+            } elseif ($fila->marca === LeadCuestionario::MARCA_NO_SIRVE) {
+                $cuenta['no_sirven']++;
+            } else {
+                $cuenta['nuevos']++;
+            }
+        }
+
+        return $cuenta;
+    }
+
+    /**
      * Las cifras de las tarjetas, en UNA consulta agregada. Ignora el filtro de resultado (D4 del plan) y cuenta envíos, no personas:
      * por eso suma `personas` (teléfonos distintos).
      *
