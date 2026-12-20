@@ -130,6 +130,10 @@ Route::get('landing/precios', [\App\Http\Controllers\LandingPreciosController::c
 Route::post('landing/diagnostico', [\App\Http\Controllers\LandingCuestionarioController::class, 'enviar'])
     ->withoutMiddleware('throttle:api')
     ->middleware('throttle:landing-diagnostico');
+/* Eventos del navegador del diagnóstico (misión diagnostico-sin-perdidas, 20/12/2026; contrato C3): fire-and-forget, siempre 204, sólo a la bitácora. */
+Route::post('landing/diagnostico/eventos', [\App\Http\Controllers\LandingCuestionarioController::class, 'evento'])
+    ->withoutMiddleware('throttle:api')
+    ->middleware('throttle:landing-diagnostico-eventos');
 Route::get('landing/diagnostico/{uuid}/turnos', [\App\Http\Controllers\LandingCuestionarioController::class, 'turnos'])
     ->withoutMiddleware('throttle:api')
     ->middleware('throttle:landing-diagnostico-turnos');

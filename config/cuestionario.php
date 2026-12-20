@@ -14,8 +14,9 @@
 
 return [
 
-    /* Tope por IP de `POST landing/diagnostico`: cuenta TODOS los pedidos, también los rechazados (ver `RouteServiceProvider`). */
-    'envios_por_hora' => 10,
+    /* Tope por IP de `POST landing/diagnostico`: cuenta TODOS los pedidos, también los rechazados (ver `RouteServiceProvider`). Sube de 10 a 60 (misión
+       diagnostico-sin-perdidas, 20/12/2026): las redes móviles argentinas hacen CGNAT, muchas personas comparten una IP, y la landing nueva reintenta. */
+    'envios_por_hora' => 60,
 
     /* Tope GLOBAL de cuestionarios escritos por hora, sumando todas las IP (un bot con muchas IP no llena la base de leads falsos). */
     'envios_globales_por_hora' => 120,
@@ -24,8 +25,9 @@ return [
     'turnos_por_minuto' => 30,
     'reservas_por_hora' => 10,
 
-    /* Anti-spam: un formulario completo antes de esto (desde que se abrió la página) no lo llenó una persona. */
-    'abierto_minimo_ms' => 2500,
+    /* Throttle por IP de `POST landing/diagnostico/eventos` (lo que reporta el navegador del diagnóstico). Se sacó `abierto_minimo_ms`: el tiempo de apertura ya no
+       rechaza, sólo queda anotado en la bitácora (ver `CuestionarioEntrada::APERTURA_RAPIDA_MS`). */
+    'eventos_por_minuto' => 30,
 
     /* Admin dueño de la tarjeta del calificado cuando no hay `lead_reunion_admin_id` guardado: Lucas, el admin 1. */
     'dueno_admin_id' => 1,

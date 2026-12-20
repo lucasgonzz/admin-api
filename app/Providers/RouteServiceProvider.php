@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Services\Cuestionario\CuestionarioBitacora;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Foundation\Support\Providers\RouteServiceProvider as ServiceProvider;
 use Illuminate\Http\Request;
@@ -121,10 +122,21 @@ class RouteServiceProvider extends ServiceProvider
            validación: un bot que prueba cuerpos gasta su cupo. Los topes se leen de `config/cuestionario.php` en cada pedido (los tests los pisan).
            Al pasarse, 429 con `mensaje` (la landing lo muestra), no el `message` genérico de Laravel. */
         RateLimiter::for('landing-diagnostico', function (Request $request) {
-            return Limit::perHour(max(1, (int) config('cuestionario.envios_por_hora', 10)))
+            return Limit::perHour(max(1, (int) config('cuestionario.envios_por_hora', 60)))
                 ->by('landing-diagnostico:' . $request->ip())
                 ->response(function (Request $request, array $headers) {
+                    /* El 429 por IP queda en la bitácora del diagnóstico (misión diagnostico-sin-perdidas, 20/12/2026): antes cortaba a una persona sin dejar rastro. */
+                    CuestionarioBitacora::anotar('limite_ip', ['limite_por_hora' => (int) config('cuestionario.envios_por_hora', 60)]);
+
                     return response()->json(['mensaje' => 'Hiciste muchos intentos seguidos. Esperá un rato y probá de nuevo, o escribinos por WhatsApp.'], 429, $headers);
+                });
+        });
+        /* Eventos que reporta el navegador del diagnóstico (misión diagnostico-sin-perdidas): fire-and-forget, 30 por minuto por IP. */
+        RateLimiter::for('landing-diagnostico-eventos', function (Request $request) {
+            return Limit::perMinute(max(1, (int) config('cuestionario.eventos_por_minuto', 30)))
+                ->by('landing-diagnostico-eventos:' . $request->ip())
+                ->response(function (Request $request, array $headers) {
+                    return response()->json(['mensaje' => 'Demasiados eventos seguidos.'], 429, $headers);
                 });
         });
         RateLimiter::for('landing-diagnostico-turnos', function (Request $request) {

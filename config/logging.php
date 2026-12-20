@@ -85,6 +85,18 @@ return [
             'level' => env('LOG_LEVEL', 'debug'),
         ],
 
+        /*
+         * Bitácora del diagnóstico de la landing (misión diagnostico-sin-perdidas, 20/12/2026): cada cosa que se ignora, se rechaza o falla en
+         * `POST api/landing/diagnostico` (y lo que reporta el navegador) queda acá, en un archivo propio. El nivel es `debug` FIJO y NO sale de
+         * `LOG_LEVEL`: ninguna configuración del servidor puede apagar este rastro (el canal `daily` sí la sigue, y por eso antes no había rastro de los
+         * rechazos de nivel info).
+         */
+        'diagnostico' => [
+            'driver' => 'single',
+            'path' => storage_path('logs/diagnostico.log'),
+            'level' => 'debug',
+        ],
+
         'slack' => [
             'driver' => 'slack',
             'url' => env('LOG_SLACK_WEBHOOK_URL'),

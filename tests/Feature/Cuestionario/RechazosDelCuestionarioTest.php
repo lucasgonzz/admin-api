@@ -32,30 +32,33 @@ class RechazosDelCuestionarioTest extends BaseDelCuestionario
     }
 
     /**
-     * CA2. El servidor ignora lo que diga el cliente sobre el resultado: unas respuestas que descalifican, con una clave extra
-     * `resultado: "calificado"`, son un 422 (clave desconocida) y no escriben nada; el mismo POST sin esa clave da 201 y
-     * `resultado: "descalificado"`.
+     * CA2 (contrato cambiado el 20/12/2026, misión diagnostico-sin-perdidas). El servidor ignora lo que diga el cliente sobre el resultado: unas respuestas que descalifican, con una clave extra
+     * `resultado: "calificado"`, ya NO son un 422 (antes sí, clave desconocida): se guardan con el resultado que calcula el servidor
+     * (`descalificado`), y la clave de más se ignora, tanto arriba como adentro de `respuestas`.
      *
      * @return void
      */
-    public function test_clave_resultado_del_cliente_da_422(): void
+    public function test_clave_resultado_del_cliente_se_ignora(): void
     {
-        $antes = $this->foto();
-
+        /* contrato cambiado el 20/12/2026, misión diagnostico-sin-perdidas: antes esto era un 422. */
         $con_resultado = $this->cuerpo('descalificado', ['resultado' => 'calificado']);
-        $this->enviar($con_resultado)->assertStatus(422)->assertJsonStructure(['errores']);
-        $this->assertSame($antes, $this->foto(), 'Un 422 no escribe nada.');
-
-        $sin_resultado = $this->cuerpo('descalificado');
-        $this->assertArrayNotHasKey('resultado', $sin_resultado);
-        $respuesta = $this->enviar($sin_resultado);
+        $respuesta = $this->enviar($con_resultado);
         $respuesta->assertStatus(201);
         $this->assertSame('descalificado', $respuesta->json('resultado'), 'El resultado lo calcula el servidor con las respuestas.');
 
-        /* Tampoco se cuela por adentro de `respuestas`. */
+        $sin_resultado = $this->cuerpo('descalificado');
+        $this->assertArrayNotHasKey('resultado', $sin_resultado);
+        $otra = $this->enviar($sin_resultado);
+        $otra->assertStatus(201);
+        $this->assertSame('descalificado', $otra->json('resultado'));
+
+        /* Tampoco se cuela por adentro de `respuestas`: se ignora y el resultado sigue siendo el del servidor. */
         $adentro = $this->cuerpo('descalificado');
         $adentro['respuestas']['resultado'] = 'calificado';
-        $this->enviar($adentro)->assertStatus(422);
+        $dentro = $this->enviar($adentro);
+        $dentro->assertStatus(201);
+        $this->assertSame('descalificado', $dentro->json('resultado'));
+        $this->assertArrayNotHasKey('resultado', (array) json_decode((string) $this->fila_del_cuestionario((string) $dentro->json('uuid'))->respuestas, true));
     }
 
     /**
@@ -138,8 +141,8 @@ class RechazosDelCuestionarioTest extends BaseDelCuestionario
     }
 
     /**
-     * CA7. Un teléfono que no es un celular argentino (fijo, extranjero, corto o con letras) es 422 en `whatsapp`, y un móvil bien
-     * escrito de varias maneras se acepta.
+     * CA7 (contrato cambiado el 20/12/2026, misión diagnostico-sin-perdidas). Un teléfono que no es un celular argentino (fijo, extranjero, corto o con letras) sigue siendo 422 en `whatsapp`, pero ahora
+     * con el mensaje exacto de su motivo (contrato C2); un móvil bien escrito de varias maneras se acepta.
      *
      * @return void
      */
@@ -147,10 +150,19 @@ class RechazosDelCuestionarioTest extends BaseDelCuestionario
     {
         $antes = $this->foto();
 
-        foreach (['+1 415 555 2671', '4 123-4567', '12345', 'no tengo', '+34 612 345 678'] as $malo) {
+        /* contrato cambiado el 20/12/2026, misión diagnostico-sin-perdidas: cada uno trae el mensaje de su motivo. */
+        $mensajes = [
+            '+1 415 555 2671' => 'Por ahora sólo podemos escribirte a un celular de Argentina. Escribilo con el código de área, por ejemplo 341 685 4887.',
+            '+34 612 345 678' => 'Por ahora sólo podemos escribirte a un celular de Argentina. Escribilo con el código de área, por ejemplo 341 685 4887.',
+            '4 123-4567'      => 'Falta el código de área. Escribilo adelante del número, por ejemplo 341 685 4887 o 11 2345 6789.',
+            '12345'           => 'Revisá el número: tiene que quedar el código de área y el número, 10 dígitos en total, por ejemplo 341 685 4887 o 11 2345 6789.',
+            'no tengo'        => 'Escribí tu WhatsApp.',
+        ];
+        foreach ($mensajes as $malo => $mensaje) {
             $respuesta = $this->enviar($this->cuerpo('calificado', ['whatsapp' => $malo]));
             $respuesta->assertStatus(422);
             $this->assertStringContainsString('whatsapp', implode(',', array_keys((array) $respuesta->json('errores'))), "«{$malo}»: el error tiene que apuntar a whatsapp.");
+            $this->assertSame($mensaje, $respuesta->json('errores.whatsapp.0'), "«{$malo}»: el mensaje es el de su motivo.");
         }
 
         /* Sin teléfono: es obligatorio. */
@@ -166,8 +178,9 @@ class RechazosDelCuestionarioTest extends BaseDelCuestionario
     }
 
     /**
-     * CA7. Datos de contacto: el nombre (2 a 80, sin caracteres de control) y el negocio (1 a 120) son obligatorios, y el mail es opcional
-     * pero, si viene, tiene que ser un mail.
+     * CA7 (contrato cambiado el 20/12/2026, misión diagnostico-sin-perdidas). Datos de contacto: el nombre y el negocio son obligatorios (el negocio vacío sigue siendo 422) y el mail es opcional. Ya NO
+     * se rechaza por el largo, por un nombre de una letra, por un salto de línea ni por un mail mal escrito: se limpia, se recorta o se descarta y el
+     * diagnóstico se guarda (201).
      *
      * @return void
      */
@@ -175,14 +188,16 @@ class RechazosDelCuestionarioTest extends BaseDelCuestionario
     {
         $antes = $this->foto();
 
-        $this->enviar($this->cuerpo('calificado', ['nombre' => 'R']))->assertStatus(422);
-        $this->enviar($this->cuerpo('calificado', ['nombre' => str_repeat('a', 81)]))->assertStatus(422);
-        $this->enviar($this->cuerpo('calificado', ['nombre' => "Raúl\nBenítez"]))->assertStatus(422);
         $this->enviar($this->cuerpo('calificado', ['negocio' => '']))->assertStatus(422);
-        $this->enviar($this->cuerpo('calificado', ['negocio' => str_repeat('n', 121)]))->assertStatus(422);
-        $this->enviar($this->cuerpo('calificado', ['email' => 'esto-no-es-un-mail']))->assertStatus(422);
 
         $this->assertSame($antes, $this->foto(), 'Ningún rechazo escribe.');
+
+        /* contrato cambiado el 20/12/2026, misión diagnostico-sin-perdidas: antes eran 422. */
+        $this->enviar($this->cuerpo('calificado', ['nombre' => 'R']))->assertStatus(201);
+        $this->enviar($this->cuerpo('calificado', ['nombre' => str_repeat('a', 81)]))->assertStatus(201);
+        $this->enviar($this->cuerpo('calificado', ['nombre' => "Raúl\nBenítez"]))->assertStatus(201);
+        $this->enviar($this->cuerpo('calificado', ['negocio' => str_repeat('n', 121)]))->assertStatus(201);
+        $this->enviar($this->cuerpo('calificado', ['email' => 'esto-no-es-un-mail']))->assertStatus(201);
 
         /* El mail es opcional. */
         $sin_mail = $this->cuerpo();
@@ -191,77 +206,80 @@ class RechazosDelCuestionarioTest extends BaseDelCuestionario
     }
 
     /**
-     * CA7. El honeypot lleno o una página abierta hace menos de `abierto_minimo_ms` (2500) o sin ese dato es un 422 GENÉRICO (no dice
-     * qué filtro saltó, así que el bot no aprende nada) y no escribe. Con el honeypot vacío y tiempo de sobra, pasa.
+     * CA7 (contrato cambiado el 20/12/2026, misión diagnostico-sin-perdidas). El honeypot lleno y una página abierta hace menos de 2500 ms (o sin ese dato) YA NO rechazan: todos son 201 y el diagnóstico se
+     * guarda. El honeypot lleno además NO programa el primer contacto automático (un bot con un celular real haría que el WhatsApp personal de Lucas le
+     * escriba a un desconocido).
      *
      * @return void
      */
     public function test_honeypot_y_tiempo(): void
     {
-        $antes = $this->foto();
-
+        /* contrato cambiado el 20/12/2026, misión diagnostico-sin-perdidas: antes eran 422 genéricos. */
         $lleno = $this->enviar($this->cuerpo('calificado', ['sitio_web' => 'https://spam.example']));
-        $lleno->assertStatus(422);
+        $lleno->assertStatus(201);
 
         $rapido = $this->enviar($this->cuerpo('calificado', ['abierto_hace_ms' => 1000]));
-        $rapido->assertStatus(422);
+        $rapido->assertStatus(201);
 
         $sin_tiempo = $this->cuerpo();
         unset($sin_tiempo['abierto_hace_ms']);
-        $this->enviar($sin_tiempo)->assertStatus(422);
+        $this->enviar($sin_tiempo)->assertStatus(201);
 
-        $this->enviar($this->cuerpo('calificado', ['abierto_hace_ms' => 'mucho']))->assertStatus(422);
-
-        /* Genérico: los dos filtros contestan igual (mismo mensaje y sin errores por campo que delaten cuál saltó). */
-        $this->assertSame($lleno->json('mensaje'), $rapido->json('mensaje'), 'El rechazo del anti-bot no dice qué filtro saltó.');
-        $this->assertEmpty((array) $lleno->json('errores'), 'Sin errores por campo en el rechazo del anti-bot.');
-        $this->assertEmpty((array) $rapido->json('errores'), 'Sin errores por campo en el rechazo del anti-bot.');
-
-        $this->assertSame($antes, $this->foto(), 'Ningún rechazo escribe.');
+        $this->enviar($this->cuerpo('calificado', ['abierto_hace_ms' => 'mucho']))->assertStatus(201);
 
         $this->enviar($this->cuerpo('calificado', ['sitio_web' => '']))->assertStatus(201);
+
+        /* El honeypot lleno guarda la ficha pero no programa el primer contacto; el que llegó rápido (sin honeypot) sí lo programa. */
+        $fila_del_bot = $this->fila_del_cuestionario((string) $lleno->json('uuid'));
+        $this->assertNotNull($fila_del_bot, 'El diagnóstico con el honeypot lleno se guarda.');
+        $this->assertSame(0, (int) \Illuminate\Support\Facades\DB::table('whatsapp_web_envios')->where('lead_cuestionario_id', $fila_del_bot->id)->count(), 'Sin primer contacto para el honeypot lleno.');
+        $fila_rapida = $this->fila_del_cuestionario((string) $rapido->json('uuid'));
+        $this->assertSame(1, (int) \Illuminate\Support\Facades\DB::table('whatsapp_web_envios')->where('lead_cuestionario_id', $fila_rapida->id)->count(), 'Con el honeypot vacío el primer contacto se programa.');
     }
 
     /**
-     * CA7. La lista de claves es estricta: una clave desconocida en `atribucion` o arriba es 422, y no se guarda nada. Una de la
-     * lista blanca (`utm_source`, `campaign_id`, `ad_id`, `fbclid`...) pasa.
+     * CA7 (contrato cambiado el 20/12/2026, misión diagnostico-sin-perdidas). Una clave desconocida en `atribucion` o arriba ya NO es un 422: se ignora y se guarda el diagnóstico SIN ella. Un valor de la
+     * lista blanca que no pasa su regla (un id de Meta con letras) se descarta solo.
      *
      * @return void
      */
     public function test_clave_desconocida_en_atribucion(): void
     {
-        $antes = $this->foto();
-
+        /* contrato cambiado el 20/12/2026, misión diagnostico-sin-perdidas: antes eran 422. */
         $en_atribucion = $this->cuerpo();
         $en_atribucion['atribucion']['mi_campo_inventado'] = 'x';
-        $this->enviar($en_atribucion)->assertStatus(422);
+        $con_clave_rara = $this->enviar($en_atribucion);
+        $con_clave_rara->assertStatus(201);
+        $this->assertArrayNotHasKey('mi_campo_inventado', (array) json_decode((string) $this->fila_del_cuestionario((string) $con_clave_rara->json('uuid'))->atribucion, true));
 
         $arriba = $this->cuerpo('calificado', ['rol' => 'admin']);
-        $this->enviar($arriba)->assertStatus(422);
+        $this->enviar($arriba)->assertStatus(201);
 
-        /* Un id numérico de Meta con letras no pasa la regla de la atribución. */
+        /* Un id numérico de Meta con letras no pasa la regla de la atribución: se descarta ese campo. */
         $mal_id = $this->cuerpo();
         $mal_id['atribucion']['ad_id'] = 'abc';
-        $this->enviar($mal_id)->assertStatus(422);
-
-        $this->assertSame($antes, $this->foto(), 'Ningún rechazo escribe.');
+        $con_mal_id = $this->enviar($mal_id);
+        $con_mal_id->assertStatus(201);
+        $this->assertArrayNotHasKey('ad_id', (array) json_decode((string) $this->fila_del_cuestionario((string) $con_mal_id->json('uuid'))->atribucion, true));
 
         $this->enviar($this->cuerpo())->assertStatus(201);
     }
 
     /**
-     * CA7. Tope por IP: `cuestionario.envios_por_hora` (10). El pedido 11 de la misma IP en la hora es un 429 con un `mensaje`, aunque
-     * esté perfecto, y no escribe nada. Los pedidos que se rechazan por validación también gastan el cupo de la IP.
+     * CA7 (contrato cambiado el 20/12/2026, misión diagnostico-sin-perdidas). Tope por IP: `cuestionario.envios_por_hora` (60: las IP de las redes móviles argentinas las comparten muchas personas). El
+     * pedido 61 de la misma IP en la hora es un 429 con un `mensaje`, aunque esté perfecto, y no escribe nada. Los pedidos que se rechazan por validación
+     * también gastan el cupo de la IP.
      *
      * @return void
      */
     public function test_tope_por_ip(): void
     {
-        $this->assertSame(10, config('cuestionario.envios_por_hora'), 'El tope por IP del contrato es 10 por hora.');
+        /* contrato cambiado el 20/12/2026, misión diagnostico-sin-perdidas: antes eran 10 por hora. */
+        $this->assertSame(60, config('cuestionario.envios_por_hora'), 'El tope por IP del contrato es 60 por hora.');
 
         $invalido = $this->cuerpo();
         unset($invalido['respuestas']);
-        for ($i = 1; $i <= 10; $i++) {
+        for ($i = 1; $i <= 60; $i++) {
             $this->enviar($invalido)->assertStatus(422);
         }
         $antes = $this->foto();
@@ -293,7 +311,7 @@ class RechazosDelCuestionarioTest extends BaseDelCuestionario
     }
 
     /**
-     * CA7 (resumen). Cada tipo de rechazo, uno por uno y con el tope por IP bien alto, deja EXACTAMENTE lo mismo que había: ni fila
+     * CA7 (resumen; contrato cambiado el 20/12/2026, misión diagnostico-sin-perdidas). Cada tipo de rechazo que sigue existiendo (falta una respuesta, valor fuera del catálogo, teléfono extranjero), uno por uno y con el tope por IP bien alto, deja EXACTAMENTE lo mismo que había: ni fila
      * del cuestionario, ni lead, ni mensaje en ningún hilo.
      *
      * @return void
@@ -312,14 +330,9 @@ class RechazosDelCuestionarioTest extends BaseDelCuestionario
         $fuera_de_catalogo['respuestas']['personas'] = '5';
         $malos['valor fuera del catálogo'] = $fuera_de_catalogo;
 
+        /* contrato cambiado el 20/12/2026, misión diagnostico-sin-perdidas: el honeypot lleno, la apertura rápida, la clave `resultado` y la atribución con clave rara ya no se rechazan (se guardan
+           ignorando lo que sobra): sólo siguen siendo 422 lo que la persona puede corregir. */
         $malos['teléfono extranjero']  = $this->cuerpo('calificado', ['whatsapp' => '+1 415 555 2671']);
-        $malos['honeypot lleno']       = $this->cuerpo('calificado', ['sitio_web' => 'spam']);
-        $malos['abierto hace 1 s']     = $this->cuerpo('calificado', ['abierto_hace_ms' => 1000]);
-        $malos['resultado del cliente'] = $this->cuerpo('calificado', ['resultado' => 'calificado']);
-
-        $atribucion_rara = $this->cuerpo();
-        $atribucion_rara['atribucion']['otra_cosa'] = 'x';
-        $malos['atribución con clave rara'] = $atribucion_rara;
 
         $antes = $this->foto();
         foreach ($malos as $cual => $cuerpo) {
