@@ -43,6 +43,9 @@ class CuestionarioEntrada
     /** Campos que puede nombrar un evento del navegador (contrato C3). */
     const CAMPOS_DE_EVENTO = ['nombre', 'negocio', 'whatsapp', 'email', 'respuestas'];
 
+    /** Tamaño máximo (bytes) del cuerpo de un evento del navegador. */
+    const MAXIMO_DE_BYTES_DEL_EVENTO = 4096;
+
     /** Formato del id de envío (`X-Diagnostico-Envio`): un UUID, sin más exigencia que los caracteres y el largo. */
     const FORMATO_DEL_ENVIO_ID = '/^[0-9a-f-]{36}$/i';
 
@@ -172,6 +175,11 @@ class CuestionarioEntrada
      */
     public function limpiar_evento(string $contenido): ?array
     {
+        /* Un evento legítimo pesa unos cientos de bytes: lo más grande se descarta sin decodificarlo. */
+        if (strlen($contenido) > self::MAXIMO_DE_BYTES_DEL_EVENTO) {
+            return null;
+        }
+
         $recibido = json_decode($contenido, true);
         if (! is_array($recibido) || ! isset($recibido['tipo']) || ! is_string($recibido['tipo']) || ! in_array($recibido['tipo'], self::TIPOS_DE_EVENTO, true)) {
             return null;

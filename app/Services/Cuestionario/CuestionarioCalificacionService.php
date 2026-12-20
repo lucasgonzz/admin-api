@@ -150,7 +150,7 @@ class CuestionarioCalificacionService
             }
         } catch (\Throwable $e) {
             Log::warning('Cuestionario: no se pudo programar el primer contacto por WhatsApp Web.', ['cuestionario_id' => $fila->id, 'error' => $e->getMessage()]);
-            CuestionarioBitacora::anotar('primer_contacto_no_programado', ['cuestionario_id' => $fila->id, 'error' => $e->getMessage()], 'error');
+            CuestionarioBitacora::anotar('primer_contacto_no_programado', ['cuestionario_id' => $fila->id, 'excepcion' => get_class($e), 'codigo' => $e->getCode()], 'error');
         }
 
         Log::info('Cuestionario: diagnóstico web registrado.', [

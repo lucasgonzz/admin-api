@@ -98,7 +98,11 @@ class TelefonoDelDiagnostico
 
         /* 7. Diez dígitos que empiezan con 1, 2 o 3 es un celular con código de área; entre 6 y 9 le falta el código de área. */
         $largo = strlen($digitos);
-        if ($largo === 10 && in_array($digitos[0], ['1', '2', '3'], true)) {
+        if ($largo === 10 && strpos($digitos, '15') === 0) {
+            /* Enmienda 7b (20/12/2026): «15 + 8 dígitos» es el celular porteño sin el 11; no existe como número, hay que pedir el código de área. */
+            return self::rechazo('sin_codigo_de_area');
+        }
+        if ($largo === 10 && (strpos($digitos, '11') === 0 || in_array($digitos[0], ['2', '3'], true))) {
             return ['telefono' => '+549' . $digitos, 'motivo' => null];
         }
         if ($largo >= 6 && $largo <= 9) {

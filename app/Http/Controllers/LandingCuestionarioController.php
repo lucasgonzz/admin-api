@@ -141,7 +141,7 @@ class LandingCuestionarioController extends Controller
         } catch (\Throwable $e) {
             /* Lo único que puede llegar acá es lo que falló al escribir lo básico (la fila y el lead): no quedó nada escrito. */
             Log::error('Cuestionario: no se pudo registrar el diagnóstico.', ['error' => $e->getMessage()]);
-            CuestionarioBitacora::anotar('excepcion_al_registrar', ['error' => get_class($e) . ': ' . $e->getMessage()], 'error');
+            CuestionarioBitacora::anotar('excepcion_al_registrar', ['excepcion' => get_class($e), 'codigo' => $e->getCode()], 'error'); /* Sin el mensaje: una QueryException trae el SQL con datos personales. */
 
             return response()->json([
                 'mensaje' => 'No pudimos guardar tus respuestas en este momento. Probá de nuevo en unos segundos.',
