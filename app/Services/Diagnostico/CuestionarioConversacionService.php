@@ -299,7 +299,7 @@ class CuestionarioConversacionService
      *
      * @param array<int, LeadCuestionario> $filas Los diagnósticos de la página.
      *
-     * @return array<int, array{primer_contacto: string|null, respondio: bool, sugerencia_lista: bool, ultimo_mensaje_at: string|null}> Indexado por id de diagnóstico.
+     * @return array<int, array{primer_contacto: string|null, respondio: bool, sugerencia_lista: bool, ultimo_mensaje_at: string|null, ultimo_mensaje_direccion: string|null, sin_ver: bool}> Indexado por id de diagnóstico.
      */
     public function marcas_para_el_listado(array $filas): array
     {
@@ -328,16 +328,35 @@ class CuestionarioConversacionService
         $respondieron = [];
         /* Fecha del último mensaje (entrante o saliente) de cada chat, por los últimos 10 dígitos. */
         $ultimos_mensajes = [];
+        /* Dirección (`in` / `out`) del último mensaje de cada chat, por los últimos 10 dígitos. */
+        $direcciones = [];
+        /* Últimos 10 dígitos de los chats con un mensaje del lead sin ver. */
+        $sin_ver = [];
         $chats        = $this->conversaciones->personal_chats(array_values(array_unique($telefonos)));
         if ($chats !== []) {
-            $ultimos = DB::table('whatsapp_personal_messages')
+            $fecha_del_ultimo = DB::table('whatsapp_personal_messages')
                 ->whereIn('chat_telefono', $chats)
                 ->groupBy('chat_telefono')
-                ->selectRaw('chat_telefono, MAX(COALESCE(sent_at, created_at)) as ultimo')
-                ->get();
-            foreach ($ultimos as $ultimo) {
+                ->selectRaw('chat_telefono, MAX(COALESCE(sent_at, created_at)) as ultimo');
+            foreach ((clone $fecha_del_ultimo)->get() as $ultimo) {
                 $ultimos_mensajes[$this->ultimos_diez_digitos((string) $ultimo->chat_telefono)] = Carbon::parse($ultimo->ultimo)->toIso8601String();
             }
+
+            /* Dirección del último mensaje de cada chat: se cruza el mensaje con la fecha más nueva del chat; si hay empate de fecha manda el de id más alto
+               (el orden por id hace que el último que se asigna al arreglo sea el más nuevo). */
+            $mensajes_ultimos = DB::table('whatsapp_personal_messages as m')
+                ->joinSub($fecha_del_ultimo, 'u', function ($union) {
+                    $union->on('u.chat_telefono', '=', 'm.chat_telefono')
+                        ->whereRaw('u.ultimo = COALESCE(m.sent_at, m.created_at)');
+                })
+                ->orderBy('m.id')
+                ->get(['m.chat_telefono', 'm.direccion']);
+            foreach ($mensajes_ultimos as $mensaje) {
+                $direcciones[$this->ultimos_diez_digitos((string) $mensaje->chat_telefono)] = $mensaje->direccion === 'in' ? 'in' : 'out';
+            }
+
+            /* Chats cuyo último mensaje es un entrante real que Lucas todavía no vio. */
+            $sin_ver = $this->chats_sin_ver($chats);
             $entrantes = DB::table('whatsapp_personal_messages')
                 ->whereIn('chat_telefono', $chats)
                 ->where('direccion', 'in')
@@ -361,15 +380,49 @@ class CuestionarioConversacionService
         $marcas = [];
         foreach ($filas as $fila) {
             $id          = (int) $fila->id;
+            $diez        = $this->ultimos_diez_digitos((string) $fila->telefono);
             $marcas[$id] = [
                 'primer_contacto'  => isset($primeros[$id]) ? $primeros[$id] : null,
                 'respondio'        => isset($respondieron[$this->ultimos_diez_digitos((string) $fila->telefono)]),
                 'sugerencia_lista' => isset($con_sugerencia[$id]),
                 'ultimo_mensaje_at' => isset($ultimos_mensajes[$this->ultimos_diez_digitos((string) $fila->telefono)]) ? $ultimos_mensajes[$this->ultimos_diez_digitos((string) $fila->telefono)] : null,
+                'ultimo_mensaje_direccion' => isset($direcciones[$diez]) ? $direcciones[$diez] : null,
+                'sin_ver'          => isset($sin_ver[$diez]),
             ];
         }
 
         return $marcas;
+    }
+
+    /**
+     * Los chats del número personal con un mensaje del lead que Lucas todavía no vio, con UNA consulta.
+     *
+     * Un chat está «sin ver» cuando su último mensaje (entrante o saliente) es un entrante real —`last_inbound_at` no nulo y no anterior a
+     * `last_message_at`; el historial sincronizado no mueve `last_inbound_at`— y `leido_hasta` es null o anterior a ese entrante. Si Lucas respondió
+     * después, el último es saliente y el chat deja de estar sin ver.
+     *
+     * @param array<int, string>|null $chats Teléfonos de chat a mirar; null mira todos (el conjunto de chats sin ver es chico).
+     *
+     * @return array<string, true> Últimos 10 dígitos del teléfono => true.
+     */
+    public function chats_sin_ver(?array $chats = null): array
+    {
+        $consulta = DB::table('whatsapp_personal_chats')
+            ->whereNotNull('last_inbound_at')
+            ->whereColumn('last_inbound_at', '>=', 'last_message_at')
+            ->where(function ($sin_cursor) {
+                $sin_cursor->whereNull('leido_hasta')->orWhereColumn('leido_hasta', '<', 'last_inbound_at');
+            });
+        if ($chats !== null) {
+            $consulta->whereIn('chat_telefono', $chats);
+        }
+
+        $salida = [];
+        foreach ($consulta->pluck('chat_telefono') as $chat) {
+            $salida[$this->ultimos_diez_digitos((string) $chat)] = true;
+        }
+
+        return $salida;
     }
 
     // ---------------------------------------------------------------------------------------------
