@@ -91,6 +91,8 @@ class WhatsappWebColaService
                     ->where('estado', WhatsappWebEnvio::ESTADO_PROGRAMADO)
                     ->where('programado_para', '<=', $ahora->toDateTimeString())
                     ->where('vence_at', '>', $ahora->toDateTimeString())
+                    /* El primer contacto automático va último: lo que Lucas manda a mano y la confirmación de una reunión no esperan detrás de él. */
+                    ->orderByRaw("CASE WHEN origen = 'primer_contacto' THEN 1 ELSE 0 END")
                     ->orderBy('programado_para')
                     ->orderBy('id');
                 if (! $con_primer_contacto) {

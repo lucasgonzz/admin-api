@@ -587,7 +587,7 @@ class ConversacionDelDiagnosticoTest extends BaseDeDiagnosticoWhatsapp
 
             $fila = DB::table('whatsapp_web_envios')->where('id', $envio)->first();
             $this->assertSame('programado', $fila->estado);
-            $this->assertEqualsWithDelta(1, $this->minutos_entre(Carbon::now(), $this->momento_de($fila->programado_para)), 0.5, 'Sale en 1 minuto.');
+            $this->assertEqualsWithDelta(0, $this->minutos_entre(Carbon::now(), $this->momento_de($fila->programado_para)), 0.5, 'Sale en el momento.');
             $this->assertEqualsWithDelta(360, $this->minutos_entre(Carbon::now(), $this->momento_de($fila->vence_at)), 2, 'Vigente por 6 horas más.');
         }
 

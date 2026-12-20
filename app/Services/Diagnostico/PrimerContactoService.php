@@ -13,7 +13,7 @@ use Illuminate\Support\Str;
  * Cuándo y a quién se le programa el primer contacto automático por WhatsApp Web (misión diagnostico-whatsapp-auto, 13/12/2026).
  *
  * Al guardarse un diagnóstico, {@see programar_para()} deja una fila en `whatsapp_web_envios` (origen `primer_contacto`) con las cuatro
- * burbujas de {@see PrimerContactoCatalogo}, para salir entre 8 y 15 minutos después (de noche, a la mañana siguiente). Si Lucas ya le
+ * burbujas de {@see PrimerContactoCatalogo}, para salir en el momento, a cualquier hora. Si Lucas ya le
  * escribió, si el lead ya escribió primero o si ya hay otro primer contacto reciente a ese teléfono, la fila nace en un estado final y no
  * sale nada. El que manda es el worker de lucas-pc: reclama la fila cuando llega su hora ({@see \App\Services\WhatsappWeb\WhatsappWebColaService}).
  */
@@ -82,10 +82,11 @@ class PrimerContactoService
         $ahora  = Carbon::now(self::ZONA);
         $estado = $this->estado_inicial($telefono, $ahora);
 
+        /* Sale en el momento (Lucas, 19/12/2026): sin demora y sin esperar la franja horaria; el worker lo toma en su próxima vuelta. */
         $programado_para = null;
         $vence_at        = null;
         if ($estado === WhatsappWebEnvio::ESTADO_PROGRAMADO) {
-            $programado_para = $this->calcular_programado_para($ahora);
+            $programado_para = $ahora->copy();
             $vence_at        = $programado_para->copy()->addHours(self::HORAS_DE_VIGENCIA);
         }
 
@@ -102,38 +103,6 @@ class PrimerContactoService
             'programado_para'      => $programado_para,
             'vence_at'             => $vence_at,
         ]);
-    }
-
-    /**
-     * Cuándo sale el primer contacto: 8 a 15 minutos después de `$ahora` si cae entre las 08:30 y las 21:30 (hora de Argentina); si no,
-     * a las 09:00 (más 0 a 20 minutos) de la mañana que corresponda: hoy si todavía no son las 08:30, mañana si ya pasó el horario.
-     *
-     * @param Carbon        $ahora Momento en que se guardó el diagnóstico.
-     * @param callable|null $azar  Fuente de azar `callable(int $min, int $max): int` (por defecto `random_int`); los tests la fijan.
-     *
-     * @return Carbon Momento programado, en hora de Argentina.
-     */
-    public function calcular_programado_para(Carbon $ahora, ?callable $azar = null): Carbon
-    {
-        $azar  = $azar !== null ? $azar : 'random_int';
-        $ahora = $ahora->copy()->setTimezone(self::ZONA);
-
-        $candidato = $ahora->copy()->addMinutes((int) call_user_func($azar, 8, 15));
-
-        /* Segundos desde la medianoche de su día: así 21:30:00 entra y 21:30:40 no. */
-        $segundos_del_dia = ((int) $candidato->format('G') * 3600) + ((int) $candidato->format('i') * 60) + (int) $candidato->format('s');
-        if ($segundos_del_dia >= self::DESDE_MINUTO_DEL_DIA * 60 && $segundos_del_dia <= self::HASTA_MINUTO_DEL_DIA * 60) {
-            return $candidato;
-        }
-
-        /* Fuera de horario: el horario de «mañana a las 09:00» depende de la hora a la que se guardó, no de la del candidato. */
-        $minuto_actual = ((int) $ahora->format('G') * 60) + (int) $ahora->format('i');
-        $dia           = $ahora->copy()->startOfDay();
-        if ($minuto_actual >= self::DESDE_MINUTO_DEL_DIA) {
-            $dia->addDay();
-        }
-
-        return $dia->setTime(9, 0, 0)->addMinutes((int) call_user_func($azar, 0, 20));
     }
 
     /**

@@ -64,7 +64,7 @@ class PrimerContactoProgramacionTest extends BaseDeDiagnosticoWhatsapp
     }
 
     /**
-     * Esperado de CA1: calificado y tibio (no ensayo) crean exactamente un `primer_contacto` programado entre 8 y 15 minutos después, con vencimiento
+     * Esperado de CA1: calificado y tibio (no ensayo) crean exactamente un `primer_contacto` programado para el momento, con vencimiento
      * a las 6 horas y cuatro burbujas, sin cambiar la respuesta de la landing.
      *
      * @return void
@@ -93,8 +93,7 @@ class PrimerContactoProgramacionTest extends BaseDeDiagnosticoWhatsapp
             $this->assertNull($fila->creado_por_admin_id);
 
             $programado = $this->momento_de($fila->programado_para);
-            $this->assertGreaterThanOrEqual(8, $this->minutos_entre($ahora, $programado), 'Sale 8 minutos o más después.');
-            $this->assertLessThanOrEqual(15, $this->minutos_entre($ahora, $programado), 'Sale 15 minutos o menos después.');
+            $this->assertEqualsWithDelta(0, $this->minutos_entre($ahora, $programado), 0.5, 'Sale en el momento, sin demora.');
             $this->assertEquals(360, $this->minutos_entre($programado, $this->momento_de($fila->vence_at)), 'Vence 6 horas después de lo programado.');
 
             $burbujas = json_decode((string) $fila->burbujas, true);
@@ -126,68 +125,19 @@ class PrimerContactoProgramacionTest extends BaseDeDiagnosticoWhatsapp
     }
 
     /**
-     * Esperado de CA2: de noche sale a la mañana siguiente entre las 09:00 y las 09:20; de madrugada, ese mismo día a la mañana. (Los bordes
-     * exactos están en {@see test_horario_borde_con_azar_inyectado()}.)
+     * Lucas, 19/12/2026: el primer contacto sale en el momento a cualquier hora (de noche y de madrugada también), sin esperar la franja horaria.
      *
      * @return void
      */
-    public function test_horario_noche_y_madrugada(): void
+    public function test_sale_en_el_momento_a_cualquier_hora(): void
     {
-        /* 21:25 + 8 a 15 minutos es siempre pasadas las 21:30: al otro día entre las 09:00 y las 09:20. */
-        $this->fijar_ahora('2026-12-12 21:25:00');
-        $noche = $this->enviar_y_buscar_el_envio($this->telefono_nuevo()['entrada']);
-        $this->assertNotNull($noche['envio'], 'Precondición: a la noche también queda un envío.');
-        $programado = $this->momento_de($noche['envio']->programado_para);
-        $this->assertGreaterThanOrEqual(0, $this->minutos_entre($this->a_las('2026-12-13 09:00:00'), $programado), 'No antes de las 09:00 de mañana.');
-        $this->assertLessThanOrEqual(20, $this->minutos_entre($this->a_las('2026-12-13 09:00:00'), $programado), 'No después de las 09:20 de mañana.');
-        $this->assertSame('programado', $noche['envio']->estado);
-
-        /* 07:10 + 8 a 15 minutos es siempre antes de las 08:30: ese mismo día entre las 09:00 y las 09:20. */
-        $this->fijar_ahora('2026-12-12 07:10:00');
-        $madrugada = $this->enviar_y_buscar_el_envio($this->telefono_nuevo()['entrada']);
-        $this->assertNotNull($madrugada['envio'], 'Precondición: de madrugada también queda un envío.');
-        $programado = $this->momento_de($madrugada['envio']->programado_para);
-        $this->assertGreaterThanOrEqual(0, $this->minutos_entre($this->a_las('2026-12-12 09:00:00'), $programado), 'No antes de las 09:00 de hoy.');
-        $this->assertLessThanOrEqual(20, $this->minutos_entre($this->a_las('2026-12-12 09:00:00'), $programado), 'No después de las 09:20 de hoy.');
-        $this->assertSame('programado', $madrugada['envio']->estado);
-    }
-
-    /**
-     * Esperado de CA2: con el azar inyectado se miden los bordes. A las 21:20 con 15 minutos de azar el candidato (21:35) pasa de las 21:30 y se
-     * va a la mañana siguiente; con 8 minutos (21:28) sale esa noche; a las 21:22 con 8 minutos (21:30 justo) todavía sale esa noche; y el
-     * rango normal de las 10:00 es 10:08 a 10:15.
-     *
-     * @return void
-     */
-    public function test_horario_borde_con_azar_inyectado(): void
-    {
-        $clase    = self::SERVICIO;
-        $servicio = app($clase);
-        $maximo   = function ($min, $max) {
-            return $max;
-        };
-        $minimo   = function ($min, $max) {
-            return $min;
-        };
-
-        $pasado = $servicio->calcular_programado_para($this->a_las('2026-12-12 21:20:00'), $maximo);
-        $this->assertInstanceOf(Carbon::class, $pasado);
-        $this->assertSame('2026-12-13', $pasado->copy()->setTimezone(self::ZONA)->toDateString(), '21:35 está fuera de horario: sale mañana.');
-        $this->assertSame('09:20', $pasado->copy()->setTimezone(self::ZONA)->format('H:i'), 'Con el azar al máximo, 09:00 + 20 minutos.');
-
-        $manana_temprano = $servicio->calcular_programado_para($this->a_las('2026-12-12 21:20:00'), $minimo);
-        $this->assertSame('2026-12-12 21:28', $manana_temprano->copy()->setTimezone(self::ZONA)->format('Y-m-d H:i'), '21:28 todavía está dentro del horario.');
-
-        $borde = $servicio->calcular_programado_para($this->a_las('2026-12-12 21:22:00'), $minimo);
-        $this->assertSame('2026-12-12 21:30', $borde->copy()->setTimezone(self::ZONA)->format('Y-m-d H:i'), 'Las 21:30 en punto son el último horario válido.');
-
-        $madrugada = $servicio->calcular_programado_para($this->a_las('2026-12-12 07:10:00'), $minimo);
-        $this->assertSame('2026-12-12 09:00', $madrugada->copy()->setTimezone(self::ZONA)->format('Y-m-d H:i'), 'Antes de las 08:30 sale a las 09:00 de ese día (azar 0).');
-
-        $diurno_minimo = $servicio->calcular_programado_para($this->a_las('2026-12-12 10:00:00'), $minimo);
-        $diurno_maximo = $servicio->calcular_programado_para($this->a_las('2026-12-12 10:00:00'), $maximo);
-        $this->assertSame('10:08', $diurno_minimo->copy()->setTimezone(self::ZONA)->format('H:i'));
-        $this->assertSame('10:15', $diurno_maximo->copy()->setTimezone(self::ZONA)->format('H:i'));
+        foreach (['2026-12-12 21:55:00', '2026-12-12 03:10:00', '2026-12-12 10:00:00'] as $hora) {
+            $ahora = $this->fijar_ahora($hora);
+            $caso  = $this->enviar_y_buscar_el_envio($this->telefono_nuevo()['entrada']);
+            $this->assertNotNull($caso['envio'], 'Precondición: queda un envío (' . $hora . ').');
+            $this->assertSame('programado', $caso['envio']->estado);
+            $this->assertEqualsWithDelta(0, $this->minutos_entre($ahora, $this->momento_de($caso['envio']->programado_para)), 0.5, 'Sale ya (' . $hora . ').');
+        }
     }
 
     /**

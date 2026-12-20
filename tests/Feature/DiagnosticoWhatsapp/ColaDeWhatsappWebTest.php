@@ -318,6 +318,22 @@ class ColaDeWhatsappWebTest extends BaseDeDiagnosticoWhatsapp
     }
 
     /**
+     * Lucas, 19/12/2026: lo que Lucas manda a mano sale antes que un primer contacto automático que ya estaba esperando en la cola.
+     *
+     * @return void
+     */
+    public function test_lo_manual_pasa_antes_que_el_primer_contacto_en_espera(): void
+    {
+        $cuestionario = $this->crear_cuestionario();
+        $primer = $this->sembrar_envio(['origen' => 'primer_contacto', 'lead_cuestionario_id' => $cuestionario->id, 'programado_para' => Carbon::now()->subMinutes(30)]);
+        $manual = $this->sembrar_envio(['origen' => 'admin', 'programado_para' => Carbon::now()->subMinutes(1)]);
+
+        $respuesta = $this->como_worker('POST', 'whatsapp-web-envios/reclamar', ['worker' => 'lucas-pc']);
+        $this->assertSame($manual, (int) $respuesta->json('envio.id'), 'El manual sale primero aunque el primer contacto esperaba desde antes.');
+        $this->assertSame('programado', $this->fila($primer)->estado);
+    }
+
+    /**
      * CA12 — Resultado `enviado`: con el token correcto y todas las burbujas queda `enviado` con su hora; con un token ajeno es 409
      * `lease_invalido` y no cambia nada; repetir el mismo resultado devuelve 200 idéntico; otro resultado sobre uno final es 409 `ya_reportado`.
      *
