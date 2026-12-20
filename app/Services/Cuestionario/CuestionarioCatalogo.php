@@ -24,6 +24,13 @@ class CuestionarioCatalogo
     /** Versión del cuestionario que se guarda con cada fila. */
     const VERSION = 'v1';
 
+    /**
+     * Clave de `respuestas` de una ficha cargada a mano (comando `diagnostico:ficha-manual`, misión diagnostico-sin-perdidas, 20/12/2026): el lead dice que completó
+     * el diagnóstico pero sus respuestas no se guardaron. La ficha trae `{"_sin_respuestas": "ficha_manual"}` en vez de las seis respuestas, y
+     * {@see respuestas_legibles()} la muestra como un único par explicativo.
+     */
+    const CLAVE_SIN_RESPUESTAS = '_sin_respuestas';
+
     /** Resultados posibles. */
     const RESULTADOS = ['calificado', 'tibio', 'descalificado'];
 
@@ -156,6 +163,11 @@ class CuestionarioCatalogo
      */
     public static function respuestas_legibles(array $respuestas): array
     {
+        /* Una ficha cargada a mano no tiene respuestas: un único par que lo explica (así la ficha, el listado, el seguimiento de Claude y el prompt de sugerencias lo muestran sin tocar nada más). */
+        if (isset($respuestas[self::CLAVE_SIN_RESPUESTAS]) && is_string($respuestas[self::CLAVE_SIN_RESPUESTAS])) {
+            return [['pregunta' => 'Respuestas', 'respuesta' => 'No se guardaron: ficha cargada a mano (' . $respuestas[self::CLAVE_SIN_RESPUESTAS] . ').']];
+        }
+
         $pares = [];
         foreach (self::preguntas() as $clave => $pregunta) {
             if (! isset($respuestas[$clave]) || ! is_string($respuestas[$clave])) {
