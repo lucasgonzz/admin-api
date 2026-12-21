@@ -576,7 +576,8 @@ class SupportMissionHistoryService
     private function notice(string $delivery_status, ?ClientUpgradeMark $mark): array
     {
         $result = ['status' => 'not_installed', 'sent_at' => null, 'email' => null, 'title' => null, 'body' => null, 'detail' => null];
-        if ($delivery_status === 'not_applicable') {
+        // Descartada o que no toca el sistema del cliente: no hay aviso que esperar.
+        if (in_array($delivery_status, ['not_applicable', 'discarded'], true)) {
             $result['status'] = 'not_applicable';
 
             return $result;
@@ -584,8 +585,16 @@ class SupportMissionHistoryService
         $installed = $delivery_status === 'installed';
         $notice = $mark === null ? null : $this->linked_notice($mark);
         if ($notice === null) {
-            $result['status'] = $installed ? 'not_included' : 'not_installed';
-            $result['detail'] = $installed && $mark !== null ? $mark->resolution_note : null;
+            // Sin aviso vinculado «no» y «no sé» son distintos:
+            //  - instalada con marca: se sabe que el aviso no la incluyó;
+            //  - instalada sin marca, cerrada a mano o terminada sin saber qué pasó: no hay con qué afirmarlo (unknown);
+            //  - todavía sin instalar (espera release, instalación o no terminó): aún no corresponde avisar.
+            if ($installed && $mark !== null) {
+                $result['status'] = 'not_included';
+                $result['detail'] = $mark->resolution_note;
+            } elseif ($installed || in_array($delivery_status, ['closed_manually', 'unknown'], true)) {
+                $result['status'] = 'unknown';
+            }
 
             return $result;
         }
