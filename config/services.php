@@ -218,6 +218,14 @@ return [
          * upgrade a la 4.3.12 quedaba `failed` sin tocar nada. Lucas decidió (16/10/2026) dejar afuera
          * los datos de esa tabla antes que subir el tope global del MySQL de producción.
          *
+         * 21/12/2026: el upgrade 898 a la 4.4.9 de Servian volvió a fallar en el respaldo (Error 3024):
+         * el `mysqldump` se cortó por el `max_execution_time` del MySQL del VPS en la fila 2.151.841 de
+         * `article_actualizados_article_import_result`, otra tabla de más de 2,1 M de filas que parece
+         * el historial de resultados de las importaciones de artículos. No se tocó nada del cliente.
+         * Lucas decidió dejar afuera también los datos de esa tabla, igual que con la otra, y se
+         * asienta acá para futuras actualizaciones. Si una migración elimina esa tabla, hay que sacar
+         * la entrada (ver el aviso general más abajo).
+         *
          * ⚠️ Es una excepción POR CLIENTE, no una regla general: cualquier otro cliente cuya tabla más
          * grande pase de ~120 s de dump va a chocar con lo mismo, y ahí se suma su entrada acá (o se
          * pasa a un tope de sesión propio del dump: en el VPS, `init-command="SET SESSION
@@ -230,7 +238,7 @@ return [
          * los comercios hermanos también.
          */
         'respaldo_tablas_sin_datos' => [
-            17 => ['article_import_result_observations'],
+            17 => ['article_import_result_observations', 'article_actualizados_article_import_result'],
         ],
     ],
 
