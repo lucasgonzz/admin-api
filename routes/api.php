@@ -2031,6 +2031,8 @@ Route::prefix('admin')->group(function () {
         Route::get('support-ticket/{id}/tours', [\App\Http\Controllers\Api\SupportTourController::class, 'seguimiento'])->whereNumber('id');
         /* Lo que hizo Martín en el ticket, por atención, con su plan (misión cruzada auditoria-de-martin, 11/11/2026). */
         Route::get('support-ticket/{id}/martin-activity', [\App\Http\Controllers\Api\SupportCodexActivityController::class, 'del_ticket'])->whereNumber('id');
+        /* Historial de misiones del ticket (correctivas y de funcionalidades) para el modal del panel (misión soporte-modal-misiones, 21/12/2026). */
+        Route::get('support-ticket/{id}/missions', [\App\Http\Controllers\Api\SupportTicketMissionsController::class, 'index'])->whereNumber('id');
         Route::get('support-ticket/{id}/whatsapp-window', [\App\Http\Controllers\Api\SupportTicketController::class, 'whatsapp_window']);
         Route::post('support-ticket', [\App\Http\Controllers\Api\SupportTicketController::class, 'store']);
         Route::put('support-ticket/{id}', [\App\Http\Controllers\Api\SupportTicketController::class, 'update']);

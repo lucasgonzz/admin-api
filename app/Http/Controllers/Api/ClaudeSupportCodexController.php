@@ -415,12 +415,23 @@ class ClaudeSupportCodexController extends Controller
             'mission_hash' => 'required|string|size:64|regex:/^[a-f0-9]{64}$/',
             'origin_message_id' => 'required_with:operation_id|integer|min:1',
             'operation_id' => 'required_with:origin_message_id|string|max:120|regex:/^[a-zA-Z0-9_-]+$/',
+            // Quién desarrolla la misión (opcional: un monitor viejo no lo manda).
+            'mission_runner' => 'sometimes|in:claude_code,codex',
         ]);
         if ($request->has('mission_type')) {
             $request->validate(['mission_type' => 'required|in:bug,funcionalidad']);
             $data['mission_type'] = $request->input('mission_type');
         }
-        return response()->json($service->mission_started((int) $id, $data));
+        // El corredor no es parte del ciclo de la misión: se separa antes de llamar al servicio.
+        $runner = $data['mission_runner'] ?? null;
+        unset($data['mission_runner']);
+        $response = $service->mission_started((int) $id, $data);
+        if ($runner !== null) {
+            // Sólo se anota (no cambia nada del ciclo) y sólo en la misión del ticket ya vinculada a ese hilo.
+            \App\Models\SupportCodexMission::where('support_ticket_id', (int) $id)
+                ->where('mission_thread_id', $data['mission_thread_id'])->update(['mission_runner' => $runner]);
+        }
+        return response()->json($response);
     }
 
     public function mission_progress(Request $request, $id, SupportCodexService $service)
