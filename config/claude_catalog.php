@@ -436,6 +436,7 @@ return [
             'parametros' => [
                 ['nombre' => 'mission_thread_id', 'obligatorio' => true, 'validacion' => 'required|string|max:150|regex:/^[a-zA-Z0-9_-]+$/', 'que_es' => 'Id del hilo de Codex donde se creó la tarea de la misión.'],
                 ['nombre' => 'mission_hash', 'obligatorio' => true, 'validacion' => 'required|string|size:64|regex:/^[a-f0-9]{64}$/', 'que_es' => 'SHA-256 de la misión que se leyó, para no vincular una misión que cambió.'],
+                ['nombre' => 'mission_runner', 'obligatorio' => false, 'validacion' => 'sometimes|in:claude_code,codex', 'que_es' => 'Quién desarrolla la misión (claude_code o codex). Sólo se anota en la misión vinculada a ese hilo, para el historial del panel.'],
             ],
         ],
         /* Las once rutas que siguen estaban registradas (circuito de corrección integrada, acuerdo de
