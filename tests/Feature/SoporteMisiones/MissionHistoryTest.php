@@ -801,4 +801,125 @@ class MissionHistoryTest extends TestCase
         $this->assertSame('not_included', $aviso($ajeno)['status']);
         $this->assertSame('not_installed', $aviso($no_instalada)['status']);
     }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // Ronda 2: el aviso de una entrega SIN aviso vinculado distingue «no» de «no sé»
+    // ------------------------------------------------------------------------------------------------------------
+
+    /**
+     * Aviso de la primera entrega de la misión.
+     *
+     * @param SupportTicket       $ticket
+     * @param SupportCodexMission $mision
+     *
+     * @return array<string, mixed>
+     */
+    private function aviso_de_la_entrega(SupportTicket $ticket, SupportCodexMission $mision): array
+    {
+        return $this->de($this->historial($ticket)->assertOk(), $mision->id)['deliveries'][0]['notice'];
+    }
+
+    /**
+     * Afirma el aviso `unknown`: ningún otro campo trae dato.
+     *
+     * @param array<string, mixed> $notice
+     *
+     * @return void
+     */
+    private function assertAvisoDesconocido(array $notice): void
+    {
+        $this->assertSame(['status' => 'unknown', 'sent_at' => null, 'email' => null, 'title' => null, 'body' => null, 'detail' => null], $notice);
+    }
+
+    /**
+     * Ronda 2: lo que todavía no se instaló (espera release, espera instalar, no terminó) es «no se avisó aún».
+     *
+     * @return void
+     */
+    public function test_notice_not_installed_when_delivery_is_not_installed_yet(): void
+    {
+        $ticket = $this->ticket();
+        $espera_release = $this->mision($ticket);
+        $this->marca($espera_release);
+        $espera_instalar = $this->mision($ticket);
+        $this->marca($espera_instalar, ['available_version_id' => $this->version('4.7.0')->id, 'available_by' => 'tag']);
+        $sin_terminar = $this->mision($ticket);
+
+        $this->assertSame('not_installed', $this->aviso_de_la_entrega($ticket, $espera_release)['status']);
+        $this->assertSame('not_installed', $this->aviso_de_la_entrega($ticket, $espera_instalar)['status']);
+        $this->assertSame('not_installed', $this->aviso_de_la_entrega($ticket, $sin_terminar)['status']);
+    }
+
+    /**
+     * Ronda 2: instalada CON marca y sin aviso vinculado es «no lo incluyó», con la nota de resolución.
+     *
+     * @return void
+     */
+    public function test_notice_not_included_when_installed_with_mark_and_no_link(): void
+    {
+        $ticket = $this->ticket();
+        $mision = $this->mision($ticket);
+        $this->marca_instalada($mision, '2026-12-21 01:27:00', '5.2.0', ['resolution_note' => 'Instalada sin aviso']);
+
+        $notice = $this->aviso_de_la_entrega($ticket, $mision);
+
+        $this->assertSame('not_included', $notice['status']);
+        $this->assertSame('Instalada sin aviso', $notice['detail']);
+    }
+
+    /**
+     * Ronda 2: instalada SIN marca (por installed_at o por programación) no permite saber si se avisó.
+     *
+     * @return void
+     */
+    public function test_notice_unknown_when_installed_without_mark(): void
+    {
+        $ticket = $this->ticket();
+        $cliente = Client::find($ticket->client_id);
+        $por_fecha = $this->mision($ticket, ['installed_at' => '2026-12-22 09:00:00', 'completed_at' => '2026-12-20 12:00:00']);
+
+        $upgrade = $this->actualizacion($cliente, '5.3.0', '2026-12-21 02:15:00');
+        $programada = SupportCodexScheduledUpgrade::create([
+            'agreement_id' => random_int(1000000, 9000000), 'support_ticket_id' => $ticket->id, 'client_id' => $cliente->id,
+            'client_api_id' => 1, 'from_version_id' => $upgrade->from_version_id, 'version_id' => $upgrade->to_version_id,
+            'version' => '5.3.0', 'artifacts' => [], 'upgrade_id' => $upgrade->id, 'status' => 'verified', 'target' => 'sistema',
+            'starts_at_utc' => '2026-12-21 05:00:00', 'ends_at_utc' => '2026-12-21 06:00:00',
+        ]);
+        $por_programacion = $this->mision($ticket, ['installed_schedule_id' => $programada->id, 'completed_at' => '2026-12-20 12:00:00']);
+
+        $this->assertAvisoDesconocido($this->aviso_de_la_entrega($ticket, $por_fecha));
+        $this->assertAvisoDesconocido($this->aviso_de_la_entrega($ticket, $por_programacion));
+    }
+
+    /**
+     * Ronda 2: cerrada a mano y «terminada sin saber qué pasó» son «no sé» si se avisó.
+     *
+     * @return void
+     */
+    public function test_notice_unknown_when_closed_manually_or_delivery_unknown(): void
+    {
+        $ticket = $this->ticket();
+        $manual = $this->mision($ticket);
+        $this->marca($manual, ['resolved_at' => '2026-12-21 02:00:00', 'resolved_reason' => 'manual', 'resolution_note' => 'Lo hizo el cliente']);
+        $desconocida = $this->mision($ticket, ['merged_commits' => ['empresa-api' => str_repeat('d', 40)], 'completed_at' => '2026-12-20 12:00:00']);
+
+        $this->assertAvisoDesconocido($this->aviso_de_la_entrega($ticket, $manual));
+        $this->assertAvisoDesconocido($this->aviso_de_la_entrega($ticket, $desconocida));
+    }
+
+    /**
+     * Ronda 2: descartada y no aplicable no tienen aviso que esperar.
+     *
+     * @return void
+     */
+    public function test_notice_not_applicable_when_discarded_or_not_applicable(): void
+    {
+        $ticket = $this->ticket();
+        $descartada = $this->mision($ticket);
+        $this->marca($descartada, ['resolved_at' => '2026-12-21 02:00:00', 'resolved_reason' => 'descartada']);
+        $solo_admin = $this->mision($ticket, ['merged_commits' => ['admin-api' => str_repeat('c', 40)], 'completed_at' => '2026-12-20 12:00:00']);
+
+        $this->assertSame('not_applicable', $this->aviso_de_la_entrega($ticket, $descartada)['status']);
+        $this->assertSame('not_applicable', $this->aviso_de_la_entrega($ticket, $solo_admin)['status']);
+    }
 }
