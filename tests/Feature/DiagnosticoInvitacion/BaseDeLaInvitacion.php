@@ -44,6 +44,15 @@ abstract class BaseDeLaInvitacion extends BaseDelEmbudoPropio
     /** @var bool Si el evento que crea Google trae link de Meet. */
     protected $google_con_link = true;
 
+    /** @var string Id del evento que crea Google (un test puede cambiarlo para distinguir un evento nuevo). */
+    protected $google_evento_id = 'evt-inv-1';
+
+    /** @var string|null Link de Meet del evento que crea Google (null = el de prueba de siempre). */
+    protected $google_meet_url = null;
+
+    /** @var callable|null Algo que pasa mientras Google crea el evento (p. ej. otro envío que da por cortado a este). */
+    protected $al_crear_en_google = null;
+
     /**
      * Prende la conversación para Lucas, configura DeepSeek y el remitente, y simula los servicios externos.
      *
@@ -97,9 +106,12 @@ abstract class BaseDeLaInvitacion extends BaseDelEmbudoPropio
                     if ($this->google_post >= 400) {
                         return Http::response(['error' => ['message' => 'falla simulada']], $this->google_post);
                     }
-                    $evento = ['id' => 'evt-inv-1'];
+                    if ($this->al_crear_en_google !== null) {
+                        call_user_func($this->al_crear_en_google);
+                    }
+                    $evento = ['id' => $this->google_evento_id];
                     if ($this->google_con_link) {
-                        $evento['conferenceData'] = ['entryPoints' => [['entryPointType' => 'video', 'uri' => self::$MEET_DE_PRUEBA]]];
+                        $evento['conferenceData'] = ['entryPoints' => [['entryPointType' => 'video', 'uri' => $this->google_meet_url !== null ? $this->google_meet_url : self::$MEET_DE_PRUEBA]]];
                     }
 
                     return Http::response($evento, 200);
