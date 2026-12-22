@@ -246,6 +246,11 @@ TEXTO;
         $email      = '';
         $origen     = null;
 
+        /* La IA a veces escribe como texto que no leyó nada. */
+        if (in_array(mb_strtolower($de_la_ia), ['null', 'no', 'ninguno'], true)) {
+            $de_la_ia = '';
+        }
+
         $candidato = $this->mail_valido($de_la_ia);
         if ($candidato !== '' && $this->aparece_el_mail($mensajes, $candidato)) {
             $email  = $candidato;
@@ -257,6 +262,8 @@ TEXTO;
         $descartado = $de_la_ia !== '' && $email === '';
         /* La IA «entendió» un mail que no está escrito (p. ej. dictado en un audio): no se puede afirmar que no pasó ninguno por el chat. */
         $dictado = $candidato !== '' && ! $this->aparece_el_mail($mensajes, $candidato);
+        /* Copió algo sin formato de mail (dictado en un audio o escrito incompleto): tampoco se puede afirmar que no pasó ninguno. */
+        $ilegible = $de_la_ia !== '' && $candidato === '';
 
         if ($email === '') {
             $del_chat = $this->ultimo_mail_entrante($mensajes);
@@ -283,12 +290,17 @@ TEXTO;
             if ($anterior !== '' && $anterior !== $email) {
                 $avisos[] = self::aviso('email', 'La invitación anterior fue a ' . $anterior . '.');
             }
-        } elseif ($origen === 'formulario' && ! $dictado) {
+        } elseif ($origen === 'formulario' && ! $dictado && ! $ilegible) {
             $avisos[] = self::aviso('email', 'No pasó un mail por el chat: es el que dejó en el formulario.');
         } elseif ($email === '') {
             $avisos[] = self::aviso('email', $descartado
                 ? 'La IA leyó un mail que no está en la charla y lo descartamos. Escribilo a mano.'
                 : 'Todavía no pasó un mail. Pedíselo por el chat o escribilo acá.');
+        }
+
+        /* Con origen `chat` el mail que escribió el lead está a la vista y con el campo vacío ya salió el aviso de descarte. */
+        if ($ilegible && ($origen === 'invitacion' || $origen === 'formulario')) {
+            $avisos[] = self::aviso('email', 'En la charla pasó un mail que no se pudo leer bien (¿lo dictó en un audio o lo escribió incompleto?). Revisá cuál va.');
         }
 
         if ($dictado) {
