@@ -43,6 +43,9 @@ class DiagnosticoInvitacionService
     /** Texto de `reunion_no_guardada`. */
     const TEXTO_SIN_REUNION = 'No se pudo guardar la reunión. No se mandó ningún mail.';
 
+    /** Cuando el mail salió pero falló anotarlo. */
+    const TEXTO_SIN_REGISTRO = 'El mail salió, pero no se pudo registrar el envío.';
+
     /** @var DiagnosticoInvitacionExtractor Lee la charla. */
     private $extractor;
 
@@ -254,7 +257,7 @@ class DiagnosticoInvitacionService
         /** @var DiagnosticoInvitacion $invitacion */
         $invitacion = $tomado['fila'];
         /* Qué se alcanzó a hacer, para que la red de seguridad final sepa qué deshacer y qué contar. */
-        $hecho = ['evento_nuevo' => null, 'conexion' => null, 'reunion' => false];
+        $hecho = ['evento_nuevo' => null, 'conexion' => null, 'reunion' => false, 'mail' => false];
 
         try {
             return $this->concretar($invitacion, $admin, $nombre, $negocio, $inicio, $duracion, $pegado, $hecho);
@@ -264,7 +267,12 @@ class DiagnosticoInvitacionService
             if (! $hecho['reunion'] && $hecho['evento_nuevo'] !== null) {
                 $this->calendario->delete_meeting_event($hecho['conexion'], $hecho['evento_nuevo']);
             }
-            $this->marcar_fallida($invitacion, $hecho['reunion'] ? self::MOTIVO_SERVIDOR : self::TEXTO_SIN_REUNION);
+            if ($hecho['mail']) {
+                /* El mail ya salió y falló lo de después: no se le puede decir a Lucas que no salió. */
+                $this->marcar_fallida($invitacion, self::TEXTO_SIN_REGISTRO);
+            } else {
+                $this->marcar_fallida($invitacion, $hecho['reunion'] ? self::MOTIVO_SERVIDOR : self::TEXTO_SIN_REUNION);
+            }
 
             return $this->respuesta_de_fallida($invitacion);
         }
@@ -369,6 +377,7 @@ class DiagnosticoInvitacionService
         try {
             Mail::to($invitacion->email)->send($this->mail($nombre, $negocio, $inicio, $duracion, $link));
             RechazosDeCorreoHelper::fallar_si_hubo_rechazos();
+            $hecho['mail'] = true;
         } catch (\Throwable $e) {
             $motivo = $e instanceof MailRechazadoPorElServidorException ? self::MOTIVO_RECHAZO : self::MOTIVO_SERVIDOR;
             Log::warning('Invitación: el mail no salió.', ['invitacion_id' => $invitacion->id, 'error' => get_class($e) . ': ' . $e->getMessage()]);
