@@ -3,6 +3,8 @@
 namespace App\Services\Cuestionario;
 
 use App\Jobs\ConfirmarReunionWebJob;
+use App\Models\AdminCalendarConnection;
+use App\Models\DiagnosticoInvitacion;
 use App\Models\LeadCuestionario;
 use App\Models\WhatsappWebEnvio;
 use App\Services\CloserGoogleCalendarEventService;
@@ -40,11 +42,14 @@ class CuestionarioReunionService
      * @param int                  $id    Id del diagnóstico.
      * @param array<string, mixed> $datos Cuerpo del pedido: `inicio` (`AAAA-MM-DD HH:MM` en hora de Argentina, o null; la clave es obligatoria) y,
      *                                    opcional, `meet_url` (https de hasta 255 caracteres, o null para vaciarlo; si la clave no viene no se toca).
+     * @param array<string, mixed> $opciones Sólo las usa la invitación por mail (misión invitacion-reunion-diagnostico); vacío = comportamiento de siempre:
+     *                                    `evento_id` + `conexion` (evento de Google recién creado: se vincula y no se sincroniza), `duracion_minutos` y
+     *                                    `conexion` (para mover un evento que ya existía) y `sin_calendario` (sala pegada sin evento: no se toca Google ni se avisa).
      *
      * @return array{status: int, body: array<string, mixed>} 200 con `{cuestionario, aviso_calendario, aviso_grabacion}` (este último, null salvo que se haya
      *                                                       cancelado un bot programado de la videollamada); 404 `cuestionario_inexistente`; 422 con `{errores}`.
      */
-    public function editar(int $id, array $datos): array
+    public function editar(int $id, array $datos, array $opciones = []): array
     {
         $cuestionario = LeadCuestionario::query()->whereKey($id)->first();
         if ($cuestionario === null) {
@@ -104,9 +109,17 @@ class CuestionarioReunionService
         if ($cambia_el_link) {
             $cuestionario->reunion_meet_url = $meet_url;
         }
+        /* Un evento recién creado por la invitación ya tiene la fecha nueva: se vincula en el mismo guardado y no hay nada que mover. */
+        $evento_nuevo = isset($opciones['evento_id']) ? trim((string) $opciones['evento_id']) : '';
+        if ($evento_nuevo !== '') {
+            $cuestionario->reunion_google_event_id = $evento_nuevo;
+        }
         $cuestionario->save();
 
-        $aviso = $this->sincronizar_el_calendario($cuestionario, $evento_id, $inicio, $inicio_anterior, $tenia_reunion);
+        $aviso = null;
+        if ($evento_nuevo === '' && empty($opciones['sin_calendario'])) {
+            $aviso = $this->sincronizar_el_calendario($cuestionario, $evento_id, $inicio, $inicio_anterior, $tenia_reunion, $this->como_sincronizar((int) $cuestionario->id, $evento_id, $opciones));
+        }
 
         /* El primer contacto todavía programado nombra la reunión: pasa a usar la fecha nueva. Accesorio: un fallo se anota y la edición sigue. */
         try {
@@ -168,17 +181,18 @@ class CuestionarioReunionService
      * @param Carbon|null      $inicio         Nuevo inicio, o null si se dejó sin fecha.
      * @param Carbon|null      $inicio_anterior Inicio que tenía antes.
      * @param bool             $tenia_reunion  Si antes había una reunión (estado cargado).
+     * @param array{conexion: AdminCalendarConnection|null, duracion_minutos: int} $como Con qué calendario y qué duración (ver {@see como_sincronizar()}).
      *
      * @return string|null El aviso (`AVISO_CALENDARIO`) si el calendario quedó para mover a mano; null si no hay nada que avisar.
      */
-    private function sincronizar_el_calendario(LeadCuestionario $cuestionario, string $evento_id, ?Carbon $inicio, ?Carbon $inicio_anterior, bool $tenia_reunion): ?string
+    private function sincronizar_el_calendario(LeadCuestionario $cuestionario, string $evento_id, ?Carbon $inicio, ?Carbon $inicio_anterior, bool $tenia_reunion, array $como): ?string
     {
         /* Sin reunión antes y sin fecha ahora no hay nada que mover en el calendario. */
         if ($inicio === null && ! $tenia_reunion && $evento_id === '') {
             return null;
         }
 
-        $conexion = ReunionConLucasService::conexion_del_calendario();
+        $conexion = $como['conexion'];
         if ($evento_id === '' || $conexion === null) {
             return self::AVISO_CALENDARIO;
         }
@@ -186,7 +200,7 @@ class CuestionarioReunionService
         $servicio = app(CloserGoogleCalendarEventService::class);
 
         if ($inicio !== null) {
-            $fin   = $inicio->copy()->addMinutes(ReunionConLucasService::duracion_para_la_web());
+            $fin   = $inicio->copy()->addMinutes($como['duracion_minutos']);
             $hecho = $servicio->patch_meeting_event($conexion, $evento_id, $inicio, $fin);
         } else {
             $hecho = $servicio->delete_meeting_event($conexion, $evento_id);
@@ -210,6 +224,48 @@ class CuestionarioReunionService
         }
 
         return null;
+    }
+
+    /**
+     * Con qué calendario y qué duración se toca el evento vinculado. Manda lo que pida quien llama; si no pide nada y el evento lo creó (o lo
+     * acompañó) una invitación por mail, se usan la duración de esa invitación y la conexión del admin dueño del calendario.
+     *
+     * 🔴 POR QUÉ: sin esto, cambiar la hora a mano achicaría a 45 minutos una reunión de 60, o buscaría el evento en otro calendario (el admin que
+     * invitó no tiene por qué ser el de `lead_reunion_admin_id`). Sin invitación coincidente, el comportamiento es el de siempre.
+     *
+     * @param int                  $cuestionario_id Id del diagnóstico.
+     * @param string               $evento_id       Evento vinculado ('' = ninguno).
+     * @param array<string, mixed> $opciones        Opciones de {@see editar()}.
+     *
+     * @return array{conexion: AdminCalendarConnection|null, duracion_minutos: int}
+     */
+    private function como_sincronizar(int $cuestionario_id, string $evento_id, array $opciones): array
+    {
+        $invitacion = $evento_id !== '' ? DiagnosticoInvitacion::query()
+            ->where('lead_cuestionario_id', $cuestionario_id)
+            ->where('google_event_id', $evento_id)
+            ->orderByDesc('id')
+            ->first() : null;
+
+        $duracion = $invitacion !== null ? (int) $invitacion->duracion_minutos : ReunionConLucasService::duracion_para_la_web();
+        if (isset($opciones['duracion_minutos'])) {
+            $duracion = (int) $opciones['duracion_minutos'];
+        }
+
+        $conexion = isset($opciones['conexion']) ? $opciones['conexion'] : null;
+        if ($conexion === null && $invitacion !== null && $invitacion->calendar_admin_id !== null) {
+            $conexion = AdminCalendarConnection::query()
+                ->where('admin_id', $invitacion->calendar_admin_id)
+                ->where('is_active', true)
+                ->whereNotNull('google_calendar_id')
+                ->where('google_calendar_id', '!=', '')
+                ->first();
+        }
+
+        return [
+            'conexion'         => $conexion !== null ? $conexion : ReunionConLucasService::conexion_del_calendario(),
+            'duracion_minutos' => $duracion,
+        ];
     }
 
     /**
