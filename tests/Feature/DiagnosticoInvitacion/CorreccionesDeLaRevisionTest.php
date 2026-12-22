@@ -284,4 +284,107 @@ class CorreccionesDeLaRevisionTest extends BaseDeLaInvitacion
         $this->assertSame('nuevo@ejemplo.test', $mail);
         $this->assertSame(['La invitación anterior fue a anterior@ejemplo.test.'], $avisos);
     }
+
+    /**
+     * Lo que la IA copia letra por letra y no tiene formato de mail: dictado en un audio o escrito incompleto.
+     *
+     * @return array<string, array{0: string}>
+     */
+    public function mails_ilegibles(): array
+    {
+        return [
+            'dictado en un audio' => ['caro arroba ejemplo punto test'],
+            'escrito incompleto'  => ['caro@ejemplo'],
+        ];
+    }
+
+    /**
+     * El aviso del mail que pasó por la charla y no se puede usar.
+     *
+     * @return string
+     */
+    private function aviso_de_ilegible(): string
+    {
+        return 'En la charla pasó un mail que no se pudo leer bien (¿lo dictó en un audio o lo escribió incompleto?). Revisá cuál va.';
+    }
+
+    /**
+     * Mail ilegible con el formulario cargado: no se dice que no pasó un mail.
+     *
+     * @dataProvider mails_ilegibles
+     *
+     * @param string $leido Lo que devolvió la IA.
+     *
+     * @return void
+     */
+    public function test_mail_ilegible_con_formulario_cargado(string $leido): void
+    {
+        $diagnostico = $this->diagnostico_para_invitar();
+        $this->mensaje($diagnostico, 'in', 'mi mail es ' . $leido);
+        $this->ia_respuesta = ['email' => $leido];
+
+        list($mail, $avisos) = $this->mail_y_avisos((int) $diagnostico->id);
+
+        $this->assertSame('formulario@ejemplo.test', $mail);
+        $this->assertSame([$this->aviso_de_ilegible()], $avisos);
+    }
+
+    /**
+     * Mail ilegible con una invitación anterior.
+     *
+     * @dataProvider mails_ilegibles
+     *
+     * @param string $leido Lo que devolvió la IA.
+     *
+     * @return void
+     */
+    public function test_mail_ilegible_con_invitacion_previa(string $leido): void
+    {
+        $diagnostico = $this->diagnostico_para_invitar();
+        $this->sembrar_invitacion((int) $diagnostico->id, ['estado' => 'enviada', 'email' => 'anterior@ejemplo.test']);
+        $this->mensaje($diagnostico, 'in', 'mi mail es ' . $leido);
+        $this->ia_respuesta = ['email' => $leido];
+
+        list($mail, $avisos) = $this->mail_y_avisos((int) $diagnostico->id);
+
+        $this->assertSame('anterior@ejemplo.test', $mail);
+        $this->assertSame([$this->aviso_de_ilegible()], $avisos);
+    }
+
+    /**
+     * Si el lead dejó un mail bien escrito en el chat, está a la vista: lo ilegible de la IA no suma aviso.
+     *
+     * @return void
+     */
+    public function test_mail_ilegible_con_mail_escrito_en_el_chat(): void
+    {
+        $diagnostico = $this->diagnostico_para_invitar(['email' => '']);
+        $this->mensaje($diagnostico, 'in', 'mandalo a nuevo@ejemplo.test');
+        $this->ia_respuesta = ['email' => 'nuevo arroba ejemplo punto test'];
+
+        list($mail, $avisos) = $this->mail_y_avisos((int) $diagnostico->id);
+
+        $this->assertSame('nuevo@ejemplo.test', $mail);
+        $this->assertSame([], $avisos);
+    }
+
+    /**
+     * «null» (o «no», «ninguno») escrito como texto es que la IA no leyó ningún mail.
+     *
+     * @return void
+     */
+    public function test_la_ia_que_dice_null_como_texto_no_leyo_un_mail(): void
+    {
+        $diagnostico = $this->diagnostico_para_invitar();
+        $this->mensaje($diagnostico, 'in', 'dale, nos vemos');
+
+        foreach (['null', 'No', 'ninguno'] as $vacio) {
+            $this->ia_respuesta = ['email' => $vacio];
+
+            list($mail, $avisos) = $this->mail_y_avisos((int) $diagnostico->id);
+
+            $this->assertSame('formulario@ejemplo.test', $mail);
+            $this->assertSame(['No pasó un mail por el chat: es el que dejó en el formulario.'], $avisos);
+        }
+    }
 }
