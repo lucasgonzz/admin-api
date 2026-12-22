@@ -110,6 +110,9 @@ class Client extends Model
          * Las otras dos columnas del trío (`ai_tokens_sync_status`, `ai_tokens_sync_message`) son
          * texto y no necesitan cast, igual que las de `schedule_sync_*`. */
         'ai_tokens_synced_at'       => 'datetime',
+        /* Última edición humana del horario comercial (misión agente-empleados-horario-laboral): se compara
+         * contra la que manda empresa-api y viaja en el push como `editado_en`. */
+        'schedule_edited_at'        => 'datetime',
         // Paquete de IA asignado y última recolección de su push (misión foto-sucursal-y-asistente-
         // configurable, 17/9/2026). ai_plan_id casteado a int para comparar sin sorpresas; el
         // datetime del push por el mismo motivo que ai_tokens_synced_at (la ficha muestra "Enviado

@@ -1,0 +1,993 @@
+{
+    "_nota": "CA12. `dias` tiene la forma del contrato C2; `semana` es la salida exacta de ClientScheduleSyncService::semana_resuelta() (siempre 7 días, de domingo=0 a sábado=6; sin días cargados son 7 sin_configurar, aunque el push C1 mande semana [] con configurado false). Idéntico byte a byte en admin-api y empresa-api.",
+    "casos": [
+        {
+            "nombre": "solo_todos",
+            "dias": [
+                {
+                    "dia": "todos",
+                    "rangos": [
+                        {
+                            "desde": "09:00",
+                            "hasta": "18:00"
+                        }
+                    ]
+                }
+            ],
+            "semana": [
+                {
+                    "dia_semana": 0,
+                    "dia": "domingo",
+                    "dia_label": "Domingo",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "todos_los_dias",
+                    "rangos": [
+                        {
+                            "desde": "09:00",
+                            "hasta": "18:00"
+                        }
+                    ],
+                    "cierre": "18:00"
+                },
+                {
+                    "dia_semana": 1,
+                    "dia": "lunes",
+                    "dia_label": "Lunes",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "todos_los_dias",
+                    "rangos": [
+                        {
+                            "desde": "09:00",
+                            "hasta": "18:00"
+                        }
+                    ],
+                    "cierre": "18:00"
+                },
+                {
+                    "dia_semana": 2,
+                    "dia": "martes",
+                    "dia_label": "Martes",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "todos_los_dias",
+                    "rangos": [
+                        {
+                            "desde": "09:00",
+                            "hasta": "18:00"
+                        }
+                    ],
+                    "cierre": "18:00"
+                },
+                {
+                    "dia_semana": 3,
+                    "dia": "miercoles",
+                    "dia_label": "Miércoles",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "todos_los_dias",
+                    "rangos": [
+                        {
+                            "desde": "09:00",
+                            "hasta": "18:00"
+                        }
+                    ],
+                    "cierre": "18:00"
+                },
+                {
+                    "dia_semana": 4,
+                    "dia": "jueves",
+                    "dia_label": "Jueves",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "todos_los_dias",
+                    "rangos": [
+                        {
+                            "desde": "09:00",
+                            "hasta": "18:00"
+                        }
+                    ],
+                    "cierre": "18:00"
+                },
+                {
+                    "dia_semana": 5,
+                    "dia": "viernes",
+                    "dia_label": "Viernes",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "todos_los_dias",
+                    "rangos": [
+                        {
+                            "desde": "09:00",
+                            "hasta": "18:00"
+                        }
+                    ],
+                    "cierre": "18:00"
+                },
+                {
+                    "dia_semana": 6,
+                    "dia": "sabado",
+                    "dia_label": "Sábado",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "todos_los_dias",
+                    "rangos": [
+                        {
+                            "desde": "09:00",
+                            "hasta": "18:00"
+                        }
+                    ],
+                    "cierre": "18:00"
+                }
+            ]
+        },
+        {
+            "nombre": "todos_mas_sabado_propio",
+            "dias": [
+                {
+                    "dia": "todos",
+                    "rangos": [
+                        {
+                            "desde": "09:00",
+                            "hasta": "18:00"
+                        }
+                    ]
+                },
+                {
+                    "dia": "sabado",
+                    "rangos": [
+                        {
+                            "desde": "09:00",
+                            "hasta": "13:00"
+                        }
+                    ]
+                }
+            ],
+            "semana": [
+                {
+                    "dia_semana": 0,
+                    "dia": "domingo",
+                    "dia_label": "Domingo",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "todos_los_dias",
+                    "rangos": [
+                        {
+                            "desde": "09:00",
+                            "hasta": "18:00"
+                        }
+                    ],
+                    "cierre": "18:00"
+                },
+                {
+                    "dia_semana": 1,
+                    "dia": "lunes",
+                    "dia_label": "Lunes",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "todos_los_dias",
+                    "rangos": [
+                        {
+                            "desde": "09:00",
+                            "hasta": "18:00"
+                        }
+                    ],
+                    "cierre": "18:00"
+                },
+                {
+                    "dia_semana": 2,
+                    "dia": "martes",
+                    "dia_label": "Martes",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "todos_los_dias",
+                    "rangos": [
+                        {
+                            "desde": "09:00",
+                            "hasta": "18:00"
+                        }
+                    ],
+                    "cierre": "18:00"
+                },
+                {
+                    "dia_semana": 3,
+                    "dia": "miercoles",
+                    "dia_label": "Miércoles",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "todos_los_dias",
+                    "rangos": [
+                        {
+                            "desde": "09:00",
+                            "hasta": "18:00"
+                        }
+                    ],
+                    "cierre": "18:00"
+                },
+                {
+                    "dia_semana": 4,
+                    "dia": "jueves",
+                    "dia_label": "Jueves",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "todos_los_dias",
+                    "rangos": [
+                        {
+                            "desde": "09:00",
+                            "hasta": "18:00"
+                        }
+                    ],
+                    "cierre": "18:00"
+                },
+                {
+                    "dia_semana": 5,
+                    "dia": "viernes",
+                    "dia_label": "Viernes",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "todos_los_dias",
+                    "rangos": [
+                        {
+                            "desde": "09:00",
+                            "hasta": "18:00"
+                        }
+                    ],
+                    "cierre": "18:00"
+                },
+                {
+                    "dia_semana": 6,
+                    "dia": "sabado",
+                    "dia_label": "Sábado",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "dia_propio",
+                    "rangos": [
+                        {
+                            "desde": "09:00",
+                            "hasta": "13:00"
+                        }
+                    ],
+                    "cierre": "13:00"
+                }
+            ]
+        },
+        {
+            "nombre": "domingo_cerrado",
+            "dias": [
+                {
+                    "dia": "todos",
+                    "rangos": [
+                        {
+                            "desde": "08:00",
+                            "hasta": "20:00"
+                        }
+                    ]
+                },
+                {
+                    "dia": "domingo",
+                    "rangos": []
+                }
+            ],
+            "semana": [
+                {
+                    "dia_semana": 0,
+                    "dia": "domingo",
+                    "dia_label": "Domingo",
+                    "abierto": false,
+                    "estado": "cerrado",
+                    "origen": "dia_propio",
+                    "rangos": [],
+                    "cierre": null
+                },
+                {
+                    "dia_semana": 1,
+                    "dia": "lunes",
+                    "dia_label": "Lunes",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "todos_los_dias",
+                    "rangos": [
+                        {
+                            "desde": "08:00",
+                            "hasta": "20:00"
+                        }
+                    ],
+                    "cierre": "20:00"
+                },
+                {
+                    "dia_semana": 2,
+                    "dia": "martes",
+                    "dia_label": "Martes",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "todos_los_dias",
+                    "rangos": [
+                        {
+                            "desde": "08:00",
+                            "hasta": "20:00"
+                        }
+                    ],
+                    "cierre": "20:00"
+                },
+                {
+                    "dia_semana": 3,
+                    "dia": "miercoles",
+                    "dia_label": "Miércoles",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "todos_los_dias",
+                    "rangos": [
+                        {
+                            "desde": "08:00",
+                            "hasta": "20:00"
+                        }
+                    ],
+                    "cierre": "20:00"
+                },
+                {
+                    "dia_semana": 4,
+                    "dia": "jueves",
+                    "dia_label": "Jueves",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "todos_los_dias",
+                    "rangos": [
+                        {
+                            "desde": "08:00",
+                            "hasta": "20:00"
+                        }
+                    ],
+                    "cierre": "20:00"
+                },
+                {
+                    "dia_semana": 5,
+                    "dia": "viernes",
+                    "dia_label": "Viernes",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "todos_los_dias",
+                    "rangos": [
+                        {
+                            "desde": "08:00",
+                            "hasta": "20:00"
+                        }
+                    ],
+                    "cierre": "20:00"
+                },
+                {
+                    "dia_semana": 6,
+                    "dia": "sabado",
+                    "dia_label": "Sábado",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "todos_los_dias",
+                    "rangos": [
+                        {
+                            "desde": "08:00",
+                            "hasta": "20:00"
+                        }
+                    ],
+                    "cierre": "20:00"
+                }
+            ]
+        },
+        {
+            "nombre": "un_dia_sin_configurar",
+            "dias": [
+                {
+                    "dia": "lunes",
+                    "rangos": [
+                        {
+                            "desde": "08:00",
+                            "hasta": "17:00"
+                        }
+                    ]
+                },
+                {
+                    "dia": "martes",
+                    "rangos": [
+                        {
+                            "desde": "08:00",
+                            "hasta": "17:00"
+                        }
+                    ]
+                },
+                {
+                    "dia": "miercoles",
+                    "rangos": []
+                },
+                {
+                    "dia": "jueves",
+                    "rangos": [
+                        {
+                            "desde": "08:00",
+                            "hasta": "17:00"
+                        }
+                    ]
+                },
+                {
+                    "dia": "viernes",
+                    "rangos": [
+                        {
+                            "desde": "08:00",
+                            "hasta": "23:59"
+                        }
+                    ]
+                },
+                {
+                    "dia": "sabado",
+                    "rangos": [
+                        {
+                            "desde": "09:00",
+                            "hasta": "13:00"
+                        }
+                    ]
+                }
+            ],
+            "semana": [
+                {
+                    "dia_semana": 0,
+                    "dia": "domingo",
+                    "dia_label": "Domingo",
+                    "abierto": null,
+                    "estado": "sin_configurar",
+                    "origen": "sin_configurar",
+                    "rangos": [],
+                    "cierre": null
+                },
+                {
+                    "dia_semana": 1,
+                    "dia": "lunes",
+                    "dia_label": "Lunes",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "dia_propio",
+                    "rangos": [
+                        {
+                            "desde": "08:00",
+                            "hasta": "17:00"
+                        }
+                    ],
+                    "cierre": "17:00"
+                },
+                {
+                    "dia_semana": 2,
+                    "dia": "martes",
+                    "dia_label": "Martes",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "dia_propio",
+                    "rangos": [
+                        {
+                            "desde": "08:00",
+                            "hasta": "17:00"
+                        }
+                    ],
+                    "cierre": "17:00"
+                },
+                {
+                    "dia_semana": 3,
+                    "dia": "miercoles",
+                    "dia_label": "Miércoles",
+                    "abierto": false,
+                    "estado": "cerrado",
+                    "origen": "dia_propio",
+                    "rangos": [],
+                    "cierre": null
+                },
+                {
+                    "dia_semana": 4,
+                    "dia": "jueves",
+                    "dia_label": "Jueves",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "dia_propio",
+                    "rangos": [
+                        {
+                            "desde": "08:00",
+                            "hasta": "17:00"
+                        }
+                    ],
+                    "cierre": "17:00"
+                },
+                {
+                    "dia_semana": 5,
+                    "dia": "viernes",
+                    "dia_label": "Viernes",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "dia_propio",
+                    "rangos": [
+                        {
+                            "desde": "08:00",
+                            "hasta": "23:59"
+                        }
+                    ],
+                    "cierre": "23:59"
+                },
+                {
+                    "dia_semana": 6,
+                    "dia": "sabado",
+                    "dia_label": "Sábado",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "dia_propio",
+                    "rangos": [
+                        {
+                            "desde": "09:00",
+                            "hasta": "13:00"
+                        }
+                    ],
+                    "cierre": "13:00"
+                }
+            ]
+        },
+        {
+            "nombre": "rangos_desordenados",
+            "dias": [
+                {
+                    "dia": "todos",
+                    "rangos": [
+                        {
+                            "desde": "17:00",
+                            "hasta": "21:00"
+                        },
+                        {
+                            "desde": "07:30",
+                            "hasta": "09:00"
+                        },
+                        {
+                            "desde": "10:00",
+                            "hasta": "12:30"
+                        }
+                    ]
+                }
+            ],
+            "semana": [
+                {
+                    "dia_semana": 0,
+                    "dia": "domingo",
+                    "dia_label": "Domingo",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "todos_los_dias",
+                    "rangos": [
+                        {
+                            "desde": "07:30",
+                            "hasta": "09:00"
+                        },
+                        {
+                            "desde": "10:00",
+                            "hasta": "12:30"
+                        },
+                        {
+                            "desde": "17:00",
+                            "hasta": "21:00"
+                        }
+                    ],
+                    "cierre": "21:00"
+                },
+                {
+                    "dia_semana": 1,
+                    "dia": "lunes",
+                    "dia_label": "Lunes",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "todos_los_dias",
+                    "rangos": [
+                        {
+                            "desde": "07:30",
+                            "hasta": "09:00"
+                        },
+                        {
+                            "desde": "10:00",
+                            "hasta": "12:30"
+                        },
+                        {
+                            "desde": "17:00",
+                            "hasta": "21:00"
+                        }
+                    ],
+                    "cierre": "21:00"
+                },
+                {
+                    "dia_semana": 2,
+                    "dia": "martes",
+                    "dia_label": "Martes",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "todos_los_dias",
+                    "rangos": [
+                        {
+                            "desde": "07:30",
+                            "hasta": "09:00"
+                        },
+                        {
+                            "desde": "10:00",
+                            "hasta": "12:30"
+                        },
+                        {
+                            "desde": "17:00",
+                            "hasta": "21:00"
+                        }
+                    ],
+                    "cierre": "21:00"
+                },
+                {
+                    "dia_semana": 3,
+                    "dia": "miercoles",
+                    "dia_label": "Miércoles",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "todos_los_dias",
+                    "rangos": [
+                        {
+                            "desde": "07:30",
+                            "hasta": "09:00"
+                        },
+                        {
+                            "desde": "10:00",
+                            "hasta": "12:30"
+                        },
+                        {
+                            "desde": "17:00",
+                            "hasta": "21:00"
+                        }
+                    ],
+                    "cierre": "21:00"
+                },
+                {
+                    "dia_semana": 4,
+                    "dia": "jueves",
+                    "dia_label": "Jueves",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "todos_los_dias",
+                    "rangos": [
+                        {
+                            "desde": "07:30",
+                            "hasta": "09:00"
+                        },
+                        {
+                            "desde": "10:00",
+                            "hasta": "12:30"
+                        },
+                        {
+                            "desde": "17:00",
+                            "hasta": "21:00"
+                        }
+                    ],
+                    "cierre": "21:00"
+                },
+                {
+                    "dia_semana": 5,
+                    "dia": "viernes",
+                    "dia_label": "Viernes",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "todos_los_dias",
+                    "rangos": [
+                        {
+                            "desde": "07:30",
+                            "hasta": "09:00"
+                        },
+                        {
+                            "desde": "10:00",
+                            "hasta": "12:30"
+                        },
+                        {
+                            "desde": "17:00",
+                            "hasta": "21:00"
+                        }
+                    ],
+                    "cierre": "21:00"
+                },
+                {
+                    "dia_semana": 6,
+                    "dia": "sabado",
+                    "dia_label": "Sábado",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "todos_los_dias",
+                    "rangos": [
+                        {
+                            "desde": "07:30",
+                            "hasta": "09:00"
+                        },
+                        {
+                            "desde": "10:00",
+                            "hasta": "12:30"
+                        },
+                        {
+                            "desde": "17:00",
+                            "hasta": "21:00"
+                        }
+                    ],
+                    "cierre": "21:00"
+                }
+            ]
+        },
+        {
+            "nombre": "dos_rangos",
+            "dias": [
+                {
+                    "dia": "lunes",
+                    "rangos": [
+                        {
+                            "desde": "08:00",
+                            "hasta": "13:00"
+                        },
+                        {
+                            "desde": "16:00",
+                            "hasta": "20:00"
+                        }
+                    ]
+                },
+                {
+                    "dia": "martes",
+                    "rangos": [
+                        {
+                            "desde": "08:00",
+                            "hasta": "13:00"
+                        },
+                        {
+                            "desde": "16:00",
+                            "hasta": "20:00"
+                        }
+                    ]
+                },
+                {
+                    "dia": "miercoles",
+                    "rangos": [
+                        {
+                            "desde": "08:00",
+                            "hasta": "13:00"
+                        },
+                        {
+                            "desde": "16:00",
+                            "hasta": "20:00"
+                        }
+                    ]
+                },
+                {
+                    "dia": "jueves",
+                    "rangos": [
+                        {
+                            "desde": "08:00",
+                            "hasta": "13:00"
+                        },
+                        {
+                            "desde": "16:00",
+                            "hasta": "20:00"
+                        }
+                    ]
+                },
+                {
+                    "dia": "viernes",
+                    "rangos": [
+                        {
+                            "desde": "08:00",
+                            "hasta": "13:00"
+                        },
+                        {
+                            "desde": "16:00",
+                            "hasta": "20:00"
+                        }
+                    ]
+                },
+                {
+                    "dia": "sabado",
+                    "rangos": [
+                        {
+                            "desde": "08:00",
+                            "hasta": "13:00"
+                        }
+                    ]
+                },
+                {
+                    "dia": "domingo",
+                    "rangos": []
+                }
+            ],
+            "semana": [
+                {
+                    "dia_semana": 0,
+                    "dia": "domingo",
+                    "dia_label": "Domingo",
+                    "abierto": false,
+                    "estado": "cerrado",
+                    "origen": "dia_propio",
+                    "rangos": [],
+                    "cierre": null
+                },
+                {
+                    "dia_semana": 1,
+                    "dia": "lunes",
+                    "dia_label": "Lunes",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "dia_propio",
+                    "rangos": [
+                        {
+                            "desde": "08:00",
+                            "hasta": "13:00"
+                        },
+                        {
+                            "desde": "16:00",
+                            "hasta": "20:00"
+                        }
+                    ],
+                    "cierre": "20:00"
+                },
+                {
+                    "dia_semana": 2,
+                    "dia": "martes",
+                    "dia_label": "Martes",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "dia_propio",
+                    "rangos": [
+                        {
+                            "desde": "08:00",
+                            "hasta": "13:00"
+                        },
+                        {
+                            "desde": "16:00",
+                            "hasta": "20:00"
+                        }
+                    ],
+                    "cierre": "20:00"
+                },
+                {
+                    "dia_semana": 3,
+                    "dia": "miercoles",
+                    "dia_label": "Miércoles",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "dia_propio",
+                    "rangos": [
+                        {
+                            "desde": "08:00",
+                            "hasta": "13:00"
+                        },
+                        {
+                            "desde": "16:00",
+                            "hasta": "20:00"
+                        }
+                    ],
+                    "cierre": "20:00"
+                },
+                {
+                    "dia_semana": 4,
+                    "dia": "jueves",
+                    "dia_label": "Jueves",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "dia_propio",
+                    "rangos": [
+                        {
+                            "desde": "08:00",
+                            "hasta": "13:00"
+                        },
+                        {
+                            "desde": "16:00",
+                            "hasta": "20:00"
+                        }
+                    ],
+                    "cierre": "20:00"
+                },
+                {
+                    "dia_semana": 5,
+                    "dia": "viernes",
+                    "dia_label": "Viernes",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "dia_propio",
+                    "rangos": [
+                        {
+                            "desde": "08:00",
+                            "hasta": "13:00"
+                        },
+                        {
+                            "desde": "16:00",
+                            "hasta": "20:00"
+                        }
+                    ],
+                    "cierre": "20:00"
+                },
+                {
+                    "dia_semana": 6,
+                    "dia": "sabado",
+                    "dia_label": "Sábado",
+                    "abierto": true,
+                    "estado": "con_horario",
+                    "origen": "dia_propio",
+                    "rangos": [
+                        {
+                            "desde": "08:00",
+                            "hasta": "13:00"
+                        }
+                    ],
+                    "cierre": "13:00"
+                }
+            ]
+        },
+        {
+            "nombre": "sin_dias",
+            "dias": [],
+            "semana": [
+                {
+                    "dia_semana": 0,
+                    "dia": "domingo",
+                    "dia_label": "Domingo",
+                    "abierto": null,
+                    "estado": "sin_configurar",
+                    "origen": "sin_configurar",
+                    "rangos": [],
+                    "cierre": null
+                },
+                {
+                    "dia_semana": 1,
+                    "dia": "lunes",
+                    "dia_label": "Lunes",
+                    "abierto": null,
+                    "estado": "sin_configurar",
+                    "origen": "sin_configurar",
+                    "rangos": [],
+                    "cierre": null
+                },
+                {
+                    "dia_semana": 2,
+                    "dia": "martes",
+                    "dia_label": "Martes",
+                    "abierto": null,
+                    "estado": "sin_configurar",
+                    "origen": "sin_configurar",
+                    "rangos": [],
+                    "cierre": null
+                },
+                {
+                    "dia_semana": 3,
+                    "dia": "miercoles",
+                    "dia_label": "Miércoles",
+                    "abierto": null,
+                    "estado": "sin_configurar",
+                    "origen": "sin_configurar",
+                    "rangos": [],
+                    "cierre": null
+                },
+                {
+                    "dia_semana": 4,
+                    "dia": "jueves",
+                    "dia_label": "Jueves",
+                    "abierto": null,
+                    "estado": "sin_configurar",
+                    "origen": "sin_configurar",
+                    "rangos": [],
+                    "cierre": null
+                },
+                {
+                    "dia_semana": 5,
+                    "dia": "viernes",
+                    "dia_label": "Viernes",
+                    "abierto": null,
+                    "estado": "sin_configurar",
+                    "origen": "sin_configurar",
+                    "rangos": [],
+                    "cierre": null
+                },
+                {
+                    "dia_semana": 6,
+                    "dia": "sabado",
+                    "dia_label": "Sábado",
+                    "abierto": null,
+                    "estado": "sin_configurar",
+                    "origen": "sin_configurar",
+                    "rangos": [],
+                    "cierre": null
+                }
+            ]
+        }
+    ]
+}
