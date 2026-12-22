@@ -61,6 +61,13 @@ class ClientScheduleSyncService
     /** Caracteres del cuerpo de la respuesta del cliente que se guardan en el mensaje. */
     const CHARS_DE_CUERPO = 300;
 
+    /** Código `error` del 409 con el que empresa-api avisa que su horario es más nuevo (contrato C1). */
+    const ERROR_MAS_NUEVO_EN_EL_SISTEMA = 'horario_mas_nuevo_en_el_sistema';
+
+    /** Motivo que queda en el cliente ante ese 409. */
+    const MENSAJE_MAS_NUEVO_EN_EL_SISTEMA = 'El negocio cargó desde su sistema un horario más nuevo: no se pisó. '
+        . 'Llega al admin solo en unos minutos.';
+
     /**
      * @var ClientEmpresaApiUrlResolver Resuelve la URL base del empresa-api del cliente.
      */
@@ -174,6 +181,13 @@ class ClientScheduleSyncService
             );
         }
 
+        if ($response !== null && $response->status() === 409
+            && $response->json('error') === self::ERROR_MAS_NUEVO_EN_EL_SISTEMA) {
+            /* No es un fallo: el negocio editó después que el admin y gana lo suyo. Empresa queda con
+             * el envío pendiente y lo manda sola. NO se toca schedule_synced_at. */
+            return $this->registrar($client, self::ESTADO_MANUAL_REQUIRED, self::MENSAJE_MAS_NUEVO_EN_EL_SISTEMA);
+        }
+
         if ($response !== null) {
             $mensaje = 'El empresa-api del cliente respondió HTTP ' . $response->status() . ': '
                 . substr((string) $response->body(), 0, self::CHARS_DE_CUERPO);
@@ -207,6 +221,7 @@ class ClientScheduleSyncService
      *   [
      *     'timezone'       => 'America/Argentina/Buenos_Aires',
      *     'actualizado_en' => '2026-08-24T18:30:00-03:00',
+     *     'editado_en'     => '2026-08-20T09:15:00-03:00',
      *     'configurado'    => true,
      *     'semana'         => [ ['dia_semana' => 0, 'dia' => 'domingo', 'abierto' => false,
      *                            'estado' => 'cerrado', 'origen' => 'dia_propio', 'rangos' => []],
@@ -214,6 +229,9 @@ class ClientScheduleSyncService
      *                            'estado' => 'sin_configurar', 'origen' => 'sin_configurar', 'rangos' => []], … ],
      *     'dias_crudos'    => [ ['dia' => 'todos', 'rangos' => [['desde' => '09:00', 'hasta' => '18:00']]] ],
      *   ]
+     *
+     * `actualizado_en` es el momento del ENVÍO; `editado_en` es el de la última edición humana (null
+     * si nunca se editó) y es lo que empresa-api compara para no pisar un horario más nuevo.
      *
      * `dia_semana` es el índice de Carbon::dayOfWeek (0 = domingo), que es la convención que ya usa
      * la casa (CloserAgendaService::NOMBRES_DIA). No se inventa otra.
@@ -241,6 +259,9 @@ class ClientScheduleSyncService
         return [
             'timezone'       => $tz,
             'actualizado_en' => Carbon::now($tz)->toIso8601String(),
+            'editado_en'     => $client->schedule_edited_at === null
+                ? null
+                : $client->schedule_edited_at->copy()->setTimezone($tz)->toIso8601String(),
             // 🔴 false = "no hay dato". NO es "cerrado".
             'configurado'    => $configurado,
             'semana'         => $configurado ? $this->semana_resuelta($client, $tz) : [],
