@@ -605,6 +605,58 @@ class CloserGoogleCalendarEventService
     }
 
     /**
+     * Crea un evento con Meet SIN invitados y sin que Google le mande nada a nadie (`sendUpdates=none`): la reunión de un diagnóstico cuando la
+     * invitación la manda el admin con su propio mail (misión invitacion-reunion-diagnostico). Es {@see create_meeting_event()} sin `attendees`, sin
+     * exigir un `Lead` (el diagnóstico puede no tenerlo) y con un `requestId` que fija quien llama.
+     *
+     * 🔴 POR QUÉ NO SE REUTILIZA `create_meeting_event`: invita al lead y manda `sendUpdates=all`, o sea un segundo mail de Google sin diseño.
+     *
+     * @param AdminCalendarConnection $connection  Conexión activa con calendario elegido.
+     * @param string                  $request_id  Id del pedido de Meet (idempotencia del lado de Google).
+     * @param Carbon                  $inicio      Inicio de la reunión.
+     * @param Carbon                  $fin         Fin de la reunión.
+     * @param string                  $titulo      Título del evento.
+     * @param string                  $descripcion Texto que ve sólo el dueño del calendario.
+     *
+     * @return array{google_event_id: ?string, meet_url: ?string}|null null si falló la llamada a Google.
+     */
+    public function create_meeting_event_without_notice(AdminCalendarConnection $connection, string $request_id, Carbon $inicio, Carbon $fin, string $titulo, string $descripcion = ''): ?array
+    {
+        $tz = 'America/Argentina/Buenos_Aires';
+
+        $event_body = [
+            'summary'        => $titulo,
+            'description'    => $descripcion,
+            'start'          => ['dateTime' => $inicio->copy()->setTimezone($tz)->toIso8601String(), 'timeZone' => $tz],
+            'end'            => ['dateTime' => $fin->copy()->setTimezone($tz)->toIso8601String(), 'timeZone' => $tz],
+            'colorId'        => '2',
+            'conferenceData' => [
+                'createRequest' => [
+                    'requestId'             => $request_id,
+                    'conferenceSolutionKey' => ['type' => 'hangoutsMeet'],
+                ],
+            ],
+        ];
+
+        $result = $this->execute_calendar_event_creation($connection, $event_body, false, true);
+
+        if ($result === null) {
+            return null;
+        }
+
+        Log::channel('disponibilidad')->info(
+            '[CALENDAR_EVENT] Evento de la reunión creado sin avisar a invitados. request_id=' . $request_id
+            . ' google_event_id=' . $result['google_event_id']
+            . ' inicio=' . $inicio->toDateTimeString()
+        );
+
+        // El evento nuevo cambia lo que el calendario tiene ocupado ese día.
+        $this->busy_service->flush_cache_for_date($inicio->format('Y-m-d'));
+
+        return $result;
+    }
+
+    /**
      * Mueve un evento de la reunión a otro horario (cambia sólo `start` y `end`), SIN avisarle a los invitados (`sendUpdates=none`): lo usa la edición
      * manual de la fecha de la reunión de un diagnóstico, donde Lucas ya habló con el lead y no tiene que salir ningún mail de Google.
      *
@@ -836,9 +888,11 @@ class CloserGoogleCalendarEventService
      * @param array                   $event_body  Body ya armado para la API de Google Calendar.
      * @param bool                    $send_updates Si true, agrega sendUpdates=all (solo si hay attendees).
      *
+     * @param bool                    $sin_avisos  Si true, agrega sendUpdates=none (lo pide el evento sin invitados). Los llamadores de antes no lo pasan.
+     *
      * @return array{google_event_id: ?string, meet_url: ?string}|null null si falló (403, error HTTP, excepción).
      */
-    protected function execute_calendar_event_creation(AdminCalendarConnection $connection, array $event_body, bool $send_updates): ?array
+    protected function execute_calendar_event_creation(AdminCalendarConnection $connection, array $event_body, bool $send_updates, bool $sin_avisos = false): ?array
     {
         try {
             // Obtener access_token fresco para la llamada.
@@ -848,6 +902,9 @@ class CloserGoogleCalendarEventService
             $query_params = 'conferenceDataVersion=1';
             if ($send_updates) {
                 $query_params .= '&sendUpdates=all';
+            }
+            if ($sin_avisos) {
+                $query_params .= '&sendUpdates=none';
             }
 
             // Llamar a la API de Google Calendar para crear el evento con Meet.
