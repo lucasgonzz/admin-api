@@ -5,8 +5,10 @@ namespace Tests\Feature\DiagnosticoInvitacion;
 use App\Models\AdminSetting;
 use App\Models\LeadCuestionario;
 use Illuminate\Http\Client\Request;
+use Illuminate\Mail\MailManager;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
 use Tests\Fakes\HttpFactorySinSalida;
 use Tests\Feature\DiagnosticoEmbudoPropio\BaseDelEmbudoPropio;
@@ -61,6 +63,10 @@ abstract class BaseDeLaInvitacion extends BaseDelEmbudoPropio
         AdminSetting::flush_memo();
 
         $this->simular_servicios_de_la_invitacion();
+
+        /* El flujo de entrada heredado (`ArmadoDelFlujoDeEntrada`) deja `Mail::fake()` puesto: con ese falso no se puede renderizar la vista previa ni
+           hablarle a un SMTP de prueba. Se vuelve al mailer real; el test que quiera el falso lo pide él. */
+        Mail::swap(new MailManager($this->app));
     }
 
     /**
