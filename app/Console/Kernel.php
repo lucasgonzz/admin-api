@@ -151,6 +151,16 @@ class Kernel extends ConsoleKernel
             ->withoutOverlapping(10)
             ->runInBackground();
 
+        /* La plantilla del aviso de pedido nuevo (misión plantilla-aviso-pedido): se enciende sola cuando
+         * Meta la aprueba, y deja de consultar apenas quedó encendida (o la apagaron a mano). El alta
+         * la hace el despliegue con `--crear`; sin esa fila esto no corre nunca. */
+        $schedule->command('asistente:plantilla-de-pedidos --activar')
+            ->hourly()
+            ->when(function () {
+                return \App\Console\Commands\AsistentePlantillaDePedidosCommand::espera_aprobacion();
+            })
+            ->withoutOverlapping(10);
+
         /* Recolección del consumo de tokens de IA de cada cliente (misión tokens-por-cliente,
          * 17/9/2026).
          *
