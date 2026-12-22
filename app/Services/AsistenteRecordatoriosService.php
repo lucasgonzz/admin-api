@@ -34,6 +34,9 @@ use Illuminate\Support\Facades\Log;
  * 3 hs. Para que el asistente no le prometa al dueño un aviso que no va a salir, cada consulta le
  * dice al `empresa-api` si hay plantilla (`plantilla=1|0`), y él ajusta lo que le dice al modelo.
  *
+ * El aviso de pedido nuevo de la tienda tiene además plantilla propia con sus datos separados
+ * (`AsistentePlantillaDePedidoService`), sólo por el número del asistente.
+ *
  * 🔴 **Y no se manda dos veces.** Mismo esquema que los avisos, copiado y no compartido a propósito
  * (el comportamiento de los avisos no puede cambiar por esta misión): el recordatorio se RECLAMA en
  * la cache antes de mandarlo (`Cache::add`, atómico), el reclamo se suelta solo si el envío falla y,
@@ -216,21 +219,31 @@ class AsistenteRecordatoriosService
     private $opener;
 
     /**
+     * La plantilla propia del aviso de pedido nuevo y la lectura de sus datos.
+     *
+     * @var AsistentePlantillaDePedidoService
+     */
+    private $pedidos;
+
+    /**
      * @param ClientEmpresaApiUrlResolver  $urls      Resolución de URLs del cliente.
      * @param WhatsappSendService          $sender    Envío a Kapso/Meta.
      * @param AsistenteWhatsappService     $asistente Fila saliente del hilo.
      * @param SupportWhatsappOpenerService $opener    Dueño del saneo de variables de plantilla.
+     * @param AsistentePlantillaDePedidoService $pedidos Plantilla del aviso de pedido nuevo.
      */
     public function __construct(
         ClientEmpresaApiUrlResolver $urls,
         WhatsappSendService $sender,
         AsistenteWhatsappService $asistente,
-        SupportWhatsappOpenerService $opener
+        SupportWhatsappOpenerService $opener,
+        AsistentePlantillaDePedidoService $pedidos
     ) {
         $this->urls      = $urls;
         $this->sender    = $sender;
         $this->asistente = $asistente;
         $this->opener    = $opener;
+        $this->pedidos   = $pedidos;
     }
 
     /**
@@ -410,10 +423,15 @@ class AsistenteRecordatoriosService
          * sólo la usan los ítems que la piden y sólo con la ventana cerrada. */
         $plantilla_de_tareas = $abierta ? null : self::plantilla_de_tareas_configurada();
 
+        /* La de pedidos vive sólo en la WABA del número del asistente: por el principal no existe. */
+        $plantilla_de_pedidos = ! $abierta && $efectivo === WhatsappConfig::PROPOSITO_ASISTENTE
+            ? AsistentePlantillaDePedidoService::configurada()
+            : null;
+
         $enviados = 0;
         $estados  = [];
         foreach ($recordatorios as $recordatorio) {
-            $estado = $this->recordar($client, $recordatorio, $telefono, $efectivo, $abierta, $plantilla, $plantilla_de_tareas);
+            $estado = $this->recordar($client, $recordatorio, $telefono, $efectivo, $abierta, $plantilla, $plantilla_de_tareas, $plantilla_de_pedidos);
 
             $estados[] = $recordatorio['id'] . '=' . $estado;
             if ($estado === 'enviado_texto' || $estado === 'enviado_plantilla') {
@@ -447,6 +465,7 @@ class AsistenteRecordatoriosService
      * @param bool                 $abierta      Si la ventana de 24 hs de ese número está abierta.
      * @param ClientTemplate|null  $plantilla    Plantilla para la ventana cerrada, o null.
      * @param ClientTemplate|null  $plantilla_de_tareas Plantilla propia de las tareas del asistente, o null.
+     * @param ClientTemplate|null  $plantilla_de_pedidos Plantilla del aviso de pedido nuevo, o null.
      *
      * @return string enviado_texto | enviado_plantilla | remarcado | ya_avisado | en_curso
      *                | turno_en_curso | sin_plantilla | error | fallido
@@ -458,7 +477,8 @@ class AsistenteRecordatoriosService
         string $efectivo,
         bool $abierta,
         ?ClientTemplate $plantilla,
-        ?ClientTemplate $plantilla_de_tareas = null
+        ?ClientTemplate $plantilla_de_tareas = null,
+        ?ClientTemplate $plantilla_de_pedidos = null
     ): string {
         $clave = $this->clave_de_reclamo($client, (string) $recordatorio['id']);
 
@@ -481,15 +501,27 @@ class AsistenteRecordatoriosService
         $plantilla_a_usar = $plantilla;
         /* Idioma con el que sale esa plantilla. */
         $idioma = '';
+        /* Las 8 variables del pedido, sólo si sale por su plantilla propia. */
+        $variables_del_pedido = null;
 
         if ($abierta) {
             $mensaje = (string) $recordatorio['texto'];
         } else {
             $mensaje = '';
 
+            $variables_del_pedido = $this->variables_del_pedido($client, $recordatorio, $plantilla_de_pedidos);
+
+            /* Aviso de pedido nuevo: sale con sus datos separados. La fila saliente guarda el cuerpo
+             * completo, que es lo que el dueño lee. */
+            if ($variables_del_pedido !== null) {
+                $plantilla_a_usar = $plantilla_de_pedidos;
+                $idioma           = $this->idioma_de_pedido($plantilla_de_pedidos);
+                $mensaje          = $this->pedidos->texto_final($variables_del_pedido);
+            }
+
             /* Ítem de tarea del asistente con plantilla propia disponible: sale por ella, con el
              * resumen y la hora. Si la variable no se puede armar, cae al camino de siempre. */
-            if ($plantilla_de_tareas !== null && $this->es_tarea_del_asistente($recordatorio)) {
+            if ($mensaje === '' && $plantilla_de_tareas !== null && $this->es_tarea_del_asistente($recordatorio)) {
                 $mensaje = $this->armar_variable_de_tarea($recordatorio);
                 if ($mensaje !== '') {
                     $plantilla_a_usar = $plantilla_de_tareas;
@@ -536,7 +568,7 @@ class AsistenteRecordatoriosService
                 $whatsapp_message_id = $this->sender->send_template(
                     $telefono,
                     (string) $plantilla_a_usar->template_name,
-                    [$mensaje],
+                    $variables_del_pedido !== null ? $variables_del_pedido : [$mensaje],
                     $idioma,
                     $contexto
                 );
@@ -678,9 +710,7 @@ class AsistenteRecordatoriosService
 
         // Los ítems `recordatorio:pedido_tienda:*` (aviso de pedido nuevo) mandan el resumen tal cual, sin
         // la hora; las tareas del asistente siguen con su « (hoy 17:00)».
-        $es_pedido_de_tienda = strpos((string) $recordatorio['id'], 'recordatorio:pedido_tienda:') === 0;
-
-        return $this->armar_variable_de_plantilla($recordatorio, !$es_pedido_de_tienda);
+        return $this->armar_variable_de_plantilla($recordatorio, ! $this->pedidos->es_pedido($recordatorio));
     }
 
     /**
@@ -696,6 +726,57 @@ class AsistenteRecordatoriosService
         $idioma = trim((string) $plantilla->language_code);
 
         return $idioma !== '' ? $idioma : AsistenteWhatsappSettings::idioma_de_la_plantilla_de_tareas();
+    }
+
+    /**
+     * Las variables de la plantilla de pedidos para este ítem, o null si tiene que salir por el camino
+     * de siempre.
+     *
+     * 🔴 Sólo en el primer intento: si Meta la rechaza, la consulta siguiente usa la de tareas. No se
+     * reintenta en el acto porque `send_template()` no distingue un rechazo de un timeout en el que el
+     * mensaje pudo haber salido, y mandar otra enseguida podría duplicar el aviso.
+     *
+     * @param Client               $client       Cliente.
+     * @param array<string, mixed> $recordatorio Recordatorio normalizado.
+     * @param ClientTemplate|null  $plantilla    Plantilla de pedidos encendida, o null.
+     *
+     * @return array<int, string>|null
+     */
+    private function variables_del_pedido(Client $client, array $recordatorio, ?ClientTemplate $plantilla): ?array
+    {
+        if ($plantilla === null || ! $this->pedidos->es_pedido($recordatorio)) {
+            return null;
+        }
+
+        $clave_de_intentos = self::CACHE_INTENTOS . ':' . (int) $client->id . ':' . $recordatorio['id'];
+        if ((int) Cache::get($clave_de_intentos, 0) > 0) {
+            return null;
+        }
+
+        $variables = $this->pedidos->variables_de($recordatorio);
+        if ($variables === null) {
+            /* Sólo ids: el texto del pedido son datos personales y no se loguea. */
+            Log::channel('daily')->info('AsistenteRecordatorios: no se pudo leer el texto de un pedido; sale sin la plantilla de pedidos.', [
+                'client_id'       => $client->id,
+                'recordatorio_id' => $recordatorio['id'],
+            ]);
+        }
+
+        return $variables;
+    }
+
+    /**
+     * Idioma de la plantilla de pedidos: el de su fila o, si no lo tiene, el configurado.
+     *
+     * @param ClientTemplate $plantilla Plantilla de pedidos.
+     *
+     * @return string
+     */
+    private function idioma_de_pedido(ClientTemplate $plantilla): string
+    {
+        $idioma = trim((string) $plantilla->language_code);
+
+        return $idioma !== '' ? $idioma : AsistenteWhatsappSettings::idioma_de_la_plantilla_de_pedidos();
     }
 
     /**
