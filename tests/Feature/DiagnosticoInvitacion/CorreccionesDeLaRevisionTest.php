@@ -43,7 +43,7 @@ class CorreccionesDeLaRevisionTest extends BaseDeLaInvitacion
      */
     public function test_volver_a_invitar_despues_de_dejar_sin_fecha_crea_otra_sala(): void
     {
-        Mail::fake();
+        $this->usar_mail_en_memoria();
         $id = $this->invitado_y_dejado_sin_fecha();
 
         $preparado = $this->preparar($id);
@@ -65,11 +65,26 @@ class CorreccionesDeLaRevisionTest extends BaseDeLaInvitacion
         $this->assertSame('evt-inv-2', $fila['reunion_google_event_id']);
         $this->assertSame(self::LINK_NUEVO, $fila['reunion_meet_url']);
         $this->assertSame(self::LINK_NUEVO, $this->invitaciones($id)->last()->meet_url);
-        Mail::assertSent(InvitacionReunionMail::class, function ($mail) {
-            $html = $mail->render();
+        $mails = $this->mails_salidos();
+        $this->assertCount(2, $mails);
+        $this->assertStringContainsString(self::LINK_NUEVO, (string) $mails[1]->getBody());
+        $this->assertStringNotContainsString(self::$MEET_DE_PRUEBA, (string) $mails[1]->getBody());
+    }
 
-            return strpos($html, self::LINK_NUEVO) !== false && strpos($html, self::$MEET_DE_PRUEBA) === false;
-        });
+    /**
+     * Lo mismo cuando la sala vieja vino de la reserva web, sin ninguna invitación.
+     *
+     * @return void
+     */
+    public function test_la_sala_de_una_reserva_web_dejada_sin_fecha_es_vieja(): void
+    {
+        $this->calendario_de_la_reunion();
+        $id = (int) $this->diagnostico_para_invitar([
+            'reunion_meet_url'     => self::$MEET_DE_PRUEBA,
+            'reunion_reservada_at' => '2026-11-30 10:00:00',
+        ])->id;
+
+        $this->assertSame('google', $this->preparar($id)->json('sala.modo'));
     }
 
     /**
@@ -154,14 +169,14 @@ class CorreccionesDeLaRevisionTest extends BaseDeLaInvitacion
      */
     public function test_el_link_con_barra_invertida_no_se_acepta(): void
     {
-        Mail::fake();
+        $this->usar_mail_en_memoria();
         $id    = (int) $this->diagnostico_para_invitar()->id;
         $trampa = 'https://evil.test\\@meet.google.com/abc';
 
         $respuesta = $this->invitar($id, $this->cuerpo_de_la_invitacion(['meet_url' => $trampa]));
         $respuesta->assertStatus(422);
         $this->assertArrayHasKey('meet_url', (array) $respuesta->json('errores'));
-        Mail::assertNothingSent();
+        $this->assertSame([], $this->mails_salidos());
 
         $this->assertTrue($this->vista_previa($id, $this->cuerpo_de_la_invitacion(['meet_url' => $trampa]))->json('sala_pendiente'));
     }
