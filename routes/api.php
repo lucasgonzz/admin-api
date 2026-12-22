@@ -350,6 +350,10 @@ Route::middleware('admin.inbound.strict')->prefix('inbound/agentes')->group(func
     Route::get('soporte/{uuid}', 'Api\InboundAgentesController@conversacion')->whereUuid('uuid');
 });
 
+/* Horarios que el negocio carga desde su sistema (misión agente-empleados-horario-laboral, contrato C2 del
+   plan). El cliente sale de X-Admin-Api-Key; el body no lo identifica. */
+Route::middleware('admin.inbound.strict')->put('inbound/business-hours', 'Api\\InboundBusinessHoursController@update');
+
 // La credencial de ERP identifica al único comercio del que se consulta un despliegue confirmado.
 Route::middleware('admin.inbound.strict')->get('inbound/print-agent/upgrade', 'Api\\PrintAgentUpgradeController@show');
 

@@ -48,6 +48,14 @@ class ClientScheduleReplacementService
     const REGEX_HORA = '/^([01][0-9]|2[0-3]):[0-5][0-9]$/';
 
     /**
+     * Formato exigido a `editado_en` cuando llega desde empresa-api: ISO 8601 CON zona. Sin zona no
+     * hay instante, y comparar "quién editó último" sería adivinar.
+     *
+     * @var string
+     */
+    const REGEX_FECHA_ISO = '/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/';
+
+    /**
      * Valida el payload entero y lo devuelve normalizado, SIN tocar la base.
      *
      * Las seis validaciones, todas 422 y todas antes de escribir:
@@ -139,6 +147,62 @@ class ClientScheduleReplacementService
             $this->guardar_en_el_cliente($client, [
                 'schedule_edited_at' => $this->nueva_fecha_de_edicion($anterior),
             ]);
+        });
+    }
+
+    /**
+     * Aplica el horario que el negocio cargó desde su propio sistema (contrato C2), si no es más
+     * viejo que el del admin. Gana la última edición; el empate al segundo lo gana empresa.
+     *
+     * Valida con `validar()`, las mismas reglas que las ediciones del admin, y todo el rechazo por
+     * datos inválidos ocurre antes de tocar la base.
+     *
+     * 🔴 NUNCA encola el push hacia empresa: lo que se aplica acá salió de ahí, y devolvérselo sería
+     * un eco sin fin. Si el resultado es "no aplicado", el que llama decide mandar el horario del
+     * admin, ya fuera de esta transacción.
+     *
+     * @param Client               $client  Cliente resuelto por su clave.
+     * @param array<string, mixed> $entrada Cuerpo crudo: `editado_en` y `dias`.
+     *
+     * @return array ['aplicado' => bool, 'editado_en' => Carbon] La fecha que quedó vigente.
+     *
+     * @throws ValidationException
+     */
+    public function aplicar_desde_empresa(Client $client, array $entrada)
+    {
+        Validator::make($entrada, [
+            'editado_en' => ['bail', 'required', 'string', 'regex:' . self::REGEX_FECHA_ISO, 'date'],
+        ], [
+            'editado_en.required' => 'Falta la fecha de edición (editado_en).',
+            'editado_en.regex'    => 'La fecha de edición tiene que ser ISO 8601 con zona.',
+            'editado_en.date'     => 'La fecha de edición no es una fecha válida.',
+        ])->validate();
+
+        $dias = $this->validar($entrada);
+
+        /* Se convierte a la zona de la app ANTES de guardar: la base guarda la hora "de pared" del
+           objeto, y con otra zona el instante quedaría corrido. */
+        $editado_en = Carbon::parse($entrada['editado_en'])->setTimezone(config('app.timezone'))->startOfSecond();
+
+        return DB::transaction(function () use ($client, $dias, $editado_en) {
+            // Comparación y escritura con la fila bloqueada: nadie edita en el medio.
+            $actual = $this->bloquear_fecha_de_edicion($client);
+
+            if ($actual !== null && $actual->greaterThan($editado_en)) {
+                return ['aplicado' => false, 'editado_en' => $actual];
+            }
+
+            $this->recrear_dias($client, $dias);
+
+            // Las dos puntas quedaron iguales: se refleja como una sincronización exitosa.
+            $this->guardar_en_el_cliente($client, [
+                'schedule_edited_at'    => $editado_en,
+                'schedule_sync_status'  => ClientScheduleSyncService::ESTADO_SUCCESS,
+                'schedule_synced_at'    => Carbon::now(config('app.timezone')),
+                'schedule_sync_message' => null,
+            ]);
+
+            return ['aplicado' => true, 'editado_en' => $editado_en];
         });
     }
 
