@@ -49,7 +49,7 @@ class DiagnosticoInvitacionController extends Controller
      */
     public function vista_previa(Request $request, int $id): JsonResponse
     {
-        return $this->responder($this->invitaciones->vista_previa($id, (array) $request->input()));
+        return $this->responder($this->invitaciones->vista_previa($id, $this->admin($request), (array) $request->input()));
     }
 
     /**

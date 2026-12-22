@@ -125,11 +125,12 @@ class DiagnosticoInvitacionService
      * El mail tal como saldría con esos datos. No escribe ni llama a nadie.
      *
      * @param int                  $id    Id del diagnóstico.
+     * @param Admin                $admin Admin que pide (de su calendario depende si el link guardado sigue valiendo).
      * @param array<string, mixed> $datos `{nombre, negocio, fecha, hora, duracion_minutos, meet_url}`.
      *
      * @return array{status: int, body: array<string, mixed>}
      */
-    public function vista_previa(int $id, array $datos): array
+    public function vista_previa(int $id, Admin $admin, array $datos): array
     {
         $cuestionario = LeadCuestionario::query()->find($id);
         if ($cuestionario === null) {
@@ -149,8 +150,9 @@ class DiagnosticoInvitacionService
             return $this->respuesta(422, ['errores' => $errores]);
         }
 
-        /* Igual que al enviar: el link ya guardado gana; si no, el pegado cuando es válido. */
-        $link = $this->link_guardado($cuestionario);
+        /* Igual que al enviar: la sala que se reutiliza gana; si no, el link pegado cuando es válido. Un link viejo no se muestra. */
+        $sala = $this->sala($cuestionario, $admin);
+        $link = $sala['modo'] === 'existente' ? $sala['meet_url'] : '';
         if ($link === '' && $this->es_link_valido($this->texto($datos, 'meet_url'))) {
             $link = $this->texto($datos, 'meet_url');
         }
@@ -349,8 +351,10 @@ class DiagnosticoInvitacionService
                 /* Hay evento: se mueve con la duración elegida y queda registrado de quién es el calendario. */
                 $opciones = ['duracion_minutos' => $duracion];
                 $dueno    = $this->conexion_del_evento($cuestionario, $evento_id);
-            } elseif ($origen === DiagnosticoInvitacion::SALA_PEGADA || $anterior === null || $anterior->equalTo($inicio)) {
-                /* Sin evento no hay nada que mover, ni que pedirle a Lucas que mueva a mano. */
+            } elseif ($anterior === null || $anterior->equalTo($inicio)) {
+                /* Sólo se calla si no había fecha o no cambió: con otra fecha anterior (venga de donde venga la sala) `editar()` tiene que pedirle a
+                   Lucas que mueva el calendario. Con calendario conectado no se llega acá «sin fecha y con link viejo»: `sala()` crea evento nuevo;
+                   sin calendario conectado no hay nada que mover. */
                 $opciones = ['sin_calendario' => true];
             }
         }
@@ -374,6 +378,14 @@ class DiagnosticoInvitacionService
         }
 
         /* 4. El mail. La reunión NO se deshace si falla. */
+        /* Si Google tardó más de 2 minutos, otro envío pudo dar a esta fila por cortada y seguir: se relee para no mandar dos mails. */
+        $invitacion->refresh();
+        if ($invitacion->estado !== DiagnosticoInvitacion::ESTADO_ENVIANDO) {
+            Log::warning('Invitación: otro envío la dio por cortada; no se manda el mail.', ['invitacion_id' => $invitacion->id]);
+
+            return $this->respuesta_de_fallida($invitacion);
+        }
+
         try {
             Mail::to($invitacion->email)->send($this->mail($nombre, $negocio, $inicio, $duracion, $link));
             RechazosDeCorreoHelper::fallar_si_hubo_rechazos();
@@ -596,6 +608,10 @@ class DiagnosticoInvitacionService
     /**
      * Cómo se va a resolver la sala: link guardado → evento sin link (hay que pegarlo) → Google → pegar.
      *
+     * Un link guardado sin evento ni fecha, que ya fue la sala de una reunión ({@see fue_sala_de_una_reunion()}), es viejo («Dejar sin fecha» borra
+     * el evento y conserva el link): con calendario conectado se crea evento y sala nuevos, y el link nuevo lo pisa. Sin calendario no hay con qué
+     * crear otra, así que sigue valiendo.
+     *
      * @param LeadCuestionario $cuestionario Diagnóstico.
      * @param Admin            $admin        Admin logueado.
      *
@@ -603,21 +619,40 @@ class DiagnosticoInvitacionService
      */
     private function sala(LeadCuestionario $cuestionario, Admin $admin): array
     {
-        $guardado = $this->link_guardado($cuestionario);
-        if ($guardado !== '') {
+        $guardado   = $this->link_guardado($cuestionario);
+        $hay_evento = trim((string) $cuestionario->reunion_google_event_id) !== '';
+        $conexion   = $this->conexion_para_la_sala($admin);
+        $link_viejo = $guardado !== '' && ! $hay_evento && $cuestionario->reunion_inicio === null && $conexion !== null
+            && $this->fue_sala_de_una_reunion($cuestionario, $guardado);
+
+        if ($guardado !== '' && ! $link_viejo) {
             return ['modo' => 'existente', 'meet_url' => $guardado, 'conexion' => null, 'aviso' => null];
         }
 
-        if (trim((string) $cuestionario->reunion_google_event_id) !== '') {
+        if ($hay_evento) {
             return ['modo' => 'pegar', 'meet_url' => null, 'conexion' => null, 'aviso' => 'La reunión tiene un evento en el calendario, pero sin link. Pegalo acá.'];
         }
 
-        $conexion = $this->conexion_para_la_sala($admin);
         if ($conexion !== null) {
             return ['modo' => 'google', 'meet_url' => null, 'conexion' => $conexion, 'aviso' => null];
         }
 
         return ['modo' => 'pegar', 'meet_url' => null, 'conexion' => null, 'aviso' => 'No hay un Google Calendar conectado para crear la sala.'];
+    }
+
+    /**
+     * ¿Ese link ya se usó para una reunión de este diagnóstico? (reserva web o invitación). Un link que sólo está cargado, sin haberse usado, sigue
+     * siendo la sala que hay que mandar.
+     *
+     * @param LeadCuestionario $cuestionario Diagnóstico.
+     * @param string           $link         Link guardado.
+     *
+     * @return bool
+     */
+    private function fue_sala_de_una_reunion(LeadCuestionario $cuestionario, string $link): bool
+    {
+        return $cuestionario->reunion_reservada_at !== null
+            || DiagnosticoInvitacion::query()->where('lead_cuestionario_id', $cuestionario->id)->where('meet_url', $link)->exists();
     }
 
     /**
@@ -643,7 +678,8 @@ class DiagnosticoInvitacionService
      */
     private function es_link_valido(string $link): bool
     {
-        return mb_strlen($link) <= 255 && preg_match('/\s/', $link) !== 1 && $this->grabaciones->es_link_de_videollamada($link);
+        /* La barra invertida se rechaza: `parse_url` lee como host lo que va después de la `@`, y el navegador abre lo que va antes de la `\`. */
+        return mb_strlen($link) <= 255 && strpos($link, '\\') === false && preg_match('/\s/', $link) !== 1 && $this->grabaciones->es_link_de_videollamada($link);
     }
 
     // ---------------------------------------------------------------------------------------------

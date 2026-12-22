@@ -113,7 +113,14 @@ TEXTO;
             $avisos[] = self::aviso('ia', 'La IA no pudo leer la charla. Completá los datos a mano.');
         }
 
-        $mail  = $this->elegir_el_mail($cuestionario, $mensajes, $propuesta, $ultima, $avisos);
+        /* Aparte de la última, la última que salió: es la casilla a la que el lead ya recibió algo. */
+        $ultima_enviada = DiagnosticoInvitacion::query()
+            ->where('lead_cuestionario_id', $cuestionario->id)
+            ->where('estado', DiagnosticoInvitacion::ESTADO_ENVIADA)
+            ->orderByDesc('id')
+            ->first();
+
+        $mail  = $this->elegir_el_mail($cuestionario, $mensajes, $propuesta, $ultima, $ultima_enviada, $avisos);
         $fecha = $this->elegir_la_fecha($cuestionario, $propuesta, $avisos);
 
         $duracion = isset($propuesta['duracion_minutos']) && is_numeric($propuesta['duracion_minutos']) ? (int) $propuesta['duracion_minutos'] : 0;
@@ -227,11 +234,12 @@ TEXTO;
      * @param array<int, array<string, mixed>> $mensajes     Mensajes del chat.
      * @param array<string, mixed>             $propuesta    Lo que dijo la IA.
      * @param DiagnosticoInvitacion|null       $ultima       Última invitación.
+     * @param DiagnosticoInvitacion|null       $ultima_enviada Última invitación que salió.
      * @param array<int, array<string, string>> $avisos      Avisos (se agregan).
      *
      * @return array{email: string, origen: string|null}
      */
-    private function elegir_el_mail(LeadCuestionario $cuestionario, array $mensajes, array $propuesta, ?DiagnosticoInvitacion $ultima, array &$avisos): array
+    private function elegir_el_mail(LeadCuestionario $cuestionario, array $mensajes, array $propuesta, ?DiagnosticoInvitacion $ultima, ?DiagnosticoInvitacion $ultima_enviada, array &$avisos): array
     {
         $formulario = $this->mail_valido((string) $cuestionario->email);
         $de_la_ia   = isset($propuesta['email']) && is_string($propuesta['email']) ? trim($propuesta['email']) : '';
@@ -247,6 +255,8 @@ TEXTO;
             $origen = 'formulario';
         }
         $descartado = $de_la_ia !== '' && $email === '';
+        /* La IA «entendió» un mail que no está escrito (p. ej. dictado en un audio): no se puede afirmar que no pasó ninguno por el chat. */
+        $dictado = $candidato !== '' && ! $this->aparece_el_mail($mensajes, $candidato);
 
         if ($email === '') {
             $del_chat = $this->ultimo_mail_entrante($mensajes);
@@ -269,12 +279,23 @@ TEXTO;
             if ($formulario !== $email && ! $this->aparece_el_mail($mensajes, $email, 'in')) {
                 $avisos[] = self::aviso('email', 'Este mail lo escribimos nosotros en el chat, no el lead. Revisalo.');
             }
-        } elseif ($origen === 'formulario') {
+            $anterior = $ultima_enviada !== null ? $this->mail_valido((string) $ultima_enviada->email) : '';
+            if ($anterior !== '' && $anterior !== $email) {
+                $avisos[] = self::aviso('email', 'La invitación anterior fue a ' . $anterior . '.');
+            }
+        } elseif ($origen === 'formulario' && ! $dictado) {
             $avisos[] = self::aviso('email', 'No pasó un mail por el chat: es el que dejó en el formulario.');
         } elseif ($email === '') {
             $avisos[] = self::aviso('email', $descartado
                 ? 'La IA leyó un mail que no está en la charla y lo descartamos. Escribilo a mano.'
                 : 'Todavía no pasó un mail. Pedíselo por el chat o escribilo acá.');
+        }
+
+        if ($dictado) {
+            /* Con el campo vacío no se repite el valor: lo que no está escrito no viaja a la pantalla como dato. */
+            $avisos[] = self::aviso('email', $email !== ''
+                ? 'La IA entendió «' . $candidato . '» en la charla, pero no está escrito tal cual (¿lo dictó en un audio?). Revisá cuál va.'
+                : 'No está escrito tal cual en la charla (¿lo dictó en un audio?). Confirmalo antes de escribirlo.');
         }
 
         return ['email' => $email, 'origen' => $origen];
