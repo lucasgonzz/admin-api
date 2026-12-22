@@ -1698,6 +1698,12 @@ Route::prefix('admin')->group(function () {
             Route::post('cuestionarios/{id}/conversacion/sugerencia/{sid}/descartar', [$conversacion, 'descartar'])->whereNumber('id')->whereNumber('sid');
             Route::post('cuestionarios/{id}/envios-web/{eid}/cancelar', [$conversacion, 'cancelar'])->whereNumber('id')->whereNumber('eid');
             Route::post('cuestionarios/{id}/envios-web/{eid}/reprogramar', [$conversacion, 'reprogramar'])->whereNumber('id')->whereNumber('eid');
+            /* Invitación por mail a la reunión (misión invitacion-reunion-diagnostico): leer la charla, ver cómo queda y enviarla. Cuelgan de `invitacion/` y no de
+               `conversacion/`. 🔴 `enviar` es a terceros: el catálogo del agente ya lo clasifica por terminar en `/enviar`. */
+            $invitacion = \App\Http\Controllers\Api\DiagnosticoInvitacionController::class;
+            Route::post('cuestionarios/{id}/invitacion/preparar', [$invitacion, 'preparar'])->whereNumber('id');
+            Route::post('cuestionarios/{id}/invitacion/vista-previa', [$invitacion, 'vista_previa'])->whereNumber('id');
+            Route::post('cuestionarios/{id}/invitacion/enviar', [$invitacion, 'enviar'])->whereNumber('id');
             /* Recursos para nutrir al lead (misión diagnostico-embudo-propio, U5): catálogo de links que Lucas pega en el compositor. 🔴 `cuestionarios/recursos` no choca con
                `cuestionarios/{id}` porque todas las rutas con {id} son whereNumber; igual va antes de las de {id}. */
             Route::get('cuestionarios/recursos', [\App\Http\Controllers\DiagnosticoRecursosController::class, 'mostrar']);

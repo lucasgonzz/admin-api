@@ -679,7 +679,7 @@ class DiagnosticoGrabacionService
      *
      * @return bool
      */
-    private function es_link_de_videollamada(string $link): bool
+    public function es_link_de_videollamada(string $link): bool
     {
         $partes = parse_url($link);
         if (! is_array($partes) || ! isset($partes['scheme'], $partes['host']) || strtolower((string) $partes['scheme']) !== 'https') {
