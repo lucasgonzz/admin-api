@@ -186,6 +186,9 @@ class CuestionarioConversacionService
             'envios_web'      => $envios_web,
             'sugerencia'      => $sugerencia !== null ? $this->presentar_sugerencia($sugerencia) : null,
             'worker'          => $this->estado_del_worker(),
+            /* La última invitación por mail y con qué cuenta se entra a la sala (misión invitacion-reunion-diagnostico). Siempre viaja: así la
+               SPA sabe que la API la soporta. */
+            'invitacion'      => app(DiagnosticoInvitacionService::class)->resumen_para_la_conversacion($cuestionario),
         ];
     }
 
