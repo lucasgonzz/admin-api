@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Client;
 use App\Models\ClientScheduleDay;
 use App\Models\ClientScheduleRange;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
@@ -105,16 +106,22 @@ class ClientScheduleReplacementService
     }
 
     /**
-     * Reemplaza el conjunto entero de horarios del cliente, dentro de una transacción.
+     * Reemplaza el conjunto entero de horarios del cliente, dentro de una transacción, y deja
+     * anotada la fecha de esta edición en `clients.schedule_edited_at`.
      *
      * 🔴 Es un REEMPLAZO ATÓMICO, no un diff: se borran todos los días del cliente y se recrean
-     * desde el payload. Los dos consumidores mandan siempre el conjunto completo en un solo
+     * desde el payload. Los consumidores mandan siempre el conjunto completo en un solo
      * guardado, así que un diff por uuid sería mucho más código para cero beneficio. Se pierden los
      * id/uuid de días y rangos y es aceptable a propósito: hoy nada en el sistema referencia a un
      * día ni a un rango. Si mañana algo lo hace, esta decisión hay que releerla ANTES de tocar nada.
      *
      * ⚠️ Recibe los días YA validados por `validar()`. No revalida: llamarlo con datos crudos es un
      * error de programación, no un caso de uso.
+     *
+     * Este es el camino de las ediciones hechas EN EL ADMIN: la fecha que se guarda es
+     * max(ahora, anterior + 1 segundo). El "+1" importa porque la regla entre las dos puntas es
+     * "gana la última edición": si la anterior vino de un sistema con el reloj adelantado, guardar
+     * "ahora" dejaría a esta edición como más vieja y el push rebotaría hasta que el reloj alcance.
      *
      * @param Client            $client Cliente dueño de los horarios.
      * @param array<int, array> $dias   Días normalizados que devolvió `validar()`.
@@ -124,29 +131,106 @@ class ClientScheduleReplacementService
     public function reemplazar(Client $client, array $dias)
     {
         DB::transaction(function () use ($client, $dias) {
-            // La FK con onDelete cascade se lleva los rangos de cada día borrado.
-            ClientScheduleDay::where('client_id', $client->id)->delete();
+            // Fecha de la edición anterior, con la fila del cliente ya bloqueada.
+            $anterior = $this->bloquear_fecha_de_edicion($client);
 
-            foreach ($dias as $dia) {
-                $fila            = new ClientScheduleDay();
-                $fila->client_id = $client->id;
-                $fila->day_key   = $dia['dia'];
-                $fila->save();
+            $this->recrear_dias($client, $dias);
 
-                // sort_order se asigna por hora de apertura ascendente (los rangos ya vienen
-                // ordenados de la validación): es orden de presentación, no dato del usuario.
-                $orden = 0;
-                foreach ($dia['rangos'] as $rango) {
-                    $fila_rango                         = new ClientScheduleRange();
-                    $fila_rango->client_schedule_day_id = $fila->id;
-                    $fila_rango->start_time             = $rango['desde'];
-                    $fila_rango->end_time               = $rango['hasta'];
-                    $fila_rango->sort_order             = $orden;
-                    $fila_rango->save();
-                    $orden++;
-                }
-            }
+            $this->guardar_en_el_cliente($client, [
+                'schedule_edited_at' => $this->nueva_fecha_de_edicion($anterior),
+            ]);
         });
+    }
+
+    /**
+     * Bloquea la fila del cliente hasta el fin de la transacción y devuelve la fecha de su última
+     * edición de horarios. Así dos guardados simultáneos (el admin y empresa) se ordenan en vez de
+     * comparar los dos contra la misma fecha vieja.
+     *
+     * ⚠️ Sólo tiene sentido adentro de una transacción.
+     *
+     * @param Client $client Cliente a bloquear.
+     *
+     * @return Carbon|null Null si el horario nunca se editó.
+     */
+    private function bloquear_fecha_de_edicion(Client $client)
+    {
+        $fecha = DB::table('clients')->where('id', $client->id)->lockForUpdate()->value('schedule_edited_at');
+
+        return $fecha === null ? null : Carbon::parse($fecha, config('app.timezone'));
+    }
+
+    /**
+     * Fecha que le corresponde a una edición hecha ahora en el admin.
+     *
+     * @param Carbon|null $anterior Fecha de la edición anterior.
+     *
+     * @return Carbon
+     */
+    private function nueva_fecha_de_edicion($anterior)
+    {
+        $ahora = Carbon::now(config('app.timezone'))->startOfSecond();
+
+        if ($anterior !== null && $ahora->lessThanOrEqualTo($anterior)) {
+            return $anterior->copy()->addSecond();
+        }
+
+        return $ahora;
+    }
+
+    /**
+     * Escribe columnas de horarios en la fila del cliente y las refleja en el modelo recibido.
+     *
+     * Va por query builder para escribir sólo estas columnas, sin arrastrar otros cambios que el
+     * modelo pudiera tener pendientes.
+     *
+     * @param Client               $client  Cliente.
+     * @param array<string, mixed> $columnas Columna => valor.
+     *
+     * @return void
+     */
+    private function guardar_en_el_cliente(Client $client, array $columnas)
+    {
+        DB::table('clients')->where('id', $client->id)->update($columnas);
+
+        foreach ($columnas as $columna => $valor) {
+            $client->setAttribute($columna, $valor);
+            $client->syncOriginalAttribute($columna);
+        }
+    }
+
+    /**
+     * Borra los días del cliente y los vuelve a crear con sus rangos.
+     *
+     * @param Client            $client Cliente dueño de los horarios.
+     * @param array<int, array> $dias   Días normalizados.
+     *
+     * @return void
+     */
+    private function recrear_dias(Client $client, array $dias)
+    {
+        // La FK con onDelete cascade se lleva los rangos de cada día borrado.
+        ClientScheduleDay::where('client_id', $client->id)->delete();
+
+        foreach ($dias as $dia) {
+            $fila            = new ClientScheduleDay();
+            $fila->client_id = $client->id;
+            $fila->day_key   = $dia['dia'];
+            $fila->save();
+
+            // sort_order se asigna por hora de apertura ascendente (los rangos ya vienen
+            // ordenados de la validación): es orden de presentación, no dato del usuario.
+            $orden = 0;
+            foreach ($dia['rangos'] as $rango) {
+                $fila_rango                         = new ClientScheduleRange();
+                $fila_rango->client_schedule_day_id = $fila->id;
+                $fila_rango->start_time             = $rango['desde'];
+                $fila_rango->end_time               = $rango['hasta'];
+                $fila_rango->sort_order             = $orden;
+                $fila_rango->save();
+                $orden++;
+            }
+        }
     }
 
     /**
