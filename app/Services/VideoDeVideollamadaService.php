@@ -266,8 +266,50 @@ class VideoDeVideollamadaService
         }
 
         if ($terminado) {
+            $this->pedir_el_texto_del_diagnostico_cerrado($bot_id);
             $this->guardar_transcripcion($bot_id);
         }
+    }
+
+    /**
+     * El diagnóstico que terminó `cancelado` (Lucas sacó el bot) o `error` (`fatal` y después `done`) ya no pasa por su circuito, así que su texto
+     * se perdería: se marca como pendiente para guardarlo desde acá, con los mismos reintentos que las llamadas.
+     *
+     * @param string $bot_id Id del bot.
+     *
+     * @return void
+     */
+    private function pedir_el_texto_del_diagnostico_cerrado(string $bot_id): void
+    {
+        if ($this->grabacion_cerrada_sin_texto($bot_id) === null) {
+            return;
+        }
+
+        LeadVideollamadaVideo::query()
+            ->where('recall_bot_id', $bot_id)
+            ->whereIn('transcripcion_estado', [LeadVideollamadaVideo::TRANSCRIPCION_NO_APLICA, LeadVideollamadaVideo::TRANSCRIPCION_SIN_TEXTO])
+            ->update(['transcripcion_estado' => LeadVideollamadaVideo::TRANSCRIPCION_PENDIENTE]);
+    }
+
+    /**
+     * La grabación de diagnóstico de un bot, sólo si está cerrada (`cancelado` o `error`) y todavía no tiene transcripción.
+     *
+     * @param string $bot_id Id del bot.
+     *
+     * @return DiagnosticoGrabacion|null
+     */
+    private function grabacion_cerrada_sin_texto(string $bot_id): ?DiagnosticoGrabacion
+    {
+        $grabacion_id = LeadVideollamadaVideo::query()
+            ->where('recall_bot_id', $bot_id)
+            ->where('origen', LeadVideollamadaVideo::ORIGEN_DIAGNOSTICO)
+            ->value('diagnostico_grabacion_id');
+        $grabacion = $grabacion_id === null ? null : DiagnosticoGrabacion::query()->find($grabacion_id);
+        if ($grabacion === null || in_array($grabacion->estado, DiagnosticoGrabacion::ESTADOS_EN_CURSO, true) || $grabacion->estado === DiagnosticoGrabacion::ESTADO_LISTA) {
+            return null;
+        }
+
+        return trim((string) $grabacion->transcripcion) === '' ? $grabacion : null;
     }
 
     /**
@@ -426,8 +468,9 @@ class VideoDeVideollamadaService
         }
 
         try {
-            $call = $this->llamada_del_bot($bot_id);
-            if ($call === null) {
+            $call      = $this->llamada_del_bot($bot_id);
+            $grabacion = $call === null ? $this->grabacion_cerrada_sin_texto($bot_id) : null;
+            if ($call === null && $grabacion === null) {
                 $this->marcar_transcripcion($bot_id, LeadVideollamadaVideo::TRANSCRIPCION_SIN_TEXTO);
 
                 return;
@@ -444,7 +487,12 @@ class VideoDeVideollamadaService
                 return;
             }
 
-            app(CallSummaryService::class)->process_transcript_for_call($call, $texto);
+            if ($call !== null) {
+                app(CallSummaryService::class)->process_transcript_for_call($call, $texto);
+            } else {
+                /* Sólo el texto: sin reabrir la grabación, sin encolar su procesado y sin dar la reunión por hecha. */
+                DiagnosticoGrabacion::query()->whereKey($grabacion->id)->where('estado', $grabacion->estado)->update(['transcripcion' => $texto]);
+            }
             $this->transcripcion_guardada($bot_id);
         } catch (\Throwable $e) {
             Log::channel('daily')->error('[VIDEOLLAMADA] No se pudo guardar la transcripción.', ['bot_id' => $bot_id, 'error' => get_class($e)]);
