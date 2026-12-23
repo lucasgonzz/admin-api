@@ -39,6 +39,8 @@ class CreateSupportUnansweredAlertsTable extends Migration
             $table->dateTime('pushed_at')->nullable();
             $table->dateTime('emailed_at')->nullable();
             $table->string('last_error', 500)->nullable();
+            // Última respuesta caída ya cubierta por un aviso: cada una reabre la tanda una sola vez.
+            $table->unsignedBigInteger('last_failed_reply_id')->default(0);
             $table->timestamps();
         });
     }

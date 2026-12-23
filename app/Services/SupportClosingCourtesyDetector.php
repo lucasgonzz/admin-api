@@ -15,10 +15,10 @@ class SupportClosingCourtesyDetector
     /** Largo máximo de un mensaje de cortesía. */
     const MAX_LENGTH = 80;
 
-    /** Frases de agradecimiento: con ellas el mensaje es cortesía aunque se haya preguntado algo. */
+    /** Frases de agradecimiento: solas son cortesía aunque se haya preguntado algo. */
     const THANKS = ['muchas gracias', 'mil gracias', 'te agradezco', 'gracias'];
 
-    /** Acuses de recibo: cortesía sólo si la respuesta anterior no preguntó nada. */
+    /** Acuses de recibo (con o sin agradecimiento): cortesía sólo si la respuesta anterior no preguntó nada. */
     const ACKNOWLEDGEMENTS = ['ok', 'oka', 'okey', 'dale', 'listo', 'perfecto', 'buenisimo', 'genial', 'barbaro', 'excelente', 'joya'];
 
     /** Vocativos y despedidas que pueden acompañar, pero solos no son cortesía. */
@@ -61,12 +61,13 @@ class SupportClosingCourtesyDetector
         if (trim($normalized) !== '') {
             return false;
         }
-        if ($thanks_count > 0) {
-            return true;
+        if ($acknowledgement_count === 0 && $emoji_count === 0) {
+            /* Un «gracias» sin acuse no acepta nada: cierra aunque se haya preguntado. */
+            return $thanks_count > 0;
         }
 
-        /* «Dale» a «¿lo actualizo hoy?» es un pedido, no un cierre. */
-        return ($acknowledgement_count > 0 || $emoji_count > 0) && ! $this->has_question_mark($previous_reply);
+        /* «Dale» o «Dale, gracias» a «¿lo actualizo hoy?» son un pedido, no un cierre. */
+        return ! $this->has_question_mark($previous_reply);
     }
 
     /**

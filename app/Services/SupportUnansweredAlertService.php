@@ -294,6 +294,71 @@ class SupportUnansweredAlertService
     }
 
     /**
+     * Texto de lo último que se le dijo al contacto antes de un mensaje suyo.
+     *
+     * Junta TODAS las respuestas válidas desde el mensaje del usuario previo a la última respuesta: el
+     * agente parte en varias filas y la pregunta puede no estar en la última. Una respuesta sin texto
+     * (audio, archivo) pudo haber preguntado, así que se representa como pregunta.
+     *
+     * @param SupportMessage  $message            Mensaje del usuario.
+     * @param array<int, int> $contact_ticket_ids Tickets del mismo contacto.
+     *
+     * @return string|null null si no hubo respuesta en la ventana de cortesía.
+     */
+    private function previous_reply_text(SupportMessage $message, array $contact_ticket_ids): ?string
+    {
+        $since = $message->created_at->copy()->subHours(self::COURTESY_WINDOW_HOURS);
+        $replies = $this->valid_replies()
+            ->whereIn('support_ticket_id', $contact_ticket_ids)
+            ->where('id', '<', $message->id)
+            ->where('created_at', '>=', $since);
+
+        $last_reply_id = (int) (clone $replies)->max('id');
+        if ($last_reply_id === 0) {
+            return null;
+        }
+
+        $user_query = SupportMessage::query()
+            ->whereIn('support_messages.support_ticket_id', $contact_ticket_ids)
+            ->where('support_messages.sender_type', 'user')
+            ->where('support_messages.id', '<', $last_reply_id);
+        SupportMessage::apply_cuenta_para_respuesta_conditions($user_query, 'support_messages');
+        $previous_user_id = (int) $user_query->max('support_messages.id');
+
+        $texts = [];
+        foreach ($replies->where('id', '>', $previous_user_id)->orderBy('id')->get() as $reply) {
+            $body = trim((string) $reply->body);
+            $has_text = $body !== '' && strpos($body, '[Audio sin transcripción') !== 0;
+            $texts[] = $has_text ? $body : '?';
+        }
+
+        return implode(' ', $texts);
+    }
+
+    /**
+     * Id de la última respuesta que se cayó (fallida o no recibida) posterior a un mensaje.
+     *
+     * @param int $ticket_id
+     * @param int $message_id
+     *
+     * @return int 0 si ninguna.
+     */
+    private function last_failed_reply_id(int $ticket_id, int $message_id): int
+    {
+        $query = SupportMessage::query()
+            ->where('support_messages.support_ticket_id', $ticket_id)
+            ->where('support_messages.sender_type', 'admin')
+            ->where('support_messages.id', '>', $message_id)
+            ->where(function ($failed) {
+                $failed->where('support_messages.remote_delivery_status', 'not_received')
+                    ->orWhere('support_messages.whatsapp_delivery_status', 'fallido');
+            });
+        SupportMessage::apply_cuenta_para_respuesta_conditions($query, 'support_messages');
+
+        return (int) $query->max('support_messages.id');
+    }
+
+    /**
      * Primer mensaje de la tanda sin respuesta que ya no es una cortesía.
      *
      * @param SupportTicket $ticket
@@ -317,13 +382,8 @@ class SupportUnansweredAlertService
                 return $message;
             }
             $contact_ticket_ids = $contact_ticket_ids ?: $this->contact_ticket_ids($ticket);
-            $previous = $this->valid_replies()
-                ->whereIn('support_ticket_id', $contact_ticket_ids)
-                ->where('id', '<', $message->id)
-                ->where('created_at', '>=', $message->created_at->copy()->subHours(self::COURTESY_WINDOW_HOURS))
-                ->orderByDesc('id')->first();
-            $previous_body = $previous === null ? null : (string) $previous->body;
-            if (! $this->courtesy_detector->is_courtesy((string) $message->body, $previous_body)) {
+            $previous_reply = $this->previous_reply_text($message, $contact_ticket_ids);
+            if (! $this->courtesy_detector->is_courtesy((string) $message->body, $previous_reply)) {
                 return $message;
             }
         }
@@ -386,12 +446,18 @@ class SupportUnansweredAlertService
             ['support_ticket_id' => $ticket->id, 'waiting_since' => $first->created_at, 'attempts' => 0]
         );
 
+        $failed_reply_id = $this->last_failed_reply_id((int) $ticket->id, (int) $first->id);
+
         /* El lock dura sólo lo que tarda en reservarse la fila, nunca durante la red. */
-        $alert = DB::transaction(function () use ($first) {
+        $alert = DB::transaction(function () use ($first, $failed_reply_id) {
             $row = SupportUnansweredAlert::where('first_message_id', $first->id)->lockForUpdate()->first();
-            if ($row === null || $row->notified_at !== null
-                || ($row->processing_until !== null && $row->processing_until->isFuture())
-                || ($row->next_attempt_at !== null && $row->next_attempt_at->isFuture())) {
+            if ($row === null || ($row->processing_until !== null && $row->processing_until->isFuture())) {
+                return null;
+            }
+            if ($failed_reply_id > (int) $row->last_failed_reply_id) {
+                $this->cover_failed_reply($row, $failed_reply_id);
+            }
+            if ($row->notified_at !== null || ($row->next_attempt_at !== null && $row->next_attempt_at->isFuture())) {
                 return null;
             }
             $row->processing_until = now()->addMinutes(2);
@@ -409,6 +475,29 @@ class SupportUnansweredAlertService
             $this->deliver($alert, $ticket, $first);
         }
         SupportUnansweredAlert::whereKey($alert->id)->update(['processing_until' => null]);
+    }
+
+    /**
+     * Anota una respuesta caída y, si la tanda ya estaba avisada, la reabre: se le creyó contestado y no.
+     *
+     * Cada respuesta caída reabre una sola vez. Si el aviso todavía está pendiente, ese mismo la cubre.
+     *
+     * @param SupportUnansweredAlert $alert           Fila bloqueada.
+     * @param int                    $failed_reply_id
+     *
+     * @return void
+     */
+    private function cover_failed_reply(SupportUnansweredAlert $alert, int $failed_reply_id): void
+    {
+        if ($alert->notified_at !== null) {
+            $alert->fill([
+                'notified_at' => null, 'channel' => null, 'attempts' => 0, 'next_attempt_at' => null,
+                'pushed_at' => null, 'emailed_at' => null, 'whatsapp_failed_at' => null,
+                'whatsapp_message_ids' => [], 'last_error' => null,
+            ]);
+        }
+        $alert->last_failed_reply_id = $failed_reply_id;
+        $alert->save();
     }
 
     /**
