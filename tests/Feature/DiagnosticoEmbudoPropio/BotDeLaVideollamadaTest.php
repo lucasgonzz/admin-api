@@ -462,9 +462,11 @@ class BotDeLaVideollamadaTest extends BaseDelEmbudoPropio
         $this->assertSame('lista', $fila->estado);
         $this->assertSame(self::TRANSCRIPCION, $fila->transcripcion);
         $this->assertNotNull($fila->terminada_at);
-        $resumen = json_decode((string) $fila->resumen, true);
-        $this->assertIsArray($resumen, 'El resumen queda guardado como JSON.');
-        $this->assertSame('A', $resumen['escenario_cierre']);
+        /* Sin resumen (misión videollamada-grabar-video): sólo se guarda la transcripción y no se le pide nada al modelo. */
+        $this->assertNull($fila->resumen);
+        $this->assertCount(0, Http::recorded(function (Request $request) {
+            return strpos((string) $request->url(), 'api.deepseek.com') !== false;
+        }));
 
         /* La reunión se da por realizada y la etapa sale hacia Meta (camino de U1). */
         $this->assertNotNull(DB::table('lead_cuestionarios')->where('id', $id)->value('reunion_realizada_at'), 'La grabación lista da la reunión por realizada.');
@@ -539,7 +541,11 @@ class BotDeLaVideollamadaTest extends BaseDelEmbudoPropio
         $llamada->refresh();
         $this->assertSame('completada', (string) $llamada->estado, 'La llamada del closer se procesa como siempre.');
         $this->assertSame(self::TRANSCRIPCION, (string) $llamada->transcript);
-        $this->assertSame('A', $llamada->call_summary['escenario_cierre']);
+        /* Sin resumen (misión videollamada-grabar-video). */
+        $this->assertNull($llamada->call_summary);
+        $this->assertCount(0, Http::recorded(function (Request $request) {
+            return strpos((string) $request->url(), 'api.deepseek.com') !== false;
+        }));
         $this->assertSame('closer_activo', (string) DB::table('leads')->where('id', $lead->id)->value('status'));
         $this->assertSame(0, (int) DB::table('diagnostico_grabaciones')->count(), 'Un bot de llamada no crea grabaciones del diagnóstico.');
     }
