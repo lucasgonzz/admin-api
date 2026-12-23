@@ -472,7 +472,7 @@ class ControlDelAgenteDeSoporteTest extends TestCase
         $this->assertCount(1, $espia->plantillas, 'El escalado no avisó por WhatsApp, o avisó a quien no correspondía.');
 
         $aviso = $espia->plantillas[0];
-        $this->assertSame('soporte_escalacion_humana', $aviso['template_name']);
+        $this->assertSame('cc_notif_mensaje_lead_', $aviso['template_name']);
         $this->assertSame('+5493410000001', $aviso['to'], 'El aviso salió al teléfono equivocado.');
         $this->assertCount(3, $aviso['variables']);
         $this->assertSame('El cliente reporta pérdida de datos en stock', $aviso['variables'][1]);

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Events\SupportMessageReceived;
 use App\Helpers\WhatsappNormalizer;
 use App\Services\SupportAiSettings;
+use App\Services\SupportUnansweredAlertService;
 use App\Services\SupportAiSuggestionScheduler;
 use App\Models\Client;
 use App\Models\ClientAssistantMessage;
@@ -465,6 +466,12 @@ class WhatsappWebhookController extends Controller
                 // Los avisos de actualización también distinguen aceptación y entrega por recibo de Meta.
                 if (app(AvisoDeActualizacionService::class)
                     ->registrar_entrega_whatsapp((string) $wamid, self::STATUS_EVENTS[$event_type], $payload)) {
+                    return;
+                }
+
+                // Aviso de mensaje sin respuesta que Meta rechaza después de aceptarlo: sale por correo.
+                if (self::STATUS_EVENTS[$event_type] === 'fallido'
+                    && app(SupportUnansweredAlertService::class)->register_failed_delivery((string) $wamid)) {
                     return;
                 }
 

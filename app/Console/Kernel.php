@@ -22,6 +22,9 @@ class Kernel extends ConsoleKernel
         $schedule->exec(self::artisan_sin_el_lock_del_cron('support:check-codex-health'))
             ->everyMinute()->withoutOverlapping(2)->runInBackground();
         $schedule->command('support:notify-attention')->everyMinute()->withoutOverlapping(5);
+        // Red de seguridad: mensajes de soporte que nadie contestó (misión aviso-soporte-sin-respuesta).
+        $schedule->exec(self::artisan_sin_el_lock_del_cron('support:notify-unanswered'))
+            ->everyMinute()->withoutOverlapping(5)->runInBackground();
         /* Misión push-mensajes-por-aprobar: push por cada mensaje (lead, soporte, chat de la demo) que espera el ok de una persona. */
         $schedule->exec(self::artisan_sin_el_lock_del_cron('pending-approvals:notify'))->everyMinute()->withoutOverlapping(5)->runInBackground();
         $schedule->exec(self::artisan_sin_el_lock_del_cron('support:notify-blocked-migrations'))
