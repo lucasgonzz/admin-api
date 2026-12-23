@@ -140,6 +140,8 @@ class RecallService
                             'recallai_streaming' => ['language_code' => 'es']
                         ],
                     ],
+                    /* El video de la reunión. Recall espera un OBJETO: nunca `[]`, que PHP serializa como lista. */
+                    'video_mixed_mp4' => new \stdClass(),
                 ],
                 'bot_name' => 'ComercioCity',
             ];
@@ -362,6 +364,9 @@ class RecallService
         /* Persistir el ID del bot en la llamada (no en el lead). */
         $call->update(['recall_bot_id' => $bot_id]);
 
+        /* Cada bot queda aparte: si después se manda otro, `recall_bot_id` se pisa y el video y el texto de éste se perderían. */
+        $this->registrar_bot_de_llamada($call, (string) $bot_id);
+
         Log::channel('daily')->info('[RECALL] Bot creado y enviado a la reunión (por llamada).', [
             'lead_call_id' => $call->id,
             'lead_id'      => $call->lead_id,
@@ -504,6 +509,96 @@ class RecallService
         }
 
         return $this->sin_transcripcion($motivo . ' (HTTP ' . $status . ')');
+    }
+
+    /**
+     * Estado del bot y los videos de TODAS sus grabaciones, con un solo `GET bot/{id}/` (misión videollamada-grabar-video). Las URL son firmadas y
+     * vencen antes que el archivo: se piden de nuevo en cada intento y nunca se guardan ni se loguean. Nunca lanza.
+     *
+     * @param string $bot_id Id del bot de Recall.
+     *
+     * @return array{resultado: string, codigo: string|null, codigo_at: string|null, sub_code: string|null, videos: array<int, array<string, mixed>>}
+     *         `resultado`: `ok`, `no_existe` (404) o `falla_momentanea` (red, 401/403, 408, 425, 429, 5xx o sin configuración).
+     */
+    public function videos_del_bot(string $bot_id): array
+    {
+        $respuesta = ['resultado' => 'falla_momentanea', 'codigo' => null, 'codigo_at' => null, 'sub_code' => null, 'videos' => []];
+
+        $config = $this->get_config();
+        if (!$config) {
+            return $respuesta;
+        }
+
+        try {
+            $response = Http::withHeaders([
+                'Authorization' => 'Token ' . $config->recall_api_key,
+            ])->timeout(30)->get(self::API_BASE . '/bot/' . $bot_id . '/');
+
+            if ($response->status() === 404) {
+                $respuesta['resultado'] = 'no_existe';
+
+                return $respuesta;
+            }
+            if ($response->failed()) {
+                Log::channel('daily')->warning('[RECALL] Error al pedir los videos del bot.', ['bot_id' => $bot_id, 'status' => $response->status()]);
+
+                return $respuesta;
+            }
+
+            $respuesta['resultado'] = 'ok';
+            $cambios                = $response->json('status_changes');
+            if (is_array($cambios) && !empty($cambios)) {
+                foreach ($cambios as $cambio) {
+                    if (is_array($cambio) && isset($cambio['sub_code']) && $cambio['sub_code'] !== '') {
+                        $respuesta['sub_code'] = (string) $cambio['sub_code'];
+                    }
+                }
+                $ultimo                 = end($cambios);
+                $respuesta['codigo']    = isset($ultimo['code']) ? (string) $ultimo['code'] : null;
+                $respuesta['codigo_at'] = isset($ultimo['created_at']) ? (string) $ultimo['created_at'] : null;
+            }
+
+            $grabaciones = $response->json('recordings');
+            foreach (is_array($grabaciones) ? array_values($grabaciones) : [] as $indice => $grabacion) {
+                $video = isset($grabacion['media_shortcuts']['video_mixed']) ? $grabacion['media_shortcuts']['video_mixed'] : null;
+
+                $respuesta['videos'][] = [
+                    'recording_id'  => substr(isset($grabacion['id']) ? (string) $grabacion['id'] : $bot_id . '-' . $indice, 0, 80),
+                    /* `processing`, `done`, `failed`, `deleted`; null si la grabación no trae video. */
+                    'estado'        => isset($video['status']['code']) ? (string) $video['status']['code'] : null,
+                    'url'           => isset($video['data']['download_url']) ? (string) $video['data']['download_url'] : null,
+                    'grabado_at'    => isset($grabacion['started_at']) ? $grabacion['started_at'] : null,
+                    'completado_at' => isset($grabacion['completed_at']) ? $grabacion['completed_at'] : null,
+                    'vence_at'      => isset($grabacion['expires_at']) ? $grabacion['expires_at'] : null,
+                ];
+            }
+
+            return $respuesta;
+        } catch (\Throwable $e) {
+            /* Sólo la clase: un error de Guzzle puede traer una URL firmada en el mensaje. */
+            Log::channel('daily')->warning('[RECALL] Excepción al pedir los videos del bot.', ['bot_id' => $bot_id, 'error' => get_class($e)]);
+            $respuesta['resultado'] = 'falla_momentanea';
+            $respuesta['videos']    = [];
+
+            return $respuesta;
+        }
+    }
+
+    /**
+     * Anota el bot recién creado para bajar después su video. Un fallo acá no cambia nada del envío del bot.
+     *
+     * @param LeadCall $call   Llamada a la que se mandó.
+     * @param string   $bot_id Id del bot.
+     *
+     * @return void
+     */
+    private function registrar_bot_de_llamada(LeadCall $call, string $bot_id): void
+    {
+        try {
+            app(VideoDeVideollamadaService::class)->registrar_bot('llamada', $bot_id, $call->lead_id, $call->id, null, Carbon::now());
+        } catch (\Throwable $e) {
+            Log::channel('daily')->error('[RECALL] No se pudo registrar el bot para su video.', ['bot_id' => $bot_id, 'error' => get_class($e)]);
+        }
     }
 
     /**
