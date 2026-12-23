@@ -102,7 +102,11 @@ PROMPT;
             return;
         }
 
-        $guardada = DB::transaction(function () use ($call, $transcript_text) {
+        /* La transcripción puede llegar días tarde (conciliador, rescate): un lead ganado, perdido o en pausa no se revive. */
+        $lead   = $call->lead()->first();
+        $quieto = $lead !== null && in_array((string) $lead->status, LeadAiSuggestionAutoSendScheduler::ESTADOS_SIN_SEGUIMIENTOS, true);
+
+        $guardada = DB::transaction(function () use ($call, $transcript_text, $quieto) {
             $fila = LeadCall::query()->lockForUpdate()->find($call->id);
             if ($fila === null) {
                 return false;
@@ -111,10 +115,12 @@ PROMPT;
             if ($anterior !== '' && strpos($anterior, $transcript_text) !== false) {
                 return false;
             }
-            $fila->update([
+            $fila->fill([
                 'transcript' => $anterior === '' ? $transcript_text : $anterior . "\n\n" . self::SEPARADOR_DE_GRABACIONES . "\n\n" . $transcript_text,
                 'estado'     => 'completada',
             ]);
+            /* Sin eventos para un lead quieto: el embudo movería su tarjeta al ver la llamada `completada`. */
+            $quieto ? $fila->saveQuietly() : $fila->save();
 
             return true;
         });
@@ -131,8 +137,7 @@ PROMPT;
         ]);
 
         /* Transición de estado del lead a closer_activo (solo si no lo estaba ya), después de guardar la llamada. */
-        $lead = $call->lead()->first();
-        if ($lead !== null && (string) $lead->status !== 'closer_activo') {
+        if ($lead !== null && ! $quieto && (string) $lead->status !== 'closer_activo') {
             $lead->update(['status' => 'closer_activo']);
         }
     }
