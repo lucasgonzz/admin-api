@@ -527,10 +527,62 @@ class AvisoDeSoporteSinRespuestaTest extends TestCase
             /* Otra respuesta que también se cae vuelve a avisar, una vez. */
             $this->reloj($hora . ':46');
             $this->de_soporte($ticket, 'Reintento.')->update($falla);
-            $this->correr($hora . ':47');
-            $this->correr($hora . ':48');
+            /* Más de 10 minutos después: un `not_received` más nuevo que eso todavía se está entregando. */
+            $this->correr($hora . ':57');
+            $this->correr($hora . ':58');
             $this->assertCount($antes + 3, $this->sender->plantillas, json_encode($falla));
         }
+    }
+
+    /**
+     * `not_received` es también el estado inicial de toda respuesta del panel: en curso no es caída.
+     */
+    public function test_una_respuesta_en_curso_que_despues_se_entrega_no_avisa_de_nuevo()
+    {
+        $ticket = $this->crear_ticket();
+        $this->del_usuario($ticket);
+        $this->correr('10:15');
+
+        $this->reloj('10:20');
+        $respuesta = $this->de_soporte($ticket, 'Ya lo revisamos.', ['remote_delivery_status' => 'not_received']);
+        $this->correr('10:21');
+        $this->reloj('10:22');
+        $respuesta->update(['remote_delivery_status' => null]);
+        $this->correr('10:23');
+        $this->correr('10:45');
+
+        $this->assertCount(1, $this->sender->plantillas);
+
+        /* Si además Meta la rechaza más tarde, ahí sí: un aviso. */
+        $this->reloj('10:50');
+        $respuesta->update(['whatsapp_delivery_status' => 'fallido']);
+        $this->correr('10:51');
+        $this->correr('10:52');
+        $this->correr('11:20');
+
+        $this->assertCount(2, $this->sender->plantillas);
+    }
+
+    public function test_una_respuesta_caida_en_otro_ticket_reabre_el_cerrado()
+    {
+        $client  = $this->crear_cliente();
+        $cerrado = $this->crear_ticket(['client_id' => $client->id, 'status' => 'closed', 'closed_at' => now()]);
+        $this->del_usuario($cerrado);
+        $this->correr('10:15');
+        $this->assertCount(1, $this->sender->plantillas);
+
+        $this->reloj('10:20');
+        $respuesta = $this->de_soporte($this->crear_ticket(['client_id' => $client->id]));
+        $this->correr('10:25');
+        $this->assertCount(1, $this->sender->plantillas);
+
+        $this->reloj('10:30');
+        $respuesta->update(['whatsapp_delivery_status' => 'fallido']);
+        $this->correr('10:31');
+        $this->correr('10:32');
+        $this->correr('11:00');
+
+        $this->assertSame([$cerrado->id, $cerrado->id], $this->tickets_avisados());
     }
 
     public function test_la_pregunta_previa_mira_todas_las_respuestas_desde_el_mensaje_anterior()
