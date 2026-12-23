@@ -648,16 +648,11 @@ class VideoDeVideollamadaService
     {
         $disco   = (string) config('videollamada_videos.disco', 'local');
         $carpeta = self::CARPETA . '/' . ($video->lead_id !== null ? $video->lead_id : 'sin-lead') . '/' . $video->id;
-        $ruta    = $carpeta . '/video.mp4';
+        $local   = $this->es_local($disco);
+        /* Fuera del disco local se sube sin candado: cada ficha escribe su propio objeto para no pisar el de otra. */
+        $ruta = $carpeta . ($local ? '/video.mp4' : '/video-' . $intento . '.mp4');
 
-        if ($this->es_local($disco)) {
-            Storage::disk($disco)->makeDirectory($carpeta);
-            if (! rename($temporal, Storage::disk($disco)->path($ruta))) {
-                $this->fallar($video, $intento, 'No se pudo mover el video a su carpeta');
-
-                return;
-            }
-        } else {
+        if (! $local) {
             $archivo  = fopen($temporal, 'rb');
             $escribio = Storage::disk($disco)->writeStream($ruta, $archivo);
             if (is_resource($archivo)) {
@@ -670,11 +665,19 @@ class VideoDeVideollamadaService
             }
         }
 
-        $cambiadas = LeadVideollamadaVideo::query()
-            ->whereKey($video->id)
-            ->where('intento', $intento)
-            ->where('estado', LeadVideollamadaVideo::ESTADO_DESCARGANDO)
-            ->update([
+        /* Primero la ficha, con la fila bloqueada, y recién entonces se toca el archivo final. */
+        $resultado = DB::transaction(function () use ($video, $intento, $temporal, $bytes, $disco, $local, $carpeta, $ruta) {
+            $fila = LeadVideollamadaVideo::query()->lockForUpdate()->find($video->id);
+            if ($fila === null || (int) $fila->intento !== $intento || $fila->estado !== LeadVideollamadaVideo::ESTADO_DESCARGANDO) {
+                return 'vencida';
+            }
+            if ($local) {
+                Storage::disk($disco)->makeDirectory($carpeta);
+                if (! rename($temporal, Storage::disk($disco)->path($ruta))) {
+                    return 'sin_mover';
+                }
+            }
+            $fila->update([
                 'estado'             => LeadVideollamadaVideo::ESTADO_LISTO,
                 'error'              => null,
                 'disco'              => $disco,
@@ -683,10 +686,15 @@ class VideoDeVideollamadaService
                 'listo_at'           => Carbon::now(),
                 'proximo_intento_at' => null,
                 'tomada_at'          => null,
-                'updated_at'         => Carbon::now(),
             ]);
-        if ($cambiadas === 0) {
-            Storage::disk($disco)->deleteDirectory($carpeta);
+
+            return 'listo';
+        });
+
+        if ($resultado === 'sin_mover') {
+            $this->fallar($video, $intento, 'No se pudo mover el video a su carpeta');
+        } elseif ($resultado === 'vencida' && ! $local) {
+            Storage::disk($disco)->delete($ruta);
         }
     }
 
