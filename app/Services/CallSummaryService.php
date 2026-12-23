@@ -2,20 +2,16 @@
 
 namespace App\Services;
 
-use App\Models\Admin;
 use App\Models\Lead;
 use App\Models\LeadCall;
-use App\Models\LeadPartner;
-use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Procesa la transcripción de la llamada del closer con DeepSeek Pro y persiste el resumen.
+ * Guarda la transcripción de la llamada del closer.
  *
- * Responsabilidades:
- * - Llamar a DeepSeek Pro con la transcripción para extraer el resumen estructurado.
- * - Guardar el JSON del resumen en leads.call_summary.
- * - Notificar al equipo (closer y otros admins suscritos) por WhatsApp con el resumen.
+ * El armado del resumen con DeepSeek quedó sin usar en producción (misión videollamada-grabar-video); ver
+ * {@see extract_summary_from_transcript()}.
  */
 class CallSummaryService
 {
@@ -82,22 +78,17 @@ Para precio_acordado: si no se mencionaron precios, devolvé null en licencia_us
 Para arrays vacíos: devolvé [] si no hay información para ese campo.
 PROMPT;
 
-    /**
-     * Constructor.
-     *
-     * @param WhatsappSendService $whatsapp_send_service Servicio de envío WhatsApp.
-     */
-    public function __construct(WhatsappSendService $whatsapp_send_service)
-    {
-        $this->whatsapp_send_service = $whatsapp_send_service;
-    }
+    /** Línea que separa las grabaciones de distintos bots de una misma llamada. */
+    const SEPARADOR_DE_GRABACIONES = '--- Otra grabación de la misma llamada ---';
 
     /**
-     * Procesa la transcripción de la llamada: extrae el resumen con DeepSeek Pro, lo persiste
-     * en la llamada (LeadCall) y notifica al equipo por WhatsApp.
+     * Guarda la transcripción de la llamada del closer, la marca `completada` y pasa el lead a `closer_activo`.
      *
-     * Esta es la función principal del servicio, pensada para llamarse desde el
-     * webhook de Recall cuando el bot termina la reunión.
+     * Desde la misión videollamada-grabar-video NO se arma resumen (pedido de Lucas: sólo se almacena la transcripción): no se llama al modelo, no se
+     * crean socios sugeridos, no se genera seguimiento del closer ni se avisa al equipo. Un resumen viejo queda como está.
+     *
+     * Si la llamada ya tenía texto de otro bot, el nuevo se agrega debajo de un separador; si el texto ya está contenido (webhook repetido, o el
+     * conciliador después del webhook) no cambia nada, tampoco el estado del lead. Se compone bajo candado de la fila.
      *
      * @param LeadCall $call            Llamada (LeadCall) a la que pertenece la transcripción.
      * @param string   $transcript_text Transcripción formateada en texto plano ("Speaker: texto\n...").
@@ -106,116 +97,56 @@ PROMPT;
      */
     public function process_transcript_for_call(LeadCall $call, string $transcript_text): void
     {
-        /* Cargar el lead dueño de la llamada (sin re-consultar si ya viene eager-loaded). */
-        $call->loadMissing('lead');
-        $lead = $call->lead;
-
-        Log::channel('daily')->info('[CALL_SUMMARY] Procesando transcripción.', [
-            'lead_id'          => $lead->id,
-            'transcript_chars' => strlen($transcript_text),
-        ]);
-
-        /* Llamar a DeepSeek Pro para extraer el resumen estructurado. */
-        $summary = $this->extract_summary_from_transcript($lead, $transcript_text, $call);
-
-        if (!$summary) {
-            Log::channel('daily')->warning('[CALL_SUMMARY] No se pudo extraer el resumen de la transcripción.', [
-                'lead_id' => $lead->id,
-            ]);
+        $transcript_text = trim($transcript_text);
+        if ($transcript_text === '') {
             return;
         }
 
-        /* Persistir el resumen, la transcripción completa y el nuevo estado en la llamada. */
-        $call->update([
-            'call_summary' => $summary,
-            'transcript'   => $transcript_text,
-            'estado'       => 'completada',
-        ]);
+        /* La transcripción puede llegar días tarde (conciliador, rescate): un lead ganado, perdido o en pausa no se revive. */
+        $lead   = $call->lead()->first();
+        $quieto = $lead !== null && in_array((string) $lead->status, LeadAiSuggestionAutoSendScheduler::ESTADOS_SIN_SEGUIMIENTOS, true);
 
-        Log::channel('daily')->info('[CALL_SUMMARY] Resumen guardado en la llamada.', [
-            'lead_id'          => $lead->id,
-            'call_id'          => $call->id,
-            'escenario_cierre' => $summary['escenario_cierre'] ?? null,
-        ]);
-
-        /*
-         * Crear socios sugeridos desde la transcripción (pendientes de confirmación del closer).
-         * personas_adicionales queda también persistido dentro de call_summary automáticamente.
-         */
-        $partners_created = 0;
-        if (!empty($summary['personas_adicionales']) && is_array($summary['personas_adicionales'])) {
-            foreach ($summary['personas_adicionales'] as $persona) {
-                /* Datos detectados por DeepSeek en la transcripción de Recall. */
-                $nombre   = trim((string) ($persona['nombre']   ?? ''));
-                $telefono = trim((string) ($persona['telefono'] ?? ''));
-                $rol      = trim((string) ($persona['rol']      ?? ''));
-
-                /* Solo crear si hay al menos nombre o teléfono. */
-                if ($nombre === '' && $telefono === '') {
-                    continue;
-                }
-
-                LeadPartner::create([
-                    'lead_id'              => $lead->id,
-                    'lead_call_id'         => $call->id,
-                    'name'                 => $nombre !== '' ? $nombre : null,
-                    'phone'                => $telefono !== '' ? $telefono : null,
-                    'notes'                => $rol !== '' ? "Rol: {$rol}" : null,
-                    'source'               => 'call_transcript',
-                    'pending_confirmation' => true,
-                ]);
-                $partners_created++;
+        $guardada = DB::transaction(function () use ($call, $transcript_text, $quieto) {
+            $fila = LeadCall::query()->lockForUpdate()->find($call->id);
+            if ($fila === null) {
+                return false;
             }
-        }
-
-        /* Refrescar el panel del closer si se crearon socios sugeridos. */
-        if ($partners_created > 0) {
-            LeadBroadcastService::emit_conversation_updated((int) $lead->id, 0);
-
-            Log::channel('daily')->info('[CALL_SUMMARY] Socios sugeridos creados desde transcripción.', [
-                'lead_id'          => $lead->id,
-                'partners_created' => $partners_created,
+            $anterior = trim((string) $fila->transcript);
+            if ($anterior !== '' && strpos($anterior, $transcript_text) !== false) {
+                return false;
+            }
+            $fila->fill([
+                'transcript' => $anterior === '' ? $transcript_text : $anterior . "\n\n" . self::SEPARADOR_DE_GRABACIONES . "\n\n" . $transcript_text,
+                'estado'     => 'completada',
             ]);
+            /* Sin eventos para un lead quieto: el embudo movería su tarjeta al ver la llamada `completada`. */
+            $quieto ? $fila->saveQuietly() : $fila->save();
+
+            return true;
+        });
+        if (!$guardada) {
+            return;
         }
 
-        /* Generar sugerencia de seguimiento para el closer basada en el resumen de la llamada. */
-        app(CloserFollowupService::class)->generate_followup_from_summary($lead, $summary);
+        $call->refresh();
 
-        /* Notificar al equipo por WhatsApp. */
-        $this->notify_team($lead, $summary);
+        Log::channel('daily')->info('[CALL_SUMMARY] Transcripción guardada en la llamada.', [
+            'lead_id'          => $call->lead_id,
+            'call_id'          => $call->id,
+            'transcript_chars' => strlen($transcript_text),
+        ]);
 
-        /* Transición de estado del lead a closer_activo tras procesar la llamada (solo si no lo estaba ya). */
-        if ((string) $lead->status !== 'closer_activo') {
+        /* Transición de estado del lead a closer_activo (solo si no lo estaba ya), después de guardar la llamada. */
+        if ($lead !== null && ! $quieto && (string) $lead->status !== 'closer_activo') {
             $lead->update(['status' => 'closer_activo']);
         }
     }
 
     /**
-     * Resume una transcripción SIN ningún efecto (misión diagnostico-embudo-propio, U4): sólo llama al modelo y devuelve el resumen. No crea socios
-     * sugeridos, no genera seguimiento del closer, no avisa al equipo por WhatsApp y no cambia el estado del lead. La usa la grabación de la videollamada de
-     * un diagnóstico; {@see process_transcript_for_call()} (la llamada del closer) no cambia.
-     *
-     * La transcripción se devuelve aparte (la guarda quien llama), así que se quita `transcripcion_completa` del resumen para no guardarla dos veces.
-     *
-     * @param Lead   $lead            Lead (sólo para el registro y el contexto del modelo; puede ser uno sin guardar).
-     * @param string $transcript_text Transcripción en texto plano ("Speaker: texto\n...").
-     *
-     * @return array|null Resumen estructurado, o null si falta la clave, el modelo falla o devuelve algo que no es JSON.
-     */
-    public function resumir_transcripcion(Lead $lead, string $transcript_text): ?array
-    {
-        $resumen = $this->extract_summary_from_transcript($lead, $transcript_text);
-        if ($resumen === null) {
-            return null;
-        }
-
-        unset($resumen['transcripcion_completa']);
-
-        return $resumen;
-    }
-
-    /**
      * Llama a DeepSeek Pro con la transcripción y extrae el JSON estructurado del resumen.
+     *
+     * Sin llamadores en producción desde la misión videollamada-grabar-video (ya no se arma resumen). Se conserva porque tres suites la prueban por
+     * reflexión y permite volver atrás.
      *
      * 🔴 Pro (`deepseek-v4-pro`, con razonamiento): es un análisis de texto largo, sin imágenes, donde un error
      * (un precio mal leído, un escenario de cierre equivocado) cuesta caro. El bloque de razonamiento que devuelve
@@ -353,72 +284,4 @@ PROMPT;
 
         return $encabezado . "\n\nTranscripción:\n" . $transcript_text;
     }
-
-    /**
-     * Notifica a Tommy (is_closer = true) y a los admins con notify_lead_escalation_whatsapp = true
-     * que tienen teléfono cargado, con el resumen de la llamada.
-     *
-     * @param Lead  $lead    Lead cuya llamada se procesó.
-     * @param array $summary Resumen estructurado extraído por DeepSeek.
-     *
-     * @return void
-     */
-    protected function notify_team(Lead $lead, array $summary): void
-    {
-        /* Identificador legible del lead: nombre + empresa, o ID como fallback. */
-        $contact_name = trim(
-            ($lead->contact_name ?? '') . ' ' . ($lead->company_name ?? '')
-        );
-        if ($contact_name === '') {
-            $contact_name = 'Lead #' . $lead->id;
-        }
-
-        /* Extraer los campos relevantes del resumen para el mensaje de WhatsApp. */
-        $escenario    = $summary['escenario_cierre'] ?? null;
-        $proximo_paso = $summary['proximo_paso'] ?? null;
-        $resumen      = $summary['resumen_general'] ?? '';
-
-        /* Etiqueta legible del escenario de cierre para el mensaje. */
-        $escenario_labels = [
-            'A' => 'Cerró en llamada',
-            'B' => 'Requiere reunión con Lucas',
-            'C' => 'Seguimiento con Claude',
-            'D' => 'No quiere avanzar',
-        ];
-        $escenario_label = isset($escenario_labels[$escenario]) ? $escenario_labels[$escenario] : 'Sin determinar';
-
-        /* Armar el mensaje de WhatsApp con el resumen. */
-        $mensaje = "Resumen de llamada: {$contact_name}\n\n"
-            . "Resultado: {$escenario_label}\n\n"
-            . "Resumen: {$resumen}"
-            . ($proximo_paso ? "\n\nPróximo paso: {$proximo_paso}" : '')
-            . "\n\nEl resumen completo está en el panel de admin.";
-
-        /* Notificar a los admins que son closer o que están suscritos a escalaciones. */
-        $admins_a_notificar = Admin::query()
-            ->whereNotNull('phone_number')
-            ->where('phone_number', '!=', '')
-            ->where(function ($q) {
-                /* Closer: responsable directo de la llamada. */
-                /* Escalación: admins que ya reciben notificaciones importantes de leads. */
-                $q->where('is_closer', true)
-                  ->orWhere('notify_lead_escalation_whatsapp', true);
-            })
-            ->get();
-
-        foreach ($admins_a_notificar as $admin) {
-            $sent = $this->whatsapp_send_service->send_text(
-                trim((string) $admin->phone_number),
-                $mensaje
-            );
-
-            if ($sent === null) {
-                Log::channel('daily')->warning('[CALL_SUMMARY] No se pudo notificar al admin.', [
-                    'admin_id' => $admin->id,
-                    'lead_id'  => $lead->id,
-                ]);
-            }
-        }
-    }
 }
-

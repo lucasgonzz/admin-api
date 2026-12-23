@@ -259,6 +259,9 @@ class Lead extends Model
         });
 
         static::deleting(function (Lead $lead) {
+            /* Los videos de sus videollamadas (archivos y filas). Va PRIMERO: necesita las llamadas y grabaciones que todavía existen. */
+            app(\App\Services\VideoDeVideollamadaService::class)->borrar_del_lead((int) $lead->id);
+
             $lead->personalized_demo_videos()->delete();
             $lead->messages()->delete();
             $lead->partners()->delete();

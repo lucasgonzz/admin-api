@@ -698,7 +698,7 @@ class Ronda2DeU4Test extends BaseDelEmbudoPropio
         $this->correr_el_job($libre);
         $this->correr_el_job($libre);
         $this->assertSame('lista', $this->grabacion_de((int) $b['cuestionario']->id)->estado);
-        $this->assertCount(1, $this->pedidos('POST', 'api.deepseek.com'), 'Se resume una sola vez.');
+        $this->assertCount(0, $this->pedidos('POST', 'api.deepseek.com'), 'Ya no se resume (misión videollamada-grabar-video).');
         $this->assertCount(1, $this->pedidos('GET', '/bot/bot-u/'), 'Se consulta a Recall una sola vez.');
     }
 

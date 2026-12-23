@@ -8,26 +8,27 @@ use App\Models\DiagnosticoGrabacion;
 use App\Models\Lead;
 use App\Models\LeadCuestionario;
 use App\Models\RecallConfig;
-use App\Services\CallSummaryService;
 use App\Services\MetaConversionesService;
 use App\Services\RecallService;
+use App\Services\VideoDeVideollamadaService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Bot de Recall que graba, transcribe y resume la videollamada de un diagnóstico web (misión diagnostico-embudo-propio, U4, D5).
+ * Bot de Recall que graba y transcribe la videollamada de un diagnóstico web (misión diagnostico-embudo-propio, U4, D5).
+ * Desde la misión videollamada-grabar-video no se arma resumen; el video lo maneja {@see VideoDeVideollamadaService}.
  *
  * Reúne todo el ciclo en un solo lugar:
  *  - {@see enviar()}: Lucas manda el bot (`POST cuestionarios/{id}/grabaciones`): valida el link, evita dos grabaciones a la vez y da de alta el bot
  *    (programado con `join_at` si la reunión es futura);
  *  - {@see al_recibir_evento()}: el webhook de Recall mueve el estado y con `bot.done` encola {@see ProcesarGrabacionDelDiagnosticoJob};
- *  - {@see procesar()}: baja la transcripción, la resume y la deja `lista`; da la reunión por realizada (camino de U1 hacia Meta);
+ *  - {@see procesar()}: baja la transcripción y la deja `lista`; da la reunión por realizada (camino de U1 hacia Meta);
  *  - {@see cancelar()}: Lucas saca al bot (programado o en la llamada) o lo reemplaza con «mandar ahora»;
  *  - {@see conciliar()}: el comando de cada 5 minutos cubre lo que el webhook no avisó.
  *
  * 🔴 NO usa `LeadCall` ni `CallSummaryService::process_transcript_for_call()`: esos crean socios sugeridos, avisan al equipo por WhatsApp, pasan el lead a
- * `closer_activo` y mueven el tablero. La grabación de un diagnóstico sólo guarda transcripción y resumen.
+ * `closer_activo` y mueven el tablero. La grabación de un diagnóstico sólo guarda la transcripción.
  */
 class DiagnosticoGrabacionService
 {
@@ -165,6 +166,15 @@ class DiagnosticoGrabacionService
         }
 
         $grabacion->update(['recall_bot_id' => (string) $bot_id]);
+
+        /* Para bajar después el video. Un fallo acá no cambia la respuesta: el bot ya está mandado. */
+        try {
+            app(VideoDeVideollamadaService::class)->registrar_bot(
+                'diagnostico', (string) $bot_id, $grabacion->lead_id, null, $grabacion->id, $join_at !== null ? $join_at : Carbon::now()
+            );
+        } catch (\Throwable $e) {
+            Log::channel('daily')->error('Diagnóstico: no se pudo registrar el bot para su video.', ['grabacion_id' => $grabacion->id, 'error' => get_class($e)]);
+        }
 
         /* Si mientras se daba de alta la cancelaron (otro pedido la reemplazó), el bot recién creado no puede quedar suelto en Recall. */
         if ((string) $grabacion->fresh()->estado === DiagnosticoGrabacion::ESTADO_CANCELADO) {
@@ -449,12 +459,12 @@ class DiagnosticoGrabacionService
     }
 
     /**
-     * Baja la transcripción del bot, la resume y deja la grabación `lista`. Es idempotente y seguro con dos jobs a la vez: toma la grabación con candado
+     * Baja la transcripción del bot y deja la grabación `lista`. Es idempotente y seguro con dos jobs a la vez: toma la grabación con candado
      * (`lockForUpdate` + `tomada_at`) y sale si ya está en un estado final o si otro job la tomó hace menos de 10 minutos.
      *
      * Si Recall falla de forma momentánea (5xx, red, descarga) la grabación sigue `procesando`, se cuenta el intento y el conciliador la vuelve a tomar; a los 6
      * intentos, o pasadas 24 horas, pasa a `error`. Sin transcripción confirmada (Recall contestó y no hay) queda `error` con el motivo real si Recall lo dio
-     * (`sub_code` del fin de la llamada) y, si no, «Recall no devolvió transcripción». Si el resumen falla, igual se guarda la transcripción.
+     * (`sub_code` del fin de la llamada) y, si no, «Recall no devolvió transcripción». No se arma resumen: la columna `resumen` no se escribe.
      *
      * Al quedar lista da la reunión por realizada (si no lo estaba) y registra la etapa en Meta, el mismo camino que «Tuvo reunión» (U1).
      *
@@ -498,15 +508,12 @@ class DiagnosticoGrabacionService
             return;
         }
 
-        /* El resumen es de cortesía: si el modelo falla se guarda igual la transcripción. */
         $cuestionario = LeadCuestionario::query()->whereKey($grabacion->lead_cuestionario_id)->first();
-        $resumen      = $this->resumir($grabacion, $cuestionario, $texto);
 
         $grabacion->update([
             'estado'        => DiagnosticoGrabacion::ESTADO_LISTA,
             'error'         => null,
             'transcripcion' => $texto,
-            'resumen'       => $resumen,
             'terminada_at'  => Carbon::now(),
             'tomada_at'     => null,
         ]);
@@ -546,40 +553,6 @@ class DiagnosticoGrabacionService
 
         /* Sigue procesando: sin tomada_at para que el próximo job (el conciliador la re-encola pasados 10 minutos) la pueda tomar. */
         $grabacion->update(['estado' => DiagnosticoGrabacion::ESTADO_PROCESANDO, 'intentos' => $intentos, 'tomada_at' => null]);
-    }
-
-    /**
-     * Resume la transcripción con el servicio de resumen de llamadas, SIN sus efectos. Nunca lanza.
-     *
-     * @param DiagnosticoGrabacion  $grabacion    La grabación.
-     * @param LeadCuestionario|null $cuestionario Su diagnóstico.
-     * @param string                $texto        Transcripción formateada.
-     *
-     * @return array|null El resumen, o null si no se pudo armar.
-     */
-    private function resumir(DiagnosticoGrabacion $grabacion, ?LeadCuestionario $cuestionario, string $texto): ?array
-    {
-        try {
-            $lead = $grabacion->lead_id !== null ? Lead::query()->find((int) $grabacion->lead_id) : null;
-            if ($lead === null) {
-                /* Un diagnóstico sin lead: el servicio sólo necesita un Lead para el registro, no se guarda. */
-                $lead = new Lead();
-            }
-            $resumen = app(CallSummaryService::class)->resumir_transcripcion($lead, $texto);
-            if ($resumen === null) {
-                return null;
-            }
-
-            /* La fecha de la reunión: la de la reunión del diagnóstico y, si no hay, la de hoy. */
-            $fecha = $cuestionario !== null && $cuestionario->reunion_inicio !== null ? Carbon::parse($cuestionario->reunion_inicio) : Carbon::now();
-            $resumen['fecha_llamada'] = $fecha->format('Y-m-d');
-
-            return $resumen;
-        } catch (\Throwable $e) {
-            Log::channel('daily')->error('Diagnóstico: no se pudo resumir la grabación de la videollamada.', ['grabacion_id' => $grabacion->id, 'error' => $e->getMessage()]);
-
-            return null;
-        }
     }
 
     /**

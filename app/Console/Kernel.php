@@ -436,6 +436,10 @@ class Kernel extends ConsoleKernel
         $schedule->exec(self::artisan_sin_el_lock_del_cron('pruebas:borrar'))
             ->dailyAt('04:40')->withoutOverlapping(120)->runInBackground();
 
+        /* Videos de las videollamadas (misión videollamada-grabar-video): cubre lo que el webhook de Recall no avisó y reintenta las descargas. */
+        $schedule->command('videollamadas:conciliar-videos')
+            ->everyFiveMinutes()->withoutOverlapping(10);
+
         // Genera el reporte diario del agente a la hora configurada en admin_settings.
         // La hora se lee cada vez que corre el scheduler; si cambió desde la última corrida, usa la nueva.
         $report_hour = (int) \App\Models\AdminSetting::get('agent_report_hour', 8);
@@ -523,6 +527,14 @@ class Kernel extends ConsoleKernel
          */
         $schedule->exec(self::artisan_sin_el_lock_del_cron(
             'queue:work database --queue=' . \App\Models\LeadLlamadaGrabacion::COLA . ' --timeout=1500 --stop-when-empty'
+        ))
+            ->everyMinute()
+            ->runInBackground();
+
+        /* Worker de los videos de las videollamadas: bajar un video de una hora puede tardar muchos minutos. `--timeout=1500` es el `$timeout` del job de
+           descarga y queda debajo del `retry_after` (2400). Mismas reglas que los workers de arriba. */
+        $schedule->exec(self::artisan_sin_el_lock_del_cron(
+            'queue:work database --queue=' . \App\Models\LeadVideollamadaVideo::COLA . ' --timeout=1500 --stop-when-empty'
         ))
             ->everyMinute()
             ->runInBackground();

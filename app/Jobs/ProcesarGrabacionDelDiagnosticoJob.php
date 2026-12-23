@@ -10,8 +10,8 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Procesa la grabación de la videollamada de un diagnóstico cuando el bot de Recall terminó (misión diagnostico-embudo-propio, U4): baja la transcripción,
- * la resume y deja la grabación `lista`. Lo encola el webhook de Recall (`bot.done`) o el conciliador. Es idempotente: una grabación ya final no se toca.
+ * Procesa la grabación de la videollamada de un diagnóstico cuando el bot de Recall terminó (misión diagnostico-embudo-propio, U4): baja la transcripción
+ * y deja la grabación `lista` (sin resumen, misión videollamada-grabar-video). Lo encola el webhook de Recall (`bot.done`) o el conciliador. Es idempotente: una grabación ya final no se toca.
  *
  * Un solo intento: si Recall no devuelve transcripción la grabación queda `error` con el motivo y el conciliador no la reintenta en loop.
  */
@@ -22,7 +22,7 @@ class ProcesarGrabacionDelDiagnosticoJob implements ShouldQueue
     /** Un solo intento (el estado `error` dice qué pasó). */
     public $tries = 1;
 
-    /** Segundos máximos: transcripción de Recall más el resumen del modelo (hasta 90 s). */
+    /** Segundos máximos: la transcripción de Recall. */
     public $timeout = 240;
 
     /** @var int Id de la grabación (`diagnostico_grabaciones.id`). */

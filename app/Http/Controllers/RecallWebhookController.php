@@ -7,6 +7,7 @@ use App\Models\RecallConfig;
 use App\Services\CallSummaryService;
 use App\Services\Diagnostico\DiagnosticoGrabacionService;
 use App\Services\RecallService;
+use App\Services\VideoDeVideollamadaService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -32,11 +33,12 @@ class RecallWebhookController extends Controller
      * 2. Ignorar eventos que no sean `bot.done`.
      * 3. Buscar la llamada (LeadCall) por recall_bot_id.
      * 4. Obtener la transcripción de Recall y formatearla.
-     * 5. Delegar a CallSummaryService para extraer el resumen y notificar al equipo.
+     * 5. Delegar a CallSummaryService para guardarla (sin resumen).
+     * Al terminar el bot (`done`, `fatal`, `call_ended`) además se encola la búsqueda de su video.
      *
      * @param Request             $request              Petición entrante de Recall.ai.
      * @param RecallService       $recall_service       Servicio de comunicación con Recall.ai.
-     * @param CallSummaryService  $call_summary_service Servicio de extracción de resumen con Claude.
+     * @param CallSummaryService  $call_summary_service Servicio que guarda la transcripción.
      *
      * @return JsonResponse Siempre 200 para evitar reintentos de Recall.
      */
@@ -67,6 +69,18 @@ class RecallWebhookController extends Controller
         ]);
 
         /*
+         * Video (misión videollamada-grabar-video): al terminar el bot sólo se encola la búsqueda (sin pedidos a Recall dentro del webhook). Va ANTES
+         * del camino de diagnóstico y del corte por evento para cubrir los dos orígenes. Un fallo acá no frena la transcripción.
+         */
+        if ($bot_id && in_array($event, ['bot.done', 'bot.fatal', 'bot.call_ended'], true)) {
+            try {
+                app(VideoDeVideollamadaService::class)->al_terminar_el_bot((string) $bot_id);
+            } catch (\Throwable $e) {
+                Log::channel('daily')->error('[RECALL_WEBHOOK] No se pudo encolar el video.', ['bot_id' => $bot_id, 'error' => get_class($e)]);
+            }
+        }
+
+        /*
          * Los bots de la videollamada de un diagnóstico web (misión diagnostico-embudo-propio, U4) van por su propio camino y reciben TODOS los eventos de
          * estado: sin efectos de llamada del closer. Si el bot no es de una grabación de diagnóstico, sigue el camino de siempre (LeadCall) sin cambios.
          */
@@ -88,8 +102,11 @@ class RecallWebhookController extends Controller
             return response()->json(['ok' => true]);
         }
 
-        /* Buscar la LLAMADA que tiene asignado este bot de Recall (no el lead directamente). */
+        /* Buscar la LLAMADA que tiene asignado este bot de Recall (no el lead directamente). Si el bot ya fue pisado por otro, por su registro. */
         $call = LeadCall::where('recall_bot_id', $bot_id)->first();
+        if (!$call) {
+            $call = app(VideoDeVideollamadaService::class)->llamada_del_bot((string) $bot_id);
+        }
         if (!$call) {
             Log::channel('daily')->warning('[RECALL_WEBHOOK] No se encontró llamada para el bot_id.', [
                 'bot_id' => $bot_id,
@@ -107,11 +124,15 @@ class RecallWebhookController extends Controller
             return response()->json(['ok' => true]);
         }
 
-        /* Formatear las utterances en texto plano para enviarlo a Claude. */
-        $transcript_text = $recall_service->format_transcript($utterances);
+        /* Formatear las utterances en texto plano. */
+        $transcript_text = trim($recall_service->format_transcript($utterances));
+        if ($transcript_text === '') {
+            return response()->json(['ok' => true]);
+        }
 
-        /* Procesar la transcripción: extrae el resumen con Claude y notifica al equipo. */
+        /* Guardar la transcripción en la llamada (sin resumen). */
         $call_summary_service->process_transcript_for_call($call, $transcript_text);
+        app(VideoDeVideollamadaService::class)->transcripcion_guardada((string) $bot_id);
 
         return response()->json(['ok' => true]);
     }
