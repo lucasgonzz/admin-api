@@ -10,13 +10,14 @@ use App\Models\LeadCuestionario;
 use App\Models\RecallConfig;
 use App\Services\MetaConversionesService;
 use App\Services\RecallService;
+use App\Services\VideoDeVideollamadaService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
  * Bot de Recall que graba y transcribe la videollamada de un diagnóstico web (misión diagnostico-embudo-propio, U4, D5).
- * Desde la misión videollamada-grabar-video no se arma resumen.
+ * Desde la misión videollamada-grabar-video no se arma resumen; el video lo maneja {@see VideoDeVideollamadaService}.
  *
  * Reúne todo el ciclo en un solo lugar:
  *  - {@see enviar()}: Lucas manda el bot (`POST cuestionarios/{id}/grabaciones`): valida el link, evita dos grabaciones a la vez y da de alta el bot
@@ -165,6 +166,15 @@ class DiagnosticoGrabacionService
         }
 
         $grabacion->update(['recall_bot_id' => (string) $bot_id]);
+
+        /* Para bajar después el video. Un fallo acá no cambia la respuesta: el bot ya está mandado. */
+        try {
+            app(VideoDeVideollamadaService::class)->registrar_bot(
+                'diagnostico', (string) $bot_id, $grabacion->lead_id, null, $grabacion->id, $join_at !== null ? $join_at : Carbon::now()
+            );
+        } catch (\Throwable $e) {
+            Log::channel('daily')->error('Diagnóstico: no se pudo registrar el bot para su video.', ['grabacion_id' => $grabacion->id, 'error' => get_class($e)]);
+        }
 
         /* Si mientras se daba de alta la cancelaron (otro pedido la reemplazó), el bot recién creado no puede quedar suelto en Recall. */
         if ((string) $grabacion->fresh()->estado === DiagnosticoGrabacion::ESTADO_CANCELADO) {
