@@ -20,7 +20,7 @@ class SupportClosingCourtesyDetectorTest extends TestCase
     const CON_PREGUNTA = '¿Lo actualizo hoy?';
 
     /**
-     * Textos que son cortesía aunque la respuesta anterior haya preguntado algo.
+     * Agradecimientos SIN acuse: son cortesía aunque la respuesta anterior haya preguntado algo.
      *
      * @return array<int, array<int, string>>
      */
@@ -28,13 +28,13 @@ class SupportClosingCourtesyDetectorTest extends TestCase
     {
         return [
             ['gracias'], ['Gracias!'], ['muchas gracias'], ['Mil gracias, genio'], ['te agradezco'],
-            ['Ok, muchas gracias Lucas!'], ['Gracias Martín, saludos'], ['gracias. un abrazo'],
-            ['Dale, gracias 👍'], ['Muchas gracias crack, hasta luego'], ['gracias 🙏🏽'],
+            ['Gracias Martín, saludos'], ['gracias. un abrazo'], ['Muchas gracias crack, hasta luego'],
         ];
     }
 
     /**
-     * Acuses y emojis sueltos: cortesía sólo si la respuesta anterior no preguntó.
+     * Acuses y emojis, solos o junto a un agradecimiento: cortesía sólo si la respuesta anterior no preguntó
+     * («Dale, gracias» a «¿lo actualizo hoy?» es un sí).
      *
      * @return array<int, array<int, string>>
      */
@@ -43,6 +43,8 @@ class SupportClosingCourtesyDetectorTest extends TestCase
         return [
             ['ok'], ['Oka'], ['okey'], ['dale'], ['Listo!'], ['perfecto'], ['buenísimo'], ['genial'],
             ['bárbaro'], ['excelente'], ['joya'], ['👍'], ['👍🏽'], ['👌👌'], ['❤️'], ['✅'], ['🙌 👏'],
+            ['Dale, gracias'], ['Ok, muchas gracias'], ['Ok, muchas gracias Lucas!'], ['Dale, gracias 👍'],
+            ['gracias 🙏🏽'],
         ];
     }
 

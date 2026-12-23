@@ -493,6 +493,80 @@ class AvisoDeSoporteSinRespuestaTest extends TestCase
         $this->assertSame([$ticket->id], $this->tickets_avisados());
     }
 
+    /**
+     * Una respuesta que se cae DESPUÉS del aviso deja al usuario sin contestar: avisa de nuevo, una sola
+     * vez por respuesta caída.
+     */
+    public function test_una_respuesta_que_falla_despues_habilita_un_aviso_nuevo()
+    {
+        $fallas = [
+            '10' => ['whatsapp_delivery_status' => 'fallido'],
+            '12' => ['remote_delivery_status' => 'not_received'],
+        ];
+        foreach ($fallas as $hora => $falla) {
+            $this->reloj($hora . ':00');
+            $ticket = $this->crear_ticket();
+            $this->del_usuario($ticket);
+            $antes = count($this->sender->plantillas);
+            $this->correr($hora . ':15');
+            $this->assertCount($antes + 1, $this->sender->plantillas);
+
+            $this->reloj($hora . ':20');
+            $respuesta = $this->de_soporte($ticket);
+            $this->correr($hora . ':25');
+            $this->assertCount($antes + 1, $this->sender->plantillas);
+
+            $this->reloj($hora . ':30');
+            $respuesta->update($falla);
+            $this->correr($hora . ':31');
+            $this->assertCount($antes + 2, $this->sender->plantillas, json_encode($falla));
+            $this->correr($hora . ':32');
+            $this->correr($hora . ':45');
+            $this->assertCount($antes + 2, $this->sender->plantillas, 'ráfaga: ' . json_encode($falla));
+
+            /* Otra respuesta que también se cae vuelve a avisar, una vez. */
+            $this->reloj($hora . ':46');
+            $this->de_soporte($ticket, 'Reintento.')->update($falla);
+            $this->correr($hora . ':47');
+            $this->correr($hora . ':48');
+            $this->assertCount($antes + 3, $this->sender->plantillas, json_encode($falla));
+        }
+    }
+
+    public function test_la_pregunta_previa_mira_todas_las_respuestas_desde_el_mensaje_anterior()
+    {
+        /* Martín parte la respuesta: la pregunta no está en la última fila. */
+        $partida = $this->crear_ticket();
+        $this->del_usuario($partida, 'Consulta');
+        $this->de_soporte($partida, '¿Lo actualizo hoy?');
+        $this->de_soporte($partida, 'Avisame y lo hago.');
+        $this->del_usuario($partida, 'dale');
+
+        /* La pregunta es anterior al mensaje previo del usuario: ya fue contestada. */
+        $contestada = $this->crear_ticket();
+        $this->de_soporte($contestada, '¿Lo actualizo hoy?');
+        $this->del_usuario($contestada, 'sí, por favor');
+        $this->de_soporte($contestada, 'Listo, actualizado.');
+        $this->del_usuario($contestada, 'dale');
+
+        $this->correr('10:15');
+
+        $this->assertSame([$partida->id], $this->tickets_avisados());
+    }
+
+    public function test_una_respuesta_sin_texto_cuenta_como_pregunta()
+    {
+        $ticket = $this->crear_ticket();
+        $this->del_usuario($ticket, 'Consulta');
+        $this->de_soporte($ticket, 'Te cuento.');
+        $this->de_soporte($ticket, '', ['body' => null, 'kind' => 'audio']);
+        $this->del_usuario($ticket, 'dale');
+
+        $this->correr('10:15');
+
+        $this->assertSame([$ticket->id], $this->tickets_avisados());
+    }
+
     /* ==================================================================================
      * CA8 a CA11: horario, activación, exclusiones y cortesías
      * ================================================================================== */
