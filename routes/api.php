@@ -1330,6 +1330,14 @@ Route::prefix('admin')->group(function () {
         ->middleware('signed')
         ->middleware('throttle:adjuntos-firmados');
 
+    /* Video de una videollamada grabada por el bot (misión videollamada-grabar-video): URL firmada con rangos (206), sin token. */
+    Route::get('lead-videollamada-video/{id}/file', [\App\Http\Controllers\LeadVideollamadaVideoController::class, 'servir'])
+        ->name('lead.videollamada.video.file')
+        ->whereNumber('id')
+        ->withoutMiddleware('throttle:api')
+        ->middleware('signed')
+        ->middleware('throttle:adjuntos-firmados');
+
     /* Media del WhatsApp personal para el panel (misión wa-conversaciones-lead): URL FIRMADA propia, sin token, igual que los adjuntos de
        arriba. La URI no contiene `whatsapp-personal` a propósito: las rutas de ese número son sólo de agentes (siete, fijadas por test) y
        el panel sólo recibe esta URL dentro de una respuesta autorizada de las conversaciones de una oportunidad. */
@@ -1681,6 +1689,12 @@ Route::prefix('admin')->group(function () {
         Route::get('lead/{id}/atribucion', [\App\Http\Controllers\LeadAtribucionController::class, 'detalle'])->where('id', '[0-9]+');
         // Respuestas del diagnóstico web del lead (misión formulario-calificacion-leads): resultado, las seis preguntas en texto, contacto y reunión.
         Route::get('lead/{id}/cuestionarios', [\App\Http\Controllers\LeadCuestionarioController::class, 'index'])->where('id', '[0-9]+');
+        /* Videos y transcripciones de las videollamadas que grabó el bot (misión videollamada-grabar-video). Lo del diagnóstico lo filtra el servicio. */
+        Route::get('lead/{id}/videollamada-videos', [\App\Http\Controllers\LeadVideollamadaVideoController::class, 'del_lead'])->whereNumber('id');
+        Route::get('lead/{id}/videollamada-transcripciones/{origen}/{registro_id}', [\App\Http\Controllers\LeadVideollamadaVideoController::class, 'transcripcion'])
+            ->whereNumber('id')->whereNumber('registro_id')->where('origen', 'llamada|diagnostico');
+        Route::get('videollamada-videos/{id}/enlace', [\App\Http\Controllers\LeadVideollamadaVideoController::class, 'enlace'])->whereNumber('id');
+        Route::post('videollamada-videos/{id}/reintentar', [\App\Http\Controllers\LeadVideollamadaVideoController::class, 'reintentar'])->whereNumber('id');
         // Listado general de los diagnósticos web (misión diagnosticos-admin): todos los que completaron el formulario, con filtros, paginado y resumen. El perfil «Sólo Leads» queda afuera (403 por `admin.solo_leads`).
         Route::get('cuestionarios', [\App\Http\Controllers\LeadCuestionarioController::class, 'listado']);
         // Eliminar un diagnóstico (misión diagnosticos-conversacion-sugerencia): borrado lógico; un agente con token queda frenado como `borrado`.
@@ -1716,6 +1730,7 @@ Route::prefix('admin')->group(function () {
             Route::post('cuestionarios/{id}/grabaciones', [\App\Http\Controllers\DiagnosticoGrabacionController::class, 'enviar'])->whereNumber('id');
             Route::get('cuestionarios/{id}/grabaciones', [\App\Http\Controllers\DiagnosticoGrabacionController::class, 'listar'])->whereNumber('id');
             Route::delete('cuestionarios/{id}/grabaciones/{grabacion_id}', [\App\Http\Controllers\DiagnosticoGrabacionController::class, 'cancelar'])->whereNumber('id')->whereNumber('grabacion_id');
+            Route::get('cuestionarios/{id}/videollamada-videos', [\App\Http\Controllers\LeadVideollamadaVideoController::class, 'del_cuestionario'])->whereNumber('id');
         });
         Route::get('lead', [LeadController::class, 'index_json']);
         Route::get('lead/unread-badges', [LeadController::class, 'unread_badges_json']);
