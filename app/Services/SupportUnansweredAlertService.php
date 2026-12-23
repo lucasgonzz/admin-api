@@ -40,6 +40,12 @@ class SupportUnansweredAlertService
     /** Antigüedad máxima de los mensajes que se revisan. */
     const LOOKBACK_DAYS = 7;
 
+    /**
+     * Minutos que una respuesta puede estar en `not_received` antes de darla por caída: es también el
+     * estado inicial de toda respuesta del panel mientras se entrega.
+     */
+    const DELIVERY_GRACE_MINUTES = 10;
+
     /** Ventana en la que una respuesta anterior habilita a leer un mensaje como cortesía. */
     const COURTESY_WINDOW_HOURS = 72;
 
@@ -230,7 +236,7 @@ class SupportUnansweredAlertService
     }
 
     /**
-     * Respuesta válida: de ComercioCity, real y sin marca de que no se haya entregado.
+     * Respuesta válida: de ComercioCity, real, no `fallido` y no `not_received` pasada la gracia de entrega.
      *
      * @param \Illuminate\Database\Query\Builder|\Illuminate\Database\Eloquent\Builder $query
      * @param string                                                                   $alias Alias de support_messages.
@@ -243,7 +249,8 @@ class SupportUnansweredAlertService
         SupportMessage::apply_cuenta_para_respuesta_conditions($query, $alias);
         $query->where(function ($remote) use ($alias) {
             $remote->whereNull($alias . '.remote_delivery_status')
-                ->orWhere($alias . '.remote_delivery_status', '!=', 'not_received');
+                ->orWhere($alias . '.remote_delivery_status', '!=', 'not_received')
+                ->orWhere($alias . '.created_at', '>=', now()->subMinutes(self::DELIVERY_GRACE_MINUTES));
         })->where(function ($whatsapp) use ($alias) {
             $whatsapp->whereNull($alias . '.whatsapp_delivery_status')
                 ->orWhere($alias . '.whatsapp_delivery_status', '!=', 'fallido');
@@ -336,26 +343,44 @@ class SupportUnansweredAlertService
     }
 
     /**
-     * Id de la última respuesta que se cayó (fallida o no recibida) posterior a un mensaje.
+     * Id de la última respuesta que se cayó (fallida, o sin recibir pasada la gracia) posterior a un mensaje.
      *
-     * @param int $ticket_id
-     * @param int $message_id
+     * @param array<int, int> $ticket_ids Tickets cuyas respuestas callan la tanda.
+     * @param int             $message_id
      *
      * @return int 0 si ninguna.
      */
-    private function last_failed_reply_id(int $ticket_id, int $message_id): int
+    private function last_failed_reply_id(array $ticket_ids, int $message_id): int
     {
         $query = SupportMessage::query()
-            ->where('support_messages.support_ticket_id', $ticket_id)
+            ->whereIn('support_messages.support_ticket_id', $ticket_ids)
             ->where('support_messages.sender_type', 'admin')
             ->where('support_messages.id', '>', $message_id)
             ->where(function ($failed) {
-                $failed->where('support_messages.remote_delivery_status', 'not_received')
-                    ->orWhere('support_messages.whatsapp_delivery_status', 'fallido');
+                $failed->where('support_messages.whatsapp_delivery_status', 'fallido')
+                    ->orWhere(function ($lost) {
+                        $lost->where('support_messages.remote_delivery_status', 'not_received')
+                            ->where('support_messages.created_at', '<', now()->subMinutes(self::DELIVERY_GRACE_MINUTES));
+                    });
             });
         SupportMessage::apply_cuenta_para_respuesta_conditions($query, 'support_messages');
 
         return (int) $query->max('support_messages.id');
+    }
+
+    /**
+     * Tickets cuyas respuestas pueden callar el aviso de uno: el propio y, si está cerrado, los demás
+     * del mismo contacto. Las respuestas caídas que reabren se buscan en este mismo conjunto.
+     *
+     * @param SupportTicket $ticket
+     *
+     * @return array<int, int>
+     */
+    private function answering_ticket_ids(SupportTicket $ticket): array
+    {
+        return $ticket->status === SupportTicket::STATUS_ABIERTO
+            ? [(int) $ticket->id]
+            : $this->contact_ticket_ids($ticket);
     }
 
     /**
@@ -410,7 +435,7 @@ class SupportUnansweredAlertService
         /* Un ticket cerrado puede haberse contestado en otro del mismo contacto. */
         if ($ticket->status !== SupportTicket::STATUS_ABIERTO) {
             $answered_elsewhere = $this->valid_replies()
-                ->whereIn('support_ticket_id', array_diff($this->contact_ticket_ids($ticket), [(int) $ticket->id]))
+                ->whereIn('support_ticket_id', array_diff($this->answering_ticket_ids($ticket), [(int) $ticket->id]))
                 ->where('id', '>', $first->id)
                 ->exists();
             if ($answered_elsewhere) {
@@ -446,7 +471,7 @@ class SupportUnansweredAlertService
             ['support_ticket_id' => $ticket->id, 'waiting_since' => $first->created_at, 'attempts' => 0]
         );
 
-        $failed_reply_id = $this->last_failed_reply_id((int) $ticket->id, (int) $first->id);
+        $failed_reply_id = $this->last_failed_reply_id($this->answering_ticket_ids($ticket), (int) $first->id);
 
         /* El lock dura sólo lo que tarda en reservarse la fila, nunca durante la red. */
         $alert = DB::transaction(function () use ($first, $failed_reply_id) {
