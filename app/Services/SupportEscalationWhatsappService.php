@@ -26,8 +26,14 @@ use Illuminate\Support\Facades\Log;
  */
 class SupportEscalationWhatsappService
 {
-    /** Nombre de la plantilla aprobada en Meta Business Manager. */
-    const DEFAULT_TEMPLATE_NAME = 'soporte_escalacion_humana';
+    /**
+     * Nombre de la plantilla aprobada en Meta Business Manager.
+     *
+     * Lleva guion bajo final: así está dada de alta. La anterior (`soporte_escalacion_humana`) no existe
+     * en Meta, así que el aviso no salía. La comparte el aviso de mensajes sin respuesta
+     * ({@see SupportUnansweredAlertService}).
+     */
+    const DEFAULT_TEMPLATE_NAME = 'cc_notif_mensaje_lead_';
 
     /** Idioma por defecto de la plantilla de escalado. */
     const DEFAULT_TEMPLATE_LANGUAGE = 'es_AR';
