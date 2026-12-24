@@ -314,7 +314,7 @@ class CuestionarioConversacionService
      *
      * @param array<int, LeadCuestionario> $filas Los diagnósticos de la página.
      *
-     * @return array<int, array{primer_contacto: string|null, respondio: bool, sugerencia_lista: bool, ultimo_mensaje_at: string|null, ultimo_mensaje_direccion: string|null, sin_ver: bool}> Indexado por id de diagnóstico.
+     * @return array<int, array{primer_contacto: string|null, primer_contacto_forzado: bool, respondio: bool, sugerencia_lista: bool, ultimo_mensaje_at: string|null, ultimo_mensaje_direccion: string|null, sin_ver: bool}> Indexado por id de diagnóstico.
      */
     public function marcas_para_el_listado(array $filas): array
     {
@@ -328,15 +328,19 @@ class CuestionarioConversacionService
             return [];
         }
 
-        /* 1. Estado del primer contacto más reciente de cada diagnóstico. */
+        /* 1. Estado del primer contacto más reciente de cada diagnóstico, y si Lucas lo mandó a mano y sigue en camino. */
         $primeros = [];
+        $forzados = [];
         $envios   = DB::table('whatsapp_web_envios')
             ->whereIn('lead_cuestionario_id', $ids)
             ->where('origen', WhatsappWebEnvio::ORIGEN_PRIMER_CONTACTO)
             ->orderBy('id')
-            ->get(['lead_cuestionario_id', 'estado']);
+            ->get(['lead_cuestionario_id', 'estado', 'forzado_at']);
         foreach ($envios as $envio) {
             $primeros[(int) $envio->lead_cuestionario_id] = (string) $envio->estado;
+            /* Manda el último (van por id): sólo vale «forzado» mientras está `programado` o `reclamado`. */
+            $forzados[(int) $envio->lead_cuestionario_id] = $envio->forzado_at !== null
+                && in_array($envio->estado, [WhatsappWebEnvio::ESTADO_PROGRAMADO, WhatsappWebEnvio::ESTADO_RECLAMADO], true);
         }
 
         /* 2 y 3. Teléfonos que escribieron (un entrante que no sea del historial sincronizado), por los últimos 10 dígitos para que valga cualquier forma de guardarlo. */
@@ -398,6 +402,7 @@ class CuestionarioConversacionService
             $diez        = $this->ultimos_diez_digitos((string) $fila->telefono);
             $marcas[$id] = [
                 'primer_contacto'  => isset($primeros[$id]) ? $primeros[$id] : null,
+                'primer_contacto_forzado' => ! empty($forzados[$id]),
                 'respondio'        => isset($respondieron[$this->ultimos_diez_digitos((string) $fila->telefono)]),
                 'sugerencia_lista' => isset($con_sugerencia[$id]),
                 'ultimo_mensaje_at' => isset($ultimos_mensajes[$this->ultimos_diez_digitos((string) $fila->telefono)]) ? $ultimos_mensajes[$this->ultimos_diez_digitos((string) $fila->telefono)] : null,
