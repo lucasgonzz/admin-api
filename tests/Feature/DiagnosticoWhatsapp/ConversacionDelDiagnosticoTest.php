@@ -26,7 +26,7 @@ class ConversacionDelDiagnosticoTest extends BaseDeDiagnosticoWhatsapp
     const CLAVES_DE_MENSAJE = ['id', 'canal', 'direccion', 'autor', 'autor_nombre', 'origen', 'tipo', 'texto', 'transcripcion', 'media', 'enviado_at', 'estado'];
 
     /** Claves de un envío del contrato C1. */
-    const CLAVES_DE_ENVIO = ['id', 'origen', 'estado', 'burbujas', 'programado_para', 'vence_at', 'enviado_at', 'burbujas_enviadas', 'ecos_recibidos', 'detalle', 'cancelable', 'reprogramable'];
+    const CLAVES_DE_ENVIO = ['id', 'origen', 'estado', 'burbujas', 'programado_para', 'vence_at', 'enviado_at', 'burbujas_enviadas', 'ecos_recibidos', 'detalle', 'cancelable', 'reprogramable', 'reenviable'];
 
     /** Claves de una sugerencia del contrato C1. */
     const CLAVES_DE_SUGERENCIA = ['id', 'estado', 'origen', 'burbujas', 'razonamiento', 'advertencias', 'responde_a_mensaje_id', 'creada_at', 'error'];
