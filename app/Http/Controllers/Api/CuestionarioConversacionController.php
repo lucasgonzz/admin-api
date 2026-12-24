@@ -164,7 +164,8 @@ class CuestionarioConversacionController extends Controller
     }
 
     /**
-     * `POST {id}/envios-web/{eid}/reprogramar`: vuelve a programar un envío vencido o que falló.
+     * `POST {id}/envios-web/{eid}/reprogramar`: vuelve a programar un envío vencido o que falló. Con `forzar: true` («Enviar estos mensajes») manda
+     * cualquier envío que no salió, aunque ya haya charla; sin el campo (el SPA anterior) se comporta igual que antes.
      *
      * @param Request $request Pedido.
      * @param int     $id      Id del diagnóstico.
@@ -179,7 +180,7 @@ class CuestionarioConversacionController extends Controller
             return $this->cuestionario_inexistente();
         }
 
-        $respuesta = $this->conversacion->reprogramar_envio($cuestionario, $eid, $this->admin($request));
+        $respuesta = $this->conversacion->reprogramar_envio($cuestionario, $eid, $this->admin($request), $request->boolean('forzar'));
 
         return response()->json($respuesta['body'], $respuesta['status']);
     }

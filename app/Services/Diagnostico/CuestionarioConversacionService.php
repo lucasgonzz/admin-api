@@ -31,7 +31,7 @@ use Illuminate\Support\Str;
  *  - **Texto** (1 a 6 burbujas): con el número personal listo y la ventana abierta sale por la Cloud API de Kapso, una llamada por burbuja y en orden
  *    ({@see WhatsappPersonalEnvioService}); si no, se encola un envío `admin` para el worker de WhatsApp Web (202).
  *  - **Audio**: sólo con la ventana abierta y por la Cloud API, sin reintento (un reintento duplicaría la nota de voz).
- *  - Cancelar y volver a programar los envíos por WhatsApp Web.
+ *  - Cancelar, volver a programar y mandar a mano («Enviar estos mensajes») los envíos por WhatsApp Web.
  *
  * Todo error vuelve como `['status' => int, 'body' => ['message' => ..., 'code' => ...]]` (sin repetir nunca el texto de los mensajes). El controlador
  * sólo lo traduce a HTTP. Quien manda es siempre un admin humano de `cuestionario.conversacion_admin_ids` (lo garantiza el middleware): el envío queda
@@ -258,6 +258,8 @@ class CuestionarioConversacionService
             'cancelable'        => $envio->estado === WhatsappWebEnvio::ESTADO_PROGRAMADO,
             'reprogramable'     => $envio->origen !== WhatsappWebEnvio::ORIGEN_CONFIRMACION_REUNION
                 && in_array($envio->estado, [WhatsappWebEnvio::ESTADO_VENCIDO, WhatsappWebEnvio::ESTADO_FALLO], true),
+            /* «Enviar estos mensajes»: más amplio que `reprogramable`, que se deja igual porque lo usa el SPA anterior. */
+            'reenviable'        => $envio->es_reenviable(),
         ];
     }
 
@@ -608,61 +610,100 @@ class CuestionarioConversacionService
     }
 
     /**
-     * Vuelve a programar un envío que no salió (C1, `POST envios-web/{eid}/reprogramar`): sale en 1 minuto (o en la próxima apertura 08:30 si cae fuera de la franja) y vale 6 horas más.
+     * Vuelve a programar un envío que no salió (C1, `POST envios-web/{eid}/reprogramar`): sale en el momento y vale 6 horas más.
      *
-     * Un primer contacto se vuelve a mirar antes: si mientras tanto Lucas le escribió (o el lead escribió), no sale y queda omitido.
+     * Hay dos modos:
+     *  - sin `$forzar` («Volver a programar»): sólo un `vencido` o `fallo`, y un primer contacto se vuelve a mirar antes; si mientras tanto Lucas
+     *    le escribió (o el lead escribió), no sale y queda omitido;
+     *  - con `$forzar` («Enviar estos mensajes»): Lucas ordena mandarlo desde cualquier estado en que no salió o no sabemos si salió, sin mirar la
+     *    charla. Queda la orden en `forzado_at` / `forzado_por_admin_id`, que el worker respeta. Repetir el pedido mientras sigue en camino
+     *    devuelve el mismo envío sin tocarlo (doble click).
+     *
+     * La confirmación de la videollamada no se manda a mano en ningún modo.
      *
      * @param LeadCuestionario $cuestionario El diagnóstico.
      * @param int              $envio_id     Id del envío.
      * @param Admin            $admin        Quien lo pide.
+     * @param bool             $forzar       true = orden explícita de mandarlo aunque no sea `vencido`/`fallo` o ya haya charla.
      *
      * @return array{status: int, body: array<string, mixed>} 200 con `envio`; 404 `envio_inexistente`; 409 `no_reprogramable` | `ya_contactado`.
      */
-    public function reprogramar_envio(LeadCuestionario $cuestionario, int $envio_id, Admin $admin): array
+    public function reprogramar_envio(LeadCuestionario $cuestionario, int $envio_id, Admin $admin, bool $forzar = false): array
     {
-        $envio = $this->envio_del_diagnostico($cuestionario, $envio_id);
-        if ($envio === null) {
-            return $this->error(404, 'envio_inexistente', 'No hay un envío con ese id en este diagnóstico.');
-        }
-
-        if ($envio->origen === WhatsappWebEnvio::ORIGEN_CONFIRMACION_REUNION) {
-            return $this->error(409, 'no_reprogramable', 'La confirmación automática de la videollamada no se vuelve a programar.');
-        }
-
-        if (! in_array($envio->estado, [WhatsappWebEnvio::ESTADO_VENCIDO, WhatsappWebEnvio::ESTADO_FALLO], true)) {
-            return $this->error(409, 'no_reprogramable', 'Sólo se puede volver a programar un envío vencido o que falló.');
-        }
-
-        if ($envio->origen === WhatsappWebEnvio::ORIGEN_PRIMER_CONTACTO) {
-            $omision = $this->primer_contacto->motivo_de_omision_por_charla((string) $envio->chat_telefono);
-            if ($omision !== null) {
-                $envio->estado = $omision;
-                $envio->save();
-
-                return $this->error(409, 'ya_contactado', 'Ya hay una charla con este teléfono: el primer contacto no sale.');
+        /* Transacción con la fila bloqueada: dos pedidos a la vez, o un reclamo del worker en el medio, no pueden pisarse (3 intentos ante un
+           deadlock). Los rechazos se devuelven como valor, no con una excepción, para que el `omitido_*` quede guardado. */
+        return DB::transaction(function () use ($cuestionario, $envio_id, $admin, $forzar) {
+            $envio = $this->envio_del_diagnostico($cuestionario, $envio_id, true);
+            if ($envio === null) {
+                return $this->error(404, 'envio_inexistente', 'No hay un envío con ese id en este diagnóstico.');
             }
-        }
 
-        /* Sale en el momento, a cualquier hora. Vale 6 horas desde que sale. */
-        $ahora                    = Carbon::now();
-        $salida                   = $ahora->copy();
-        $envio->estado            = WhatsappWebEnvio::ESTADO_PROGRAMADO;
-        $envio->programado_para   = $salida;
-        $envio->vence_at          = $salida->copy()->addHours(PrimerContactoService::HORAS_DE_VIGENCIA);
-        $envio->intentos          = 0;
-        $envio->burbujas_enviadas = 0;
-        $envio->resultado_detalle = null;
-        $envio->lease_token       = null;
-        $envio->lease_vence_at    = null;
-        $envio->reclamado_at      = null;
-        $envio->save();
+            if ($envio->origen === WhatsappWebEnvio::ORIGEN_CONFIRMACION_REUNION) {
+                return $this->error(409, 'no_reprogramable', 'La confirmación automática de la videollamada no se vuelve a programar.');
+            }
 
-        /* El saludo y «hoy / mañana» dependen de la hora de salida: se rearman para la nueva. */
-        $this->primer_contacto->recalcular($envio, $envio->programado_para);
+            /* Para el rastro del log: de qué estado venía. */
+            $estado_anterior = (string) $envio->estado;
 
-        Log::info('Diagnóstico: envío por WhatsApp Web vuelto a programar.', ['envio_id' => $envio->id, 'admin_id' => $admin->id]);
+            if ($forzar) {
+                if (! $envio->es_reenviable()) {
+                    /* Segundo click de una orden que ya se dio: el envío sigue en camino, no se toca (ni el lease que tiene el worker). */
+                    if ($envio->forzado_at !== null
+                        && in_array($envio->estado, [WhatsappWebEnvio::ESTADO_PROGRAMADO, WhatsappWebEnvio::ESTADO_RECLAMADO], true)) {
+                        return ['status' => 200, 'body' => ['envio' => $this->presentar_envio($envio)]];
+                    }
 
-        return ['status' => 200, 'body' => ['envio' => $this->presentar_envio($envio->fresh())]];
+                    return $this->error(409, 'no_reprogramable', 'Este envío ya salió o está en camino.');
+                }
+            } else {
+                if (! in_array($envio->estado, [WhatsappWebEnvio::ESTADO_VENCIDO, WhatsappWebEnvio::ESTADO_FALLO], true)) {
+                    return $this->error(409, 'no_reprogramable', 'Sólo se puede volver a programar un envío vencido o que falló.');
+                }
+
+                if ($envio->origen === WhatsappWebEnvio::ORIGEN_PRIMER_CONTACTO) {
+                    $omision = $this->primer_contacto->motivo_de_omision_por_charla((string) $envio->chat_telefono);
+                    if ($omision !== null) {
+                        $envio->estado = $omision;
+                        $envio->save();
+
+                        return $this->error(409, 'ya_contactado', 'Ya hay una charla con este teléfono: el primer contacto no sale.');
+                    }
+                }
+            }
+
+            /* Sale en el momento, a cualquier hora. Vale 6 horas desde que sale. Se borra todo rastro del intento anterior. */
+            $ahora                         = Carbon::now();
+            $salida                        = $ahora->copy();
+            $envio->estado                 = WhatsappWebEnvio::ESTADO_PROGRAMADO;
+            $envio->programado_para        = $salida;
+            $envio->vence_at               = $salida->copy()->addHours(PrimerContactoService::HORAS_DE_VIGENCIA);
+            $envio->intentos               = 0;
+            $envio->burbujas_enviadas      = 0;
+            $envio->resultado_detalle      = null;
+            $envio->worker                 = null;
+            $envio->lease_token            = null;
+            $envio->lease_vence_at         = null;
+            $envio->reclamado_at           = null;
+            $envio->enviado_at             = null;
+            $envio->cancelado_at           = null;
+            $envio->cancelado_por_admin_id = null;
+            /* Sin forzar se borra una orden anterior: vuelve a regirse por las reglas automáticas. */
+            $envio->forzado_at             = $forzar ? $ahora : null;
+            $envio->forzado_por_admin_id   = $forzar ? (int) $admin->id : null;
+            $envio->save();
+
+            /* El saludo y «hoy / mañana» dependen de la hora de salida: se rearman para la nueva. */
+            $this->primer_contacto->recalcular($envio, $envio->programado_para);
+
+            Log::info('Diagnóstico: envío por WhatsApp Web vuelto a programar.', [
+                'envio_id'        => $envio->id,
+                'admin_id'        => $admin->id,
+                'forzado'         => $forzar,
+                'estado_anterior' => $estado_anterior,
+            ]);
+
+            return ['status' => 200, 'body' => ['envio' => $this->presentar_envio($envio->fresh())]];
+        }, 3);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -941,15 +982,20 @@ class CuestionarioConversacionService
      *
      * @param LeadCuestionario $cuestionario El diagnóstico.
      * @param int              $envio_id     Id del envío.
+     * @param bool             $bloquear     true = `SELECT ... FOR UPDATE` (sólo dentro de una transacción).
      *
      * @return WhatsappWebEnvio|null
      */
-    private function envio_del_diagnostico(LeadCuestionario $cuestionario, int $envio_id): ?WhatsappWebEnvio
+    private function envio_del_diagnostico(LeadCuestionario $cuestionario, int $envio_id, bool $bloquear = false): ?WhatsappWebEnvio
     {
-        return WhatsappWebEnvio::query()
+        $consulta = WhatsappWebEnvio::query()
             ->where('id', $envio_id)
-            ->where('lead_cuestionario_id', $cuestionario->id)
-            ->first();
+            ->where('lead_cuestionario_id', $cuestionario->id);
+        if ($bloquear) {
+            $consulta->lockForUpdate();
+        }
+
+        return $consulta->first();
     }
 
     /**

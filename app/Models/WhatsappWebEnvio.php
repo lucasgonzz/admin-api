@@ -38,7 +38,7 @@ class WhatsappWebEnvio extends Model
     /** No salió nada y se agotaron los intentos. */
     const ESTADO_FALLO = 'fallo';
 
-    /** No se sabe si salió (nunca se vuelve a reclamar). */
+    /** No se sabe si salió (el worker no lo vuelve a reclamar solo: sólo si Lucas ordena reenviarlo, ver `forzado_at`). */
     const ESTADO_INCIERTO = 'incierto';
 
     /** Pasó su vencimiento sin que el worker lo tomara. */
@@ -71,6 +71,7 @@ class WhatsappWebEnvio extends Model
         'lease_vence_at'    => 'datetime',
         'enviado_at'        => 'datetime',
         'cancelado_at'      => 'datetime',
+        'forzado_at'        => 'datetime',
         'intentos'          => 'integer',
         'burbujas_enviadas' => 'integer',
     ];
@@ -93,6 +94,37 @@ class WhatsappWebEnvio extends Model
             self::ESTADO_OMITIDO_YA_ESCRIBIO,
             self::ESTADO_OMITIDO_DUPLICADO,
         ];
+    }
+
+    /**
+     * Los estados desde los que Lucas puede ordenar mandar a mano un envío: los que no salieron y el `incierto`, que no sabemos si salió (con
+     * confirmación en el panel). Quedan afuera los que ya salieron (`enviado`) o están en camino (`programado`, `reclamado`).
+     *
+     * @return array<int, string>
+     */
+    public static function estados_reenviables(): array
+    {
+        return [
+            self::ESTADO_NO_TIENE_WHATSAPP,
+            self::ESTADO_FALLO,
+            self::ESTADO_VENCIDO,
+            self::ESTADO_CANCELADO,
+            self::ESTADO_OMITIDO_YA_CONTACTADO,
+            self::ESTADO_OMITIDO_YA_ESCRIBIO,
+            self::ESTADO_OMITIDO_DUPLICADO,
+            self::ESTADO_INCIERTO,
+        ];
+    }
+
+    /**
+     * Si a este envío se le ofrece «Enviar estos mensajes». La confirmación de la videollamada queda afuera: su texto lleva fecha y puede estar
+     * vencido.
+     *
+     * @return bool
+     */
+    public function es_reenviable(): bool
+    {
+        return $this->origen !== self::ORIGEN_CONFIRMACION_REUNION && in_array($this->estado, self::estados_reenviables(), true);
     }
 
     /**
