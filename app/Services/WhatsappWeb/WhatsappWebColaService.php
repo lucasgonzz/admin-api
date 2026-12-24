@@ -21,7 +21,8 @@ use Illuminate\Support\Facades\Log;
  *  3. {@see latido()}: «sigo vivo» y si la sesión de WhatsApp Web sigue vinculada.
  * {@see mantener()} lo corre el scheduler cada minuto: vence lo que nadie tomó y deja `incierto` lo que el worker reclamó y nunca reportó.
  *
- * Regla de oro: **jamás se reintenta una burbuja**. Si hay duda de que algo salió (`incierto`), el envío no vuelve a la cola: lo decide Lucas.
+ * Regla de oro: **jamás se reintenta una burbuja**. Si hay duda de que algo salió (`incierto`), el envío no vuelve solo a la cola: lo decide Lucas.
+ * La única forma de que vuelva es su orden explícita («Enviar estos mensajes», con confirmación en el panel), que queda en `forzado_at`.
  */
 class WhatsappWebColaService
 {
@@ -65,6 +66,9 @@ class WhatsappWebColaService
      * mirar el chat: si entre programar y reclamar Lucas le escribió, o el lead escribió, queda omitido y se prueba el siguiente (hasta 5).
      * Al entregarlo congela las burbujas con la hora del reclamo («buenas tardes», «para la reunión de hoy»).
      *
+     * Un `primer_contacto` con `forzado_at` es una orden de Lucas y se trata como algo mandado a mano: sale con el interruptor apagado, no espera
+     * detrás de los automáticos y no se omite por la charla.
+     *
      * @param string     $worker Nombre del worker (1 a 60 caracteres).
      * @param Admin|null $agente El agente que pide (sólo para el rastro en el log).
      *
@@ -91,12 +95,17 @@ class WhatsappWebColaService
                     ->where('estado', WhatsappWebEnvio::ESTADO_PROGRAMADO)
                     ->where('programado_para', '<=', $ahora->toDateTimeString())
                     ->where('vence_at', '>', $ahora->toDateTimeString())
-                    /* El primer contacto automático va último: lo que Lucas manda a mano y la confirmación de una reunión no esperan detrás de él. */
-                    ->orderByRaw("CASE WHEN origen = 'primer_contacto' THEN 1 ELSE 0 END")
+                    /* El primer contacto automático va último: lo que Lucas manda a mano (incluido uno que ordenó reenviar) y la confirmación de
+                       una reunión no esperan detrás de él. */
+                    ->orderByRaw("CASE WHEN origen = 'primer_contacto' AND forzado_at IS NULL THEN 1 ELSE 0 END")
                     ->orderBy('programado_para')
                     ->orderBy('id');
                 if (! $con_primer_contacto) {
-                    $consulta->where('origen', '!=', WhatsappWebEnvio::ORIGEN_PRIMER_CONTACTO);
+                    /* El interruptor frena sólo lo automático; agrupado para que el OR no se escape de los filtros de estado y hora. */
+                    $consulta->where(function ($permitidos) {
+                        $permitidos->where('origen', '!=', WhatsappWebEnvio::ORIGEN_PRIMER_CONTACTO)
+                            ->orWhereNotNull('forzado_at');
+                    });
                 }
 
                 $envio = $consulta->lockForUpdate()->first();
@@ -116,7 +125,10 @@ class WhatsappWebColaService
                 }
 
                 if ($envio->origen === WhatsappWebEnvio::ORIGEN_PRIMER_CONTACTO) {
-                    $omision = $this->primer_contacto->motivo_de_omision_por_charla((string) $envio->chat_telefono);
+                    /* Con orden de Lucas no se vuelve a mirar la charla: él la vio y lo confirmó. */
+                    $omision = $envio->forzado_at === null
+                        ? $this->primer_contacto->motivo_de_omision_por_charla((string) $envio->chat_telefono)
+                        : null;
                     if ($omision !== null) {
                         $envio->estado = $omision;
                         $envio->save();
