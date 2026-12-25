@@ -1049,6 +1049,12 @@ Route::middleware('claude.task.key')
            Publicar VERIFICA que estén los dos assets (verify_artifacts, default true): si falta
            uno, 422 y no se escribe nada. Son filas del admin: no tocan ningún servidor. Lo que sí
            toca servidores es desplegarlas, con POST claude/ecommerce/updates (arriba). */
+        /* Recap anual por link (misión cruzada recap-anual-link, contrato C1): publicar o reemplazar, ver el estado y dar de baja.
+           Ninguna manda mensajes. La página pública que sirve el link está en routes/web.php. */
+        Route::post('clients/{client_id}/recaps/{year}', 'Api\ClaudeRecapsController@publicar')->whereNumber(['client_id', 'year']);
+        Route::get('recaps', 'Api\ClaudeRecapsController@listar');
+        Route::delete('clients/{client_id}/recaps/{year}', 'Api\ClaudeRecapsController@dar_de_baja')->whereNumber(['client_id', 'year']);
+
         Route::get('ecommerce/versions', 'Api\ClaudeEcommerceVersionsController@versions_json');
         Route::post('ecommerce/versions', 'Api\ClaudeEcommerceVersionsController@versions_store_json');
         Route::patch('ecommerce/versions/{id}', 'Api\ClaudeEcommerceVersionsController@versions_update_json');
