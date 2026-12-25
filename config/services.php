@@ -656,6 +656,13 @@ return [
         'rate_limit_per_minute' => env('ADMIN_PANEL_RATE_LIMIT_PER_MINUTE', 1200),
     ],
 
+    /* Recap anual por link (misión cruzada recap-anual-link). `public_url` es el origen de los links `/recap/{código}`; sin
+       RECAP_PUBLIC_URL se usa APP_URL (no AdminApiPublicUrl::base(), que agrega /public). `max_bytes` es el tope del HTML (12 MB). */
+    'recap' => [
+        'public_url' => env('RECAP_PUBLIC_URL'),
+        'max_bytes'  => 12582912,
+    ],
+
     // Ingesta de tareas creadas por Claude desde la conversación (grupo 180).
     // Si la clave no está definida, el endpoint queda cerrado: no se acepta ninguna request.
     'claude_task_ingest' => [

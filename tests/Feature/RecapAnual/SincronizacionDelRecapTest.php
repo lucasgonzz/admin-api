@@ -291,8 +291,9 @@ class SincronizacionDelRecapTest extends TestCase
     {
         Http::fake();
 
-        foreach ([['api_key' => null], ['api_key' => ''], ['user_id' => null], ['api_url' => null]] as $roto) {
-            $client = $this->crear_cliente($roto);
+        foreach ([['api_key' => null], ['api_key' => ''], ['user_id' => null], ['api_url' => null]] as $indice => $roto) {
+            // Cada cliente lleva su propio user_id (el admin no deja repetirlos), salvo el caso que justamente no lo tiene.
+            $client = $this->crear_cliente($roto + ['user_id' => 7200 + $indice]);
             $id     = $this->crear_recap($client);
 
             $this->correr_el_job($id);

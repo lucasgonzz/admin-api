@@ -55,6 +55,10 @@ class Kernel extends ConsoleKernel
         // Una vez por día alcanza: un cliente se queda sin teléfono cargado una vez, no cada cinco minutos.
         $schedule->command('support:check-clients-without-phone')->dailyAt('09:00');
 
+        /* Recap anual por link (misión cruzada recap-anual-link): cada hora encola el push al sistema de los clientes que no
+         * quedaron al día (versión vieja, caída, sin clave). Sólo encola; el envío lo hace el worker de la cola `database`. */
+        $schedule->command('recaps:sincronizar')->hourly()->withoutOverlapping(30);
+
         /* Marcas «requiere actualización» (misión martin-descripcion-y-actualizaciones, 25/11/2026): cada hora mira si
          * salió una versión que contiene cada corrección pendiente (GitHub, sólo si hay versiones nuevas o la marca se
          * resolvió por fecha) y resuelve las que el cliente ya instaló. El cierre de un upgrade lo dispara además al
