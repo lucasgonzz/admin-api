@@ -30,6 +30,13 @@ Route::post('/prueba/encuesta/{token}', 'PruebaEncuestaController@store')
     ->middleware('throttle:15,1')
     ->withoutMiddleware([\App\Http\Middleware\VerifyCsrfToken::class]);
 
+/* Recap anual por link (misión cruzada recap-anual-link, contrato C4): públicas por diseño, el código largo del link es la única
+   credencial. FUERA del grupo `web` (sin sesión, sin cookies, sin CSRF: ni el 404 ni el 429 dejan cookie) y con tope de pedidos. */
+Route::get('/recap/{token}', 'RecapPageController@show')->withoutMiddleware('web')->middleware('throttle:60,1,recap');
+Route::post('/recap/{token}/visto', 'RecapPageController@visto')->withoutMiddleware('web')->middleware('throttle:60,1,recap');
+/* La imagen es estática y la piden los robots de vista previa desde pocas IPs: bucket propio y más ancho. */
+Route::get('/recap-portada', 'RecapPageController@portada')->withoutMiddleware('web')->middleware('throttle:300,1,recap-portada');
+
 /* Conector MCP de sólo lectura (misión dots-openclaw, 25/11/2026): descubrimiento OAuth y pantalla de consentimiento.
    Públicos por diseño (ChatGPT los lee antes de tener un token); la pantalla pide email y contraseña de un admin
    y limita los intentos. Con `mcp.enabled = false` todo da 404. El registro, el token y el endpoint van en api.php. */

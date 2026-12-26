@@ -3657,6 +3657,53 @@ return [
                 ['nombre' => 'detalle', 'obligatorio' => false, 'validacion' => 'nullable|string (se recorta a 300)', 'que_es' => 'Detalle.'],
             ],
         ],
+
+        /* ---------------------------------------------------------- Recap anual por link (misión cruzada recap-anual-link) */
+
+        'POST api/claude/clients/{client_id}/recaps/{year}' => [
+            'para_que'     => 'Publica (o reemplaza) el recap anual de un cliente: sube el HTML y devuelve un link público https://api-admin.comerciocity.com/recap/<24 caracteres> que se abre sin iniciar sesión. Publicar de nuevo el mismo cliente y año conserva el link y el "visto"; después de una baja da un código nuevo. Multipart. Responde 201 al publicar (nuevo o tras una baja) o 200 al reemplazar: {recap}. Encola el push al sistema del cliente (el ítem de la barra aparece cuando tenga la versión nueva).',
+            'escribe'      => true,
+            'peligrosidad' => 'media',
+            'frenos'       => [
+                '🔴 Hace PÚBLICO un contenido con datos del negocio (quien tenga el link lo ve). Dos llaves contra publicar el recap de uno en el link de otro: user_id igual al clients.user_id del cliente (422 negocio_no_coincide, también si el cliente no lo tiene cargado) y <title> del HTML con el nombre y el año (422 titulo_no_coincide). Si alguna falla NO se escribe nada.',
+                'Dos clientes del admin pueden compartir user_id: en ese caso hace falta `cliente` (nombre, razón social o slug del cliente de la URL); sin él, 422 negocio_ambiguo. Con `cliente` que no coincide, 422 negocio_no_coincide.',
+                'El archivo: UTF-8, hasta 12 MB, <meta charset> en los primeros 2048 bytes y </body>; si no, 422 validacion.',
+                'Usá url_de_prueba (?prueba=1) para revisarlo: no cuenta como visto. Abrir el link común sí lo cuenta apenas se toca la pantalla.',
+                'No manda ningún mensaje: el WhatsApp con el link lo manda una persona.',
+            ],
+            'parametros'   => [
+                ['nombre' => '{client_id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico del cliente del admin', 'que_es' => 'El cliente dueño del recap (404 cliente_no_encontrado si no existe).'],
+                ['nombre' => '{year} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; entre 2020 y 2100', 'que_es' => 'El año del recap.'],
+                ['nombre' => 'archivo', 'obligatorio' => true, 'validacion' => 'required|file (UTF-8, <= 12 MB, <meta charset> arriba, </body>)', 'que_es' => 'El HTML del recap.'],
+                ['nombre' => 'nombre', 'obligatorio' => true, 'validacion' => 'required|string|max:120', 'que_es' => 'Nombre del negocio: es lo único que se ve en la vista previa del link. El <title> del HTML tiene que contenerlo.'],
+                ['nombre' => 'user_id', 'obligatorio' => true, 'validacion' => 'required|integer; igual a clients.user_id', 'que_es' => 'El id del dueño en el sistema del cliente (segunda llave de seguridad).'],
+                ['nombre' => 'cliente', 'obligatorio' => false, 'validacion' => 'nullable|string|max:190; igual a name, company_name o slug del cliente de la URL (sin mayúsculas, tildes ni espacios de más)', 'que_es' => 'Obligatorio de hecho cuando otro cliente del admin comparte el mismo user_id (pasa: El Kiosco Verde y Feitoamao): sin él, 422 negocio_ambiguo y no se escribe nada. Si viene y no nombra al cliente de la URL, 422 negocio_no_coincide.'],
+                ['nombre' => 'reiniciar_visto', 'obligatorio' => false, 'validacion' => 'nullable|boolean', 'que_es' => 'Default false. Con true vuelve a "no visto" (borra las fechas, conserva el contador).'],
+            ],
+        ],
+        'GET api/claude/recaps' => [
+            'para_que'     => 'Lista los recaps anuales (por año descendente): link, si está publicado, si lo vieron, cuándo y cuántas veces, y el estado del aviso al sistema del cliente (sistema.estado: pendiente, success, version_vieja, falta_configurar, inactivo o failed; sistema.al_dia).',
+            'escribe'      => false,
+            'peligrosidad' => 'lectura',
+            'frenos'       => [],
+            'parametros'   => [
+                ['nombre' => 'client_id', 'obligatorio' => false, 'validacion' => 'nullable|integer|min:1', 'que_es' => 'Sólo los de ese cliente.'],
+                ['nombre' => 'year', 'obligatorio' => false, 'validacion' => 'nullable|integer|min:1', 'que_es' => 'Sólo los de ese año.'],
+            ],
+        ],
+        'DELETE api/claude/clients/{client_id}/recaps/{year}' => [
+            'para_que'     => 'Da de baja el recap de un cliente y año: el link deja de funcionar al instante (404), se borra el archivo y se conservan las vistas. Publicar de nuevo da un código distinto. Idempotente. Responde {recap} con publicado=false y url=null. Encola el push (el ítem de la barra del sistema se va).',
+            'escribe'      => true,
+            'peligrosidad' => 'baja',
+            'frenos'       => [
+                'Sólo toca la fila y el archivo de ese recap. No manda mensajes. Una baja repetida no cambia nada.',
+                '404 recap_no_encontrado si ese cliente nunca tuvo un recap de ese año.',
+            ],
+            'parametros'   => [
+                ['nombre' => '{client_id} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL; id numérico del cliente del admin', 'que_es' => 'El cliente dueño del recap.'],
+                ['nombre' => '{year} (en la ruta)', 'obligatorio' => true, 'validacion' => 'segmento de la URL', 'que_es' => 'El año del recap.'],
+            ],
+        ],
     ],
 
     /*

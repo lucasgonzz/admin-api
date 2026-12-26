@@ -24,6 +24,10 @@ class GeneralHelper
     const MODELOS_NO_EXPUESTOS = [
         'App\\Models\\RecursosSesion',
         'App\\Models\\RecursosLink',
+        // Recaps anuales publicados por link (misión recap-anual-link): `token` es la única credencial del link público y
+        // `file_path` decide qué archivo se sirve. Con sesión de admin, leer o escribir esta tabla por la vía genérica
+        // permitiría deducir un código o apuntar un link a cualquier otro archivo.
+        'App\\Models\\ClientRecap',
     ];
 
     /**
@@ -43,6 +47,12 @@ class GeneralHelper
         ];
         if (isset($map[$model_name])) {
             return $map[$model_name];
+        }
+
+        /* Ningún recurso legítimo lleva una barra invertida en la URL: `App\Models\ClientRecap` o `\ClientRecap` son intentos de
+           esquivar la lista de no expuestos. 404 como un modelo que no existe (y no un 500 por clase inexistente). */
+        if (strpos((string) $model_name, '\\') !== false) {
+            abort(404, 'Recurso desconocido.');
         }
 
         $model_name = 'App\\Models\\!'.ucfirst($model_name);
