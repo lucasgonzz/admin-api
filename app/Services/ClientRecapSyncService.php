@@ -166,7 +166,7 @@ class ClientRecapSyncService
         }
 
         if ($respuesta->successful()) {
-            return $this->registrar($recap, self::ESTADO_SUCCESS, null, $version_enviada);
+            return $this->resolver_respuesta_2xx($recap, $respuesta->json(), $version_enviada);
         }
 
         $codigo = $respuesta->status();
@@ -191,6 +191,61 @@ class ClientRecapSyncService
         }
 
         return $this->registrar($recap, self::ESTADO_FAILED, $mensaje);
+    }
+
+    /**
+     * Decide qué significa un 2xx.
+     *
+     * 🔴 Un 200 NO alcanza: el hosting compartido contesta su página genérica con HTTP 200 cuando está saturado (mismo pozo que
+     * documentan `ClientAiPlanSyncService` y `ClientModelosIaSyncService`). Sólo `{"ok": true, "applied": true}` (los dos
+     * booleanos de verdad, no textos) confirma el push y avanza `synced_version`.
+     *
+     *  - `ok:true, applied:false`: el sistema del cliente ya tiene una versión más nueva que la enviada. No se toca `synced_version`.
+     *    Si la versión enviada sigue siendo la vigente en el admin, queda `failed` con un mensaje claro; si el admin ya tiene una más
+     *    nueva, el push nuevo manda y su estado no se pisa.
+     *  - cualquier otro 2xx (HTML, vacío, JSON sin esos campos): `failed`, y el recap sigue pendiente.
+     *
+     * @param ClientRecap $recap           Fila del recap.
+     * @param mixed       $datos           Cuerpo decodificado (null si no era JSON).
+     * @param int         $version_enviada Versión que se mandó.
+     *
+     * @return array
+     */
+    private function resolver_respuesta_2xx(ClientRecap $recap, $datos, $version_enviada)
+    {
+        $ok      = is_array($datos) && array_key_exists('ok', $datos) && $datos['ok'] === true;
+        $applied = $ok && array_key_exists('applied', $datos) ? $datos['applied'] : null;
+
+        if ($ok && $applied === true) {
+            return $this->registrar($recap, self::ESTADO_SUCCESS, null, $version_enviada);
+        }
+
+        if ($ok && $applied === false) {
+            $vigente = (int) DB::table('client_recaps')->where('id', $recap->id)->value('state_version');
+
+            // El admin ya tiene una versión más nueva: su push (encolado o ya terminado) es el que cuenta, no se lo pisa.
+            if ($vigente > $version_enviada) {
+                $fila = DB::table('client_recaps')->where('id', $recap->id)->first(['sync_status', 'sync_message', 'synced_at']);
+
+                return [
+                    'status'    => $fila === null ? self::ESTADO_FAILED : $fila->sync_status,
+                    'message'   => $fila === null ? null : $fila->sync_message,
+                    'synced_at' => $fila === null || $fila->synced_at === null ? null : (string) $fila->synced_at,
+                ];
+            }
+
+            return $this->registrar(
+                $recap,
+                self::ESTADO_FAILED,
+                'El sistema del cliente tiene una versión más nueva de este recap que la enviada (applied:false). Revisá el estado de ese sistema.'
+            );
+        }
+
+        return $this->registrar(
+            $recap,
+            self::ESTADO_FAILED,
+            'El sistema del cliente contestó 2xx pero sin confirmar ({"ok":true,"applied":true}): puede ser la página genérica del hosting. El recap queda pendiente.'
+        );
     }
 
     /**
