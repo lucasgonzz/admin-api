@@ -662,6 +662,74 @@ class PublicacionDelRecapTest extends TestCase
         $this->assertSame($fila->file_path, $despues->file_path);
     }
 
+    /**
+     * `column-preferences/{modelo}` (GET y PUT) con las mismas variantes de nombre que el test de rutas genéricas: sólo
+     * lee y guarda preferencias de columnas por nombre; no devuelve el código del link, `file_path` ni dato alguno del
+     * recap (nombre centinela incluido) y la fila de `client_recaps` queda idéntica, atributo por atributo.
+     *
+     * @return void
+     */
+    public function test_column_preferences_no_expone_ni_toca_client_recap(): void
+    {
+        $admin           = new Admin();
+        $admin->name     = 'Admin de recaps';
+        $admin->email    = 'recaps-' . Str::random(8) . '@test.local';
+        $admin->password = bcrypt('secret');
+        $admin->save();
+        Sanctum::actingAs($admin);
+
+        $centinela = 'CENTINELA-COLPREF-NOMBRE';
+        $client    = $this->crear_cliente($centinela, 5800);
+        $url       = $this->publicar($client->id, 2026, $this->html_de_prueba($centinela, 2026, 'CENTINELA-COLPREF'), ['nombre' => $centinela, 'user_id' => 5800])->json('recap.url');
+
+        // Fila cruda antes: todos los atributos tal cual están en la base.
+        $antes = (array) DB::table('client_recaps')->where('client_id', $client->id)->first();
+        $this->assertNotEmpty($antes);
+        $this->assertNotEmpty($antes['token']);
+        $this->assertNotEmpty($antes['file_path']);
+
+        // Cosas que jamás deben aparecer en una respuesta de preferencias de columnas.
+        $prohibidos = [substr($url, -24), $antes['token'], $antes['file_path'], $centinela, 'CENTINELA-COLPREF'];
+
+        // Las mismas variantes de nombre que `test_las_rutas_genericas_no_resuelven_client_recap`.
+        $nombres = ['client_recap', 'client-recap', 'ClientRecap', 'clientrecap', 'CLIENT_RECAP', '%5CClientRecap', 'ClientRecap%5C', 'App%5CModels%5CClientRecap', 'Client%5CRecap'];
+
+        // Control positivo: cuántos pedidos dieron el 200 esperado (la ruta existe y responde; no es un 404/405 por ruta mal escrita).
+        $respondidos = 0;
+
+        // Primero todas las lecturas: aún no hay preferencias guardadas, así que cada GET devuelve 200 con `properties` vacío
+        // (la colación de la base ignora mayúsculas, por eso las escrituras van después y no se mezclan con las lecturas).
+        foreach ($nombres as $nombre) {
+            $lectura = $this->getJson('/api/admin/column-preferences/' . $nombre);
+            $this->assertSame(200, $lectura->getStatusCode(), 'GET column-preferences/' . $nombre);
+            $this->assertSame([], $lectura->json('properties'), 'GET column-preferences/' . $nombre);
+            foreach ($prohibidos as $texto) {
+                $this->assertStringNotContainsString($texto, (string) $lectura->getContent(), 'GET ' . $nombre . ' filtra ' . $texto);
+            }
+            $respondidos++;
+        }
+
+        // Después las escrituras: el PUT guarda lo que se le manda en admin_column_preferences y lo devuelve.
+        foreach ($nombres as $nombre) {
+            $escritura = $this->putJson('/api/admin/column-preferences/' . $nombre, ['properties' => ['ancho' => 120]]);
+            $this->assertSame(200, $escritura->getStatusCode(), 'PUT column-preferences/' . $nombre);
+            $this->assertSame(['ancho' => 120], $escritura->json('properties'), 'PUT column-preferences/' . $nombre);
+            foreach ($prohibidos as $texto) {
+                $this->assertStringNotContainsString($texto, (string) $escritura->getContent(), 'PUT ' . $nombre . ' filtra ' . $texto);
+            }
+            $respondidos++;
+        }
+
+        // Una lectura posterior devuelve lo guardado: el PUT fue real y su alcance es la tabla de preferencias.
+        $this->assertSame(['ancho' => 120], $this->getJson('/api/admin/column-preferences/ClientRecap')->json('properties'));
+        $this->assertSame(count($nombres) * 2, $respondidos);
+
+        // La fila de client_recaps quedó idéntica, con todos sus atributos crudos.
+        $despues = (array) DB::table('client_recaps')->where('client_id', $client->id)->first();
+        $this->assertSame($antes, $despues);
+        $this->assertSame(1, DB::table('client_recaps')->where('client_id', $client->id)->count());
+    }
+
     /* ------------------------------------------------------------------------------------------
      | CA9 — listado
      |----------------------------------------------------------------------------------------- */
