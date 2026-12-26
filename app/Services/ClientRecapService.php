@@ -38,6 +38,9 @@ class ClientRecapService
     /** Carpeta del disco local donde quedan los HTML. */
     const CARPETA = 'recaps';
 
+    /** Forma exacta de la ruta que genera `publish()`: carpeta, 40 alfanuméricos y `.html`. Cualquier otra no se sirve ni se borra. */
+    const PATRON_DE_RUTA = '/^recaps\/[A-Za-z0-9]{40}\.html$/D';
+
     /** Largo del código del link. */
     const LARGO_DEL_CODIGO = 24;
 
@@ -297,6 +300,21 @@ class ClientRecapService
     }
 
     /**
+     * Si una ruta guardada en la fila tiene la forma exacta que genera el servicio (`recaps/<40 alfanuméricos>.html`).
+     *
+     * La fila es escribible por otras vías (rutas genéricas del panel, un script): un `file_path` distinto podría apuntar a
+     * cualquier archivo del disco. Con una ruta de otra forma el recap no se sirve y el archivo no se borra.
+     *
+     * @param string|null $ruta Ruta guardada.
+     *
+     * @return bool
+     */
+    public function is_valid_path($ruta)
+    {
+        return is_string($ruta) && preg_match(self::PATRON_DE_RUTA, $ruta) === 1;
+    }
+
+    /**
      * Borra un archivo del disco sin que un fallo tumbe la operación (queda un huérfano, no un error).
      *
      * @param string|null $ruta       Ruta a borrar.
@@ -306,7 +324,8 @@ class ClientRecapService
      */
     private function delete_file($ruta, $ruta_viva)
     {
-        if ($ruta === null || $ruta === '' || $ruta === $ruta_viva) {
+        // Una ruta que el servicio nunca genera no se toca: podría ser cualquier archivo del disco.
+        if (! $this->is_valid_path($ruta) || $ruta === $ruta_viva) {
             return;
         }
 
@@ -406,7 +425,7 @@ class ClientRecapService
      */
     public function file_exists(ClientRecap $recap)
     {
-        return $recap->file_path !== null && Storage::disk('local')->exists($recap->file_path);
+        return $this->is_valid_path($recap->file_path) && Storage::disk('local')->exists($recap->file_path);
     }
 
     /**

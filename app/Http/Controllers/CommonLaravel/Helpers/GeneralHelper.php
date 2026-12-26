@@ -24,6 +24,10 @@ class GeneralHelper
     const MODELOS_NO_EXPUESTOS = [
         'App\\Models\\RecursosSesion',
         'App\\Models\\RecursosLink',
+        // Recaps anuales publicados por link (misión recap-anual-link): `token` es la única credencial del link público y
+        // `file_path` decide qué archivo se sirve. Con sesión de admin, leer o escribir esta tabla por la vía genérica
+        // permitiría deducir un código o apuntar un link a cualquier otro archivo.
+        'App\\Models\\ClientRecap',
     ];
 
     /**
@@ -57,6 +61,9 @@ class GeneralHelper
             $sub_str = substr($model_name, $pos + 1);
             $model_name = substr($model_name, 0, $pos).ucfirst($sub_str);
         }
+
+        /* Barras invertidas repetidas o sobrantes (`\ClientRecap`, `ClientRecap\`) no cambian de modelo: se colapsan antes de comparar. */
+        $model_name = rtrim((string) preg_replace('/\\\\+/', '\\', $model_name), '\\');
 
         /* Un modelo no expuesto se contesta igual que uno que no existe: 404, sin decir que está. */
         $no_expuestos = array_map('strtolower', self::MODELOS_NO_EXPUESTOS);

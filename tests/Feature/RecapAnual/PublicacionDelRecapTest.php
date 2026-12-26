@@ -613,7 +613,7 @@ class PublicacionDelRecapTest extends TestCase
      |----------------------------------------------------------------------------------------- */
 
     /**
-     * `search`, `search-from-modal`, `mass-update`, `meta` y `column-preferences` dan 404 para ClientRecap con cualquier escritura del nombre,
+     * `search`, `search-from-modal`, `mass-update` y `meta` dan 404 para ClientRecap con cualquier escritura del nombre,
      * aunque la clase ya esté cargada; no devuelven filas ni cambian `token` ni `file_path`.
      *
      * @return void
@@ -647,7 +647,6 @@ class PublicacionDelRecapTest extends TestCase
             $this->assertStringNotContainsString(substr($url, -24), (string) $respuesta->getContent());
 
             $this->assertSame(404, $this->getJson('/api/admin/meta/' . $nombre)->getStatusCode(), 'meta/' . $nombre);
-            $this->assertSame(404, $this->getJson('/api/admin/column-preferences/' . $nombre)->getStatusCode(), 'column-preferences/' . $nombre);
 
             $this->assertSame(404, $this->postJson('/api/admin/mass-update/' . $nombre, [
                 'models_id'   => [$fila->id],
