@@ -49,6 +49,12 @@ class GeneralHelper
             return $map[$model_name];
         }
 
+        /* Ningún recurso legítimo lleva una barra invertida en la URL: `App\Models\ClientRecap` o `\ClientRecap` son intentos de
+           esquivar la lista de no expuestos. 404 como un modelo que no existe (y no un 500 por clase inexistente). */
+        if (strpos((string) $model_name, '\\') !== false) {
+            abort(404, 'Recurso desconocido.');
+        }
+
         $model_name = 'App\\Models\\!'.ucfirst($model_name);
         $model_name = str_replace('!', '', $model_name);
         while (strpos($model_name, '_') !== false) {
@@ -61,9 +67,6 @@ class GeneralHelper
             $sub_str = substr($model_name, $pos + 1);
             $model_name = substr($model_name, 0, $pos).ucfirst($sub_str);
         }
-
-        /* Barras invertidas repetidas o sobrantes (`\ClientRecap`, `ClientRecap\`) no cambian de modelo: se colapsan antes de comparar. */
-        $model_name = rtrim((string) preg_replace('/\\\\+/', '\\', $model_name), '\\');
 
         /* Un modelo no expuesto se contesta igual que uno que no existe: 404, sin decir que está. */
         $no_expuestos = array_map('strtolower', self::MODELOS_NO_EXPUESTOS);
