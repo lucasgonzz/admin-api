@@ -41,6 +41,28 @@ class ClientRecapService
     /** Forma exacta de la ruta que genera `publish()`: carpeta, 40 alfanuméricos y `.html`. Cualquier otra no se sirve ni se borra. */
     const PATRON_DE_RUTA = '/^recaps\/[A-Za-z0-9]{40}\.html$/D';
 
+    /**
+     * El script del aviso de visto, con `__DESTINO__` en lugar de la URL (que se pone como string JSON ya entrecomillado).
+     *
+     * Vive entero en una constante para que `tests/recap-aviso.test.cjs` lo EJECUTE con node tal cual está acá.
+     * Reglas: nada al cargar; sólo eventos de confianza (`isTrusted`); en `keydown` sólo Enter, espacio y flecha derecha; una sola
+     * vez por carga; `sendBeacon` y, si no sale o no existe (el TypeError se atrapa), `fetch` POST `keepalive` `no-cors`. Todo en
+     * try/catch: un fallo del aviso no puede frenar el recap.
+     */
+    const AVISO_JS = <<<'JS'
+(function(){try{
+var enviado=false;var destino=__DESTINO__;
+function avisar(evento){try{
+if(enviado||!evento||evento.isTrusted!==true){return;}
+if(evento.type==="keydown"&&evento.key!=="Enter"&&evento.key!==" "&&evento.key!=="ArrowRight"){return;}
+enviado=true;var salio=false;
+try{salio=navigator.sendBeacon(destino);}catch(e){}
+if(!salio){try{fetch(destino,{method:"POST",keepalive:true,mode:"no-cors"});}catch(e){}}
+}catch(e){}}
+["pointerup","click","keydown"].forEach(function(tipo){document.addEventListener(tipo,avisar,true);});
+}catch(e){}})();
+JS;
+
     /** Largo del código del link. */
     const LARGO_DEL_CODIGO = 24;
 
@@ -592,17 +614,7 @@ class ClientRecapService
     {
         $url_del_aviso = json_encode(ClientRecap::public_url_for($recap->token) . '/visto', JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
 
-        return '<script>(function(){try{'
-            . 'var enviado=false;var destino=' . $url_del_aviso . ';'
-            . 'function avisar(evento){try{'
-            . 'if(enviado||!evento||evento.isTrusted!==true){return;}'
-            . 'if(evento.type==="keydown"&&evento.key!=="Enter"&&evento.key!==" "&&evento.key!=="ArrowRight"){return;}'
-            . 'enviado=true;var salio=false;'
-            . 'try{salio=navigator.sendBeacon(destino);}catch(e){}'
-            . 'if(!salio){try{fetch(destino,{method:"POST",keepalive:true,mode:"no-cors"});}catch(e){}}'
-            . '}catch(e){}}'
-            . '["pointerup","click","keydown"].forEach(function(tipo){document.addEventListener(tipo,avisar,true);});'
-            . '}catch(e){}})();</script>';
+        return '<script>' . str_replace('__DESTINO__', $url_del_aviso, self::AVISO_JS) . '</script>';
     }
 
     /* ------------------------------------------------------------------------------------------

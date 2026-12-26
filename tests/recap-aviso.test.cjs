@@ -19,7 +19,7 @@ function cargar_script() {
 	const coincidencia = fuente.match(/<<<'JS'\n([\s\S]*?)\nJS;/);
 	assert.ok(coincidencia, 'No se encontró la constante AVISO_JS (nowdoc JS) en ClientRecapService.php');
 	assert.ok(coincidencia[1].indexOf('__DESTINO__') !== -1, 'El script no tiene el marcador __DESTINO__');
-	return coincidencia[1].split('__DESTINO__').join(JSON.stringify(DESTINO).slice(1, -1));
+	return coincidencia[1].split('__DESTINO__').join(JSON.stringify(DESTINO));
 }
 
 /**
