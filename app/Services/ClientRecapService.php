@@ -200,40 +200,48 @@ class ClientRecapService
         $ruta_nueva = self::CARPETA . '/' . Str::random(40) . '.html';
         $disco->put($ruta_nueva, $html);
 
+        // Qué pasó adentro de la transacción: se llena en el closure y se usa después de confirmar.
+        $creado     = false;
+        $ruta_vieja = null;
+
         try {
-            $recap = ClientRecap::where('client_id', $client->id)->where('year', $year)->first();
+            /* Todo en UNA transacción y con la fila bloqueada (`lockForUpdate`): el guardado y la suba de `state_version` se
+               confirman juntos o no se confirma nada, y una vista que llegue en ese instante espera en vez de pisar la versión. */
+            $recap = DB::transaction(function () use ($client, $year, $display_name, $html, $reiniciar_visto, $ruta_nueva, &$creado, &$ruta_vieja) {
+                $recap = ClientRecap::where('client_id', $client->id)->where('year', $year)->lockForUpdate()->first();
 
-            // Publicación nueva si no había fila o si estaba dada de baja; si no, es un reemplazo.
-            $creado     = $recap === null || ! $recap->is_published();
-            $ruta_vieja = $recap === null ? null : $recap->file_path;
+                // Publicación nueva si no había fila o si estaba dada de baja; si no, es un reemplazo.
+                $creado     = $recap === null || ! $recap->is_published();
+                $ruta_vieja = $recap === null ? null : $recap->file_path;
 
-            if ($recap === null) {
-                $recap = new ClientRecap();
-                $recap->client_id = $client->id;
-                $recap->year      = $year;
-            }
+                if ($recap === null) {
+                    $recap = new ClientRecap();
+                    $recap->client_id = $client->id;
+                    $recap->year      = $year;
+                }
 
-            if ($creado) {
-                $recap->token = $this->new_token();
-            }
+                if ($creado) {
+                    $recap->token = $this->new_token();
+                }
 
-            $recap->display_name = $display_name;
-            $recap->file_path    = $ruta_nueva;
-            $recap->file_bytes   = strlen($html);
-            $recap->published_at = now();
+                $recap->display_name  = $display_name;
+                $recap->file_path     = $ruta_nueva;
+                $recap->file_bytes    = strlen($html);
+                $recap->published_at  = now();
+                // Con la fila bloqueada, leer y sumar es seguro.
+                $recap->state_version = (int) $recap->state_version + 1;
 
-            if ($reiniciar_visto) {
-                $recap->first_viewed_at = null;
-                $recap->last_viewed_at  = null;
-            }
+                if ($reiniciar_visto) {
+                    $recap->first_viewed_at = null;
+                    $recap->last_viewed_at  = null;
+                }
 
-            $recap->save();
+                $recap->save();
 
-            // Sube la versión con un UPDATE atómico (otra vista puede estar sumando al mismo tiempo).
-            ClientRecap::where('id', $recap->id)->update(['state_version' => DB::raw('state_version + 1')]);
-            $recap->refresh();
+                return $recap;
+            });
         } catch (\Throwable $error) {
-            // La fila no cambió: el archivo nuevo quedaría huérfano.
+            // La transacción no se confirmó (se deshizo todo): el archivo nuevo quedaría huérfano y el viejo sigue siendo el vigente.
             $disco->delete($ruta_nueva);
 
             throw $error;
@@ -270,13 +278,33 @@ class ClientRecapService
 
         $ruta_vieja = $recap->file_path;
 
-        $recap->token      = null;
-        $recap->file_path  = null;
-        $recap->file_bytes = 0;
-        $recap->save();
+        // Una sola transacción con la fila bloqueada: la baja y la suba de la versión se confirman juntas.
+        $hubo_baja = false;
 
-        ClientRecap::where('id', $recap->id)->update(['state_version' => DB::raw('state_version + 1')]);
-        $recap->refresh();
+        $recap = DB::transaction(function () use ($recap, &$ruta_vieja, &$hubo_baja) {
+            $fila = ClientRecap::where('id', $recap->id)->lockForUpdate()->first();
+
+            // Otra baja se adelantó mientras esperábamos el bloqueo: nada que cambiar.
+            if ($fila === null || ! $fila->is_published()) {
+                return $fila === null ? $recap : $fila;
+            }
+
+            $ruta_vieja = $fila->file_path;
+
+            $fila->token         = null;
+            $fila->file_path     = null;
+            $fila->file_bytes    = 0;
+            $fila->state_version = (int) $fila->state_version + 1;
+            $fila->save();
+
+            $hubo_baja = true;
+
+            return $fila;
+        });
+
+        if (! $hubo_baja) {
+            return $recap;
+        }
 
         $this->delete_file($ruta_vieja, null);
 
