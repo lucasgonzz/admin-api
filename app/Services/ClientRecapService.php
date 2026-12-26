@@ -115,6 +115,66 @@ class ClientRecapService
     }
 
     /* ------------------------------------------------------------------------------------------
+     | Identidad del negocio
+     |----------------------------------------------------------------------------------------- */
+
+    /**
+     * Si otro cliente del admin tiene el mismo `user_id` que éste.
+     *
+     * Pasa de verdad (El Kiosco Verde y Feitoamao, los dos con user_id=1): en ese caso el `user_id` solo no dice de quién es el
+     * recap y el título se compara con el `nombre` del mismo pedido, o sea que tampoco lo prueba. Hace falta el campo `cliente`.
+     *
+     * @param Client $client Cliente de la URL.
+     *
+     * @return bool
+     */
+    public function shares_user_id(Client $client)
+    {
+        return $client->user_id !== null
+            && Client::where('user_id', $client->user_id)->where('id', '!=', $client->id)->exists();
+    }
+
+    /**
+     * Si el texto `cliente` del pedido nombra al cliente de la URL: igual (sin distinguir mayúsculas, tildes ni espacios de más)
+     * a su `name`, su `company_name` o su `slug`. Igual, no "contiene": "Panadería" no alcanza para "Panadería Ñandú".
+     *
+     * @param Client $client Cliente de la URL.
+     * @param string $texto  Texto recibido en `cliente`.
+     *
+     * @return bool
+     */
+    public function client_matches(Client $client, $texto)
+    {
+        $buscado = $this->normalize_name($texto);
+
+        if ($buscado === '') {
+            return false;
+        }
+
+        foreach ([$client->name, $client->company_name, $client->slug] as $candidato) {
+            if ($candidato !== null && $this->normalize_name($candidato) === $buscado) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Pasa un nombre a minúsculas, sin tildes y con los espacios colapsados, para compararlo.
+     *
+     * @param string $texto Nombre.
+     *
+     * @return string
+     */
+    private function normalize_name($texto)
+    {
+        $simple = Str::ascii(mb_strtolower(trim((string) $texto), 'UTF-8'));
+
+        return trim((string) preg_replace('/\s+/', ' ', $simple));
+    }
+
+    /* ------------------------------------------------------------------------------------------
      | Publicar, dar de baja
      |----------------------------------------------------------------------------------------- */
 

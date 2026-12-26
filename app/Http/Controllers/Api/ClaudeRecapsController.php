@@ -26,7 +26,7 @@ class ClaudeRecapsController extends Controller
      *
      * 201 al publicar (nuevo o tras una baja), 200 al reemplazar. Con `reiniciar_visto` vuelve a "no visto".
      *
-     * @param Request            $request   Campos: archivo, nombre, user_id, reiniciar_visto?.
+     * @param Request            $request   Campos: archivo, nombre, user_id, cliente?, reiniciar_visto?.
      * @param ClientRecapService $service   Lógica del recap.
      * @param int                $client_id Cliente del admin.
      * @param int                $year      Año del recap.
@@ -52,6 +52,7 @@ class ClaudeRecapsController extends Controller
             'archivo'         => 'required|file',
             'nombre'          => 'required|string|max:120',
             'user_id'         => 'required|integer',
+            'cliente'         => 'nullable|string|max:190',
             'reiniciar_visto' => 'nullable|boolean',
         ]);
 
@@ -62,6 +63,18 @@ class ClaudeRecapsController extends Controller
         // Primera llave: el negocio. Un cliente sin user_id cargado en el admin no coincide con nadie.
         if ($client->user_id === null || (int) $client->user_id !== (int) $request->input('user_id')) {
             return $this->error('negocio_no_coincide', 'El user_id no es el del cliente indicado en el admin.', 422);
+        }
+
+        /* Segunda mitad de la llave del negocio: dos clientes pueden compartir user_id (El Kiosco Verde y Feitoamao). Si viene `cliente`,
+           tiene que nombrar al cliente de la URL; si no viene y el user_id está repetido, no se adivina: 422 negocio_ambiguo. */
+        $cliente_declarado = $request->input('cliente');
+
+        if ($cliente_declarado !== null) {
+            if (! $service->client_matches($client, $cliente_declarado)) {
+                return $this->error('negocio_no_coincide', 'El texto de `cliente` no es el nombre, la razón social ni el slug del cliente de la URL.', 422);
+            }
+        } elseif ($service->shares_user_id($client)) {
+            return $this->error('negocio_ambiguo', 'Otro cliente del admin tiene el mismo user_id: mandá `cliente` con el nombre, la razón social o el slug del cliente de la URL.', 422);
         }
 
         $html = file_get_contents($request->file('archivo')->getRealPath());

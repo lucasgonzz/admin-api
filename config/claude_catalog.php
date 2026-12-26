@@ -3666,6 +3666,7 @@ return [
             'peligrosidad' => 'media',
             'frenos'       => [
                 '🔴 Hace PÚBLICO un contenido con datos del negocio (quien tenga el link lo ve). Dos llaves contra publicar el recap de uno en el link de otro: user_id igual al clients.user_id del cliente (422 negocio_no_coincide, también si el cliente no lo tiene cargado) y <title> del HTML con el nombre y el año (422 titulo_no_coincide). Si alguna falla NO se escribe nada.',
+                'Dos clientes del admin pueden compartir user_id: en ese caso hace falta `cliente` (nombre, razón social o slug del cliente de la URL); sin él, 422 negocio_ambiguo. Con `cliente` que no coincide, 422 negocio_no_coincide.',
                 'El archivo: UTF-8, hasta 12 MB, <meta charset> en los primeros 2048 bytes y </body>; si no, 422 validacion.',
                 'Usá url_de_prueba (?prueba=1) para revisarlo: no cuenta como visto. Abrir el link común sí lo cuenta apenas se toca la pantalla.',
                 'No manda ningún mensaje: el WhatsApp con el link lo manda una persona.',
@@ -3676,6 +3677,7 @@ return [
                 ['nombre' => 'archivo', 'obligatorio' => true, 'validacion' => 'required|file (UTF-8, <= 12 MB, <meta charset> arriba, </body>)', 'que_es' => 'El HTML del recap.'],
                 ['nombre' => 'nombre', 'obligatorio' => true, 'validacion' => 'required|string|max:120', 'que_es' => 'Nombre del negocio: es lo único que se ve en la vista previa del link. El <title> del HTML tiene que contenerlo.'],
                 ['nombre' => 'user_id', 'obligatorio' => true, 'validacion' => 'required|integer; igual a clients.user_id', 'que_es' => 'El id del dueño en el sistema del cliente (segunda llave de seguridad).'],
+                ['nombre' => 'cliente', 'obligatorio' => false, 'validacion' => 'nullable|string|max:190; igual a name, company_name o slug del cliente de la URL (sin mayúsculas, tildes ni espacios de más)', 'que_es' => 'Obligatorio de hecho cuando otro cliente del admin comparte el mismo user_id (pasa: El Kiosco Verde y Feitoamao): sin él, 422 negocio_ambiguo y no se escribe nada. Si viene y no nombra al cliente de la URL, 422 negocio_no_coincide.'],
                 ['nombre' => 'reiniciar_visto', 'obligatorio' => false, 'validacion' => 'nullable|boolean', 'que_es' => 'Default false. Con true vuelve a "no visto" (borra las fechas, conserva el contador).'],
             ],
         ],
