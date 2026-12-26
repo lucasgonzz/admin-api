@@ -504,6 +504,60 @@ class PaginaPublicaDelRecapTest extends TestCase
     }
 
     /* ------------------------------------------------------------------------------------------
+     | Ronda 2 — `file_path` con una forma que el servicio nunca genera
+     |----------------------------------------------------------------------------------------- */
+
+    /**
+     * Si `file_path` no tiene la forma exacta `recaps/<40 alfanuméricos>.html` (alguien lo escribió por otra vía), el recap no se sirve
+     * (404 uniforme, también para robots), no se borra ese archivo al dar de baja ni al reemplazar, y el otro archivo nunca se lee.
+     *
+     * @return void
+     */
+    public function test_un_file_path_raro_no_se_sirve_ni_se_borra(): void
+    {
+        $rutas_raras = [
+            'otro/secreto.txt',
+            'recaps/../otro/secreto.txt',
+            'recaps/' . str_repeat('a', 39) . '.html',
+            'recaps/' . str_repeat('a', 41) . '.html',
+            'recaps/' . str_repeat('a', 40) . '.htm',
+            'recaps/' . str_repeat('a', 38) . '/.html',
+            '/recaps/' . str_repeat('a', 40) . '.html',
+        ];
+
+        // El 404 de referencia: el de un código que no existe.
+        $referencia = $this->get('/recap/abcdefghijklmnopqrstuvwx')->getContent();
+
+        foreach ($rutas_raras as $indice => $ruta) {
+            $recap = $this->publicar('Negocio ' . $indice, null, 6700 + $indice);
+            // Con `..` el disco no deja escribir: el archivo ajeno vive en `otro/secreto.txt` y la fila apunta a él por el camino torcido.
+            $donde = strpos($ruta, '..') !== false ? 'otro/secreto.txt' : $ruta;
+            Storage::disk('local')->put($donde, 'SECRETO-AJENO-' . $indice);
+            DB::table('client_recaps')->where('client_id', $recap['client']->id)->update(['file_path' => $ruta]);
+
+            foreach ([null, 'WhatsApp/2.23.20.0 A'] as $agente) {
+                $respuesta = $this->get('/recap/' . $recap['token'], $agente === null ? [] : ['User-Agent' => $agente]);
+                $respuesta->assertStatus(404);
+                $this->assertSame($referencia, $respuesta->getContent(), $ruta);
+                $this->assertStringNotContainsString('SECRETO-AJENO', $respuesta->getContent());
+            }
+
+            // Reemplazar tampoco borra el archivo ajeno (y deja un archivo propio válido).
+            $this->post('/api/claude/clients/' . $recap['client']->id . '/recaps/2026', [
+                'archivo' => UploadedFile::fake()->createWithContent('recap.html', $this->html_de_prueba('Negocio ' . $indice)),
+                'nombre'  => 'Negocio ' . $indice,
+                'user_id' => 6700 + $indice,
+            ], ['X-Claude-Task-Key' => self::CLAVE, 'Accept' => 'application/json'])->assertStatus(200);
+            $this->assertSame('SECRETO-AJENO-' . $indice, Storage::disk('local')->get($donde), 'El reemplazo borró un archivo ajeno: ' . $ruta);
+
+            // Si la fila vuelve a apuntar al archivo ajeno, dar de baja tampoco lo borra.
+            DB::table('client_recaps')->where('client_id', $recap['client']->id)->update(['file_path' => $ruta]);
+            $this->deleteJson('/api/claude/clients/' . $recap['client']->id . '/recaps/2026', [], ['X-Claude-Task-Key' => self::CLAVE])->assertStatus(200);
+            $this->assertSame('SECRETO-AJENO-' . $indice, Storage::disk('local')->get($donde), 'La baja borró un archivo ajeno: ' . $ruta);
+        }
+    }
+
+    /* ------------------------------------------------------------------------------------------
      | Imagen de vista previa y tope de pedidos
      |----------------------------------------------------------------------------------------- */
 

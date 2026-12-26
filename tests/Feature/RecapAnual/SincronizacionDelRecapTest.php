@@ -197,7 +197,7 @@ class SincronizacionDelRecapTest extends TestCase
      */
     public function test_la_baja_viaja_con_url_null(): void
     {
-        Http::fake(['*' => Http::response(['ok' => true], 200)]);
+        Http::fake(['*' => Http::response(['ok' => true, 'applied' => true], 200)]);
         $client = $this->crear_client_y_recap_de_baja($id);
 
         $this->correr_el_job($id);
@@ -243,8 +243,16 @@ class SincronizacionDelRecapTest extends TestCase
     {
         $client = $this->crear_cliente();
 
+        // Un solo fake con la respuesta en una variable: `Http::fake()` repetido no reemplaza al anterior.
+        $respuesta_actual = null;
+        Http::fake(function () use (&$respuesta_actual) {
+            return $respuesta_actual;
+        });
+
+        // Pedidos acumulados: un solo fake registra todos; cada job tiene que hacer exactamente uno (sin reintento).
+        $pedidos = 0;
         foreach ([404, 405] as $codigo) {
-            Http::fake(['*' => Http::response(['message' => 'no existe'], $codigo)]);
+            $respuesta_actual = Http::response(['message' => 'no existe'], $codigo);
             $id = $this->crear_recap($client, ['year' => 2000 + $codigo % 100]);
 
             $this->correr_el_job($id);
@@ -253,7 +261,7 @@ class SincronizacionDelRecapTest extends TestCase
             $this->assertSame('version_vieja', $fila->sync_status, 'HTTP ' . $codigo);
             $this->assertSame(0, (int) $fila->synced_version);
             $this->assertNotEmpty($fila->sync_message);
-            Http::assertSentCount(1);
+            Http::assertSentCount(++$pedidos);
         }
     }
 
@@ -266,16 +274,24 @@ class SincronizacionDelRecapTest extends TestCase
     {
         $client = $this->crear_cliente();
 
-        Http::fake(['*' => Http::response('error interno', 500)]);
+        // Un solo fake que ejecuta la acción vigente: `Http::fake()` repetido no reemplaza al anterior.
+        $accion = null;
+        Http::fake(function () use (&$accion) {
+            return $accion();
+        });
+
+        $accion = function () {
+            return Http::response('error interno', 500);
+        };
         $id = $this->crear_recap($client);
         $this->correr_el_job($id);
         $this->assertSame('failed', $this->fila($id)->sync_status);
         $this->assertSame(0, (int) $this->fila($id)->synced_version);
         Http::assertSentCount(1);
 
-        Http::fake(function () {
+        $accion = function () {
             throw new ConnectionException('cURL error 28: timeout');
-        });
+        };
         $otro = $this->crear_recap($client, ['year' => 2025]);
         $this->correr_el_job($otro);
         $this->assertSame('failed', $this->fila($otro)->sync_status);
@@ -392,7 +408,7 @@ class SincronizacionDelRecapTest extends TestCase
      */
     public function test_lee_el_estado_al_correr(): void
     {
-        Http::fake(['*' => Http::response(['ok' => true], 200)]);
+        Http::fake(['*' => Http::response(['ok' => true, 'applied' => true], 200)]);
         $client = $this->crear_cliente();
         $id     = $this->crear_recap($client, ['state_version' => 3]);
         $job    = new SyncClientRecapJob($id);
@@ -433,6 +449,122 @@ class SincronizacionDelRecapTest extends TestCase
 
         $sistema = $this->getJson('/api/claude/recaps?client_id=' . $client->id, ['X-Claude-Task-Key' => self::CLAVE])->json('recaps.0.sistema');
         $this->assertFalse($sistema['al_dia']);
+    }
+
+    /* ------------------------------------------------------------------------------------------
+     | Ronda 2: un 2xx no confirma nada si el cuerpo no lo dice
+     |----------------------------------------------------------------------------------------- */
+
+    /**
+     * 401, 409 y 422 del sistema del cliente terminan en `failed` y el recap queda pendiente (nunca "al día").
+     *
+     * @return void
+     */
+    public function test_401_409_y_422_son_failed_y_quedan_pendientes(): void
+    {
+        $client = $this->crear_cliente();
+
+        // Un solo fake con la respuesta en una variable: `Http::fake()` repetido NO reemplaza al anterior (gana el primero).
+        $respuesta_actual = null;
+        Http::fake(function () use (&$respuesta_actual) {
+            return $respuesta_actual;
+        });
+
+        foreach ([401 => 2001, 409 => 2002, 422 => 2003] as $codigo => $year) {
+            $respuesta_actual = Http::response(['error' => 'dueno_no_coincide'], $codigo);
+            $id = $this->crear_recap($client, ['year' => $year]);
+
+            $this->correr_el_job($id);
+
+            $fila = $this->fila($id);
+            $this->assertSame('failed', $fila->sync_status, 'HTTP ' . $codigo);
+            $this->assertSame(0, (int) $fila->synced_version, 'HTTP ' . $codigo . ' no puede dejar el recap al día.');
+            $this->assertNull($fila->synced_at);
+            $this->assertStringContainsString((string) $codigo, (string) $fila->sync_message);
+        }
+    }
+
+    /**
+     * Un 200 que no confirma (la página genérica del hosting saturado, JSON sin ok/applied o con ok=false) es `failed` y queda pendiente.
+     *
+     * @return void
+     */
+    public function test_un_200_sin_confirmacion_es_failed_y_queda_pendiente(): void
+    {
+        $client = $this->crear_cliente();
+
+        $respuestas = [
+            'html del hosting' => Http::response('<html><body>Service Unavailable</body></html>', 200, ['Content-Type' => 'text/html']),
+            'cuerpo vacío'     => Http::response('', 200),
+            'json sin ok'      => Http::response(['mensaje' => 'hola'], 200),
+            'ok sin applied'   => Http::response(['ok' => true], 200),
+            'ok falso'         => Http::response(['ok' => false, 'applied' => true], 200),
+            'applied como texto' => Http::response(['ok' => true, 'applied' => 'true'], 200),
+        ];
+
+        $respuesta_actual = null;
+        Http::fake(function () use (&$respuesta_actual) {
+            return $respuesta_actual;
+        });
+
+        $year = 2010;
+        foreach ($respuestas as $caso => $respuesta) {
+            $respuesta_actual = $respuesta;
+            $id = $this->crear_recap($client, ['year' => $year++]);
+
+            $this->correr_el_job($id);
+
+            $fila = $this->fila($id);
+            $this->assertSame('failed', $fila->sync_status, $caso);
+            $this->assertSame(0, (int) $fila->synced_version, $caso . ': no puede quedar al día.');
+            $this->assertNull($fila->synced_at, $caso);
+        }
+    }
+
+    /**
+     * `applied:false` con la versión enviada todavía vigente: `failed` con un mensaje claro y `synced_version` intacto.
+     *
+     * @return void
+     */
+    public function test_applied_false_con_la_version_vigente_es_failed(): void
+    {
+        Http::fake(['*' => Http::response(['ok' => true, 'applied' => false], 200)]);
+        $client = $this->crear_cliente();
+        $id     = $this->crear_recap($client, ['state_version' => 3, 'synced_version' => 1]);
+
+        $this->correr_el_job($id);
+
+        $fila = $this->fila($id);
+        $this->assertSame('failed', $fila->sync_status);
+        $this->assertSame(1, (int) $fila->synced_version, 'No se toca synced_version.');
+        $this->assertStringContainsString('versión más nueva', (string) $fila->sync_message);
+    }
+
+    /**
+     * `applied:false` cuando el admin ya tiene una versión más nueva: no se pisa lo que dejó el push nuevo.
+     *
+     * @return void
+     */
+    public function test_applied_false_con_una_version_mas_nueva_en_el_admin_no_pisa_el_estado(): void
+    {
+        $client = $this->crear_cliente();
+        $id     = $this->crear_recap($client, ['state_version' => 3, 'synced_version' => 0]);
+
+        Http::fake(function () use ($id) {
+            // Mientras este pedido está en vuelo, el push de la versión 4 termina y deja su estado.
+            DB::table('client_recaps')->where('id', $id)->update([
+                'state_version' => 4, 'synced_version' => 4, 'sync_status' => 'success', 'sync_message' => null, 'synced_at' => '2026-12-29 10:00:00',
+            ]);
+
+            return Http::response(['ok' => true, 'applied' => false], 200);
+        });
+
+        $this->correr_el_job($id);
+
+        $fila = $this->fila($id);
+        $this->assertSame('success', $fila->sync_status, 'El resultado del push más nuevo no se pisa.');
+        $this->assertSame(4, (int) $fila->synced_version);
+        $this->assertNull($fila->sync_message);
     }
 
     /* ------------------------------------------------------------------------------------------
